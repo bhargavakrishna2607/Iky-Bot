@@ -1,5 +1,7 @@
 # Iky — Personal AI Assistant for Android
 
+[![CI](https://github.com/bk5859200-blip/Iky-Bot/actions/workflows/ci.yml/badge.svg)](https://github.com/bk5859200-blip/Iky-Bot/actions/workflows/ci.yml)
+
 **Iky** is a standalone, privacy-first Android personal assistant built with Flutter and Dart. It runs entirely on your phone with zero Python or remote Iky backend: bring your own free Google Gemini API key (and optional ElevenLabs voice key and Gmail App Password) stored encrypted on your device.
 
 > **Personal project, no warranty.** All rights reserved.

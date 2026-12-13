@@ -3711,6 +3711,40 @@ void main() {
       expect(find.text('alex.very.long.email@example.com'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    test('plainTextSummary cleans empty, auto-generated, and markdown release notes', () {
+      expect(
+        AppUpdaterService.plainTextSummary(''),
+        AppUpdaterService.fallbackReleaseNotes,
+      );
+      expect(
+        AppUpdaterService.plainTextSummary('   \n  \r\n '),
+        AppUpdaterService.fallbackReleaseNotes,
+      );
+      expect(
+        AppUpdaterService.plainTextSummary(
+          '**Full Changelog**: https://github.com/bk5859200-blip/Iky-Bot/compare/v2.0.6...v2.0.7\nhttps://example.com/raw-link',
+        ),
+        AppUpdaterService.fallbackReleaseNotes,
+      );
+      const normalMd = '''
+### Added
+- **In-App Updater**: faster downloads with [SHA256 verification](https://example.com/sha).
+* `Bugfix` for **Full Changelog** links? No, Wait:
+  **Full Changelog**: https://github.com/org/repo/compare/v1...v2
+1. Cleaner **UI** alignment — read more at https://example.com/docs
+---
+''';
+      final cleaned = AppUpdaterService.plainTextSummary(normalMd, maxLines: 10);
+      expect(cleaned, contains('Added'));
+      expect(cleaned, contains('In-App Updater: faster downloads with SHA256 verification.'));
+      expect(cleaned, contains('Cleaner UI alignment — read more at'));
+      expect(cleaned.toLowerCase(), isNot(contains('full changelog')));
+      expect(cleaned, isNot(contains('https://')));
+      expect(cleaned, isNot(contains('**')));
+      expect(cleaned, isNot(contains('`')));
+      expect(cleaned, isNot(contains('###')));
+    });
   });
 }
 

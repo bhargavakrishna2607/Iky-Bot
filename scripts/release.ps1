@@ -271,6 +271,41 @@ if (-not $SkipCommit) {
     }
 }
 
+function Get-ChangelogReleaseNotes {
+    param(
+        [string]$Path,
+        [string]$Version,
+        [string]$FallbackNotes = ""
+    )
+    if (Test-Path $Path) {
+        $raw = Get-Content -Path $Path -Raw -Encoding UTF8
+        $escaped = [regex]::Escape($Version)
+        $m = [regex]::Match($raw, "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)")
+        if ($m.Success) {
+            $lines = $m.Groups[1].Value -split "`r?`n" | Where-Object {
+                $_ -notmatch '(?i)full\s+changelog'
+            }
+            $section = ($lines -join "`n").Trim()
+            if (-not [string]::IsNullOrWhiteSpace($section)) {
+                return $section
+            }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FallbackNotes)) {
+        return $FallbackNotes.Trim()
+    }
+    return "Bug fixes and improvements."
+}
+
+$SummaryNotes = Get-ChangelogReleaseNotes -Path $ChangelogPath -Version $CleanVer -FallbackNotes $Notes
+$ReleaseBody = @"
+$SummaryNotes
+
+### Checksums & Downloads
+- ``$Arm64Name`` (${Arm64Mb} MB, SHA-256: ``$ShaArm64``)
+- ``$Armv7Name`` (${Armv7Mb} MB, SHA-256: ``$ShaArmv7``)
+"@
+
 # 9. Optional GitHub Release upload via gh CLI
 if ($SkipUpload) {
     Write-Host "==> -SkipUpload set. Attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually on GitHub Releases."
@@ -283,13 +318,6 @@ if (-not $GhCmd) {
     exit 0
 }
 
-$SummaryNotes = if ([string]::IsNullOrWhiteSpace($Notes)) { "Release $TagName" } else { $Notes }
-$ReleaseBody = @"
-$SummaryNotes
-
-- ``$Arm64Name`` (${Arm64Mb} MB, SHA-256: ``$ShaArm64``)
-- ``$Armv7Name`` (${Armv7Mb} MB, SHA-256: ``$ShaArmv7``)
-"@
-
 $ReleaseUrl = gh release create $TagName "$Arm64Out" "$Armv7Out" "$SumsOut" --title "Iky $TagName" --notes $ReleaseBody
+if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 Write-Host "==> Published release: $ReleaseUrl"

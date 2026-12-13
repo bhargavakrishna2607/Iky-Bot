@@ -424,19 +424,45 @@ class AppUpdaterService extends ChangeNotifier {
     return 0;
   }
 
+  static const String fallbackReleaseNotes = 'Bug fixes and improvements.';
+
+  /// Cleans release notes by removing GitHub "Full Changelog" lines, raw URLs,
+  /// markdown syntax, and bullet artifacts. Returns [fallbackReleaseNotes] if
+  /// nothing meaningful remains.
   static String plainTextSummary(String markdown, {int maxLines = 5}) {
-    final lines = markdown
-        .replaceAll('\r\n', '\n')
-        .split('\n')
-        .map((l) => l
-            .replaceAll(RegExp(r'^#{1,6}\s*'), '')
-            .replaceAll(RegExp(r'^[-*•]\s*'), '• ')
-            .replaceAll('**', '')
-            .replaceAll('`', '')
-            .trim())
-        .where((l) => l.isNotEmpty)
-        .take(maxLines)
-        .toList();
+    final lines = <String>[];
+    for (final raw in markdown.replaceAll('\r\n', '\n').split('\n')) {
+      var line = raw.trim();
+      if (line.isEmpty) continue;
+      if (RegExp(r'full\s+changelog', caseSensitive: false).hasMatch(line)) {
+        continue;
+      }
+      // Convert [label](url) to label, then strip raw URLs
+      line = line.replaceAllMapped(
+        RegExp(r'\[([^\]]+)\]\(https?://[^)\s]+\)'),
+        (m) => m.group(1) ?? '',
+      );
+      line = line.replaceAll(RegExp(r'https?://\S+'), '');
+      // Strip horizontal rules, headings, blockquotes, list bullets, and formatting markers
+      if (RegExp(r'^[-*_]{3,}$').hasMatch(line)) continue;
+      line = line
+          .replaceAll(RegExp(r'^\s*>+\s*'), '')
+          .replaceAll(RegExp(r'^\s*#{1,6}\s*'), '')
+          .replaceAll(RegExp(r'^\s*[-*•+]+\s*'), '')
+          .replaceAll(RegExp(r'^\s*\d+[.)]\s*'), '')
+          .replaceAll('**', '')
+          .replaceAll('__', '')
+          .replaceAll('~~', '')
+          .replaceAll('`', '')
+          .replaceAll('*', '')
+          .replaceAll(RegExp(r'\s{2,}'), ' ')
+          .trim();
+      // Drop lines that have no alphanumeric words left (e.g. dangling ":" or bullets)
+      if (!RegExp(r'[A-Za-z0-9]').hasMatch(line)) continue;
+      lines.add(line);
+      if (lines.length >= maxLines) break;
+    }
+    if (lines.isEmpty) return fallbackReleaseNotes;
     return lines.join('\n');
   }
 
