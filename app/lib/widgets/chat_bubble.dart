@@ -11,6 +11,8 @@ import 'confirmation_card.dart';
 import 'pressable.dart';
 
 class ChatBubble extends StatelessWidget {
+  static final Set<String> _animatedMessageIds = <String>{};
+
   final ChatMessage message;
   final Function(String actionId, bool confirm)? onConfirmAction;
   final void Function(String actionType, ChatMessage message)? onActionLink;
@@ -28,13 +30,18 @@ class ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
     final isUser = message.isUser;
+    final disableAnims = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final shouldAnimate = !disableAnims && _animatedMessageIds.add(message.id);
+    if (_animatedMessageIds.length > 400) {
+      _animatedMessageIds.remove(_animatedMessageIds.first);
+    }
     final use24 = context.select<SettingsProvider?, bool>(
       (s) => s?.use24HourFormat ?? TimeFormatter.defaultUse24Hour,
     );
     final timeStr =
         TimeFormatter.formatDateTimeTime(message.timestamp, use24Hour: use24);
 
-    return Column(
+    final content = Column(
       crossAxisAlignment:
           isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
@@ -159,8 +166,10 @@ class ChatBubble extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 6),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           timeStr,
@@ -171,8 +180,7 @@ class ChatBubble extends StatelessWidget {
                                 : pal.textTertiary,
                           ),
                         ),
-                        if (message.isVoice) ...[
-                          const SizedBox(width: 5),
+                        if (message.isVoice)
                           Icon(
                             Icons.mic_rounded,
                             size: 13,
@@ -180,9 +188,7 @@ class ChatBubble extends StatelessWidget {
                                 ? pal.userBubbleText.withValues(alpha: 0.65)
                                 : pal.textTertiary,
                           ),
-                        ],
-                        if (!isUser) ...[
-                          const SizedBox(width: 10),
+                        if (!isUser)
                           Pressable(
                             onTap: () {
                               Clipboard.setData(
@@ -209,41 +215,38 @@ class ChatBubble extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (onSpeak != null) ...[
-                            const SizedBox(width: 6),
-                            Pressable(
-                              onTap: onSpeak,
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: pal.tealTint,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.volume_up_rounded,
-                                      size: 13,
+                        if (!isUser && onSpeak != null)
+                          Pressable(
+                            onTap: onSpeak,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pal.tealTint,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.volume_up_rounded,
+                                    size: 13,
+                                    color: pal.textPrimary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Speak',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
                                       color: pal.textPrimary,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Speak',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: pal.textPrimary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                        ],
+                          ),
                       ],
                     ),
                   ],
@@ -262,10 +265,17 @@ class ChatBubble extends StatelessWidget {
           ),
         const SizedBox(height: 6),
       ],
-    )
-        .animate()
-        .fadeIn(duration: 180.ms, curve: Curves.easeOut)
-        .slideY(begin: 0.06, end: 0, duration: 200.ms, curve: Curves.easeOut);
+    );
+
+    if (!shouldAnimate) {
+      return RepaintBoundary(child: content);
+    }
+    return RepaintBoundary(
+      child: content
+          .animate()
+          .fadeIn(duration: 180.ms, curve: Curves.easeOut)
+          .slideY(begin: 0.05, end: 0, duration: 190.ms, curve: Curves.easeOut),
+    );
   }
 
   static IconData _iconForAction(String actionType) {

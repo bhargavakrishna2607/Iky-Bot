@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:workmanager/workmanager.dart';
 import 'alarm_audio_service.dart';
+import 'app_updater_service.dart';
 import 'email_service.dart';
 import 'google_auth_service.dart';
 import 'local_db_service.dart';
@@ -10,11 +11,25 @@ import 'secret_store_service.dart';
 
 const String ikyEmailPollUniqueName = 'iky_periodic_email_poll';
 const String ikyEmailPollTaskName = 'pollNewEmails';
+const String ikyUpdateCheckUniqueName = 'iky_periodic_update_check';
+const String ikyUpdateCheckTaskName = 'checkAppUpdates';
 
 @pragma('vm:entry-point')
 void ikyCallbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
     try {
+      if (taskName == ikyUpdateCheckTaskName) {
+        final localNotif = LocalNotificationService();
+        await localNotif.initialize(requestPermissions: false);
+        final updater = AppUpdaterService();
+        await updater.initialize();
+        await updater.checkForUpdates(
+          forceRefresh: true,
+          notificationService: localNotif,
+        );
+        return true;
+      }
+
       // 1. Reminder safety-net check: fires any due reminder missed by OS doze
       await AlarmAudioService.checkDueSafetyNet();
 
@@ -89,6 +104,13 @@ class BackgroundWorkerService {
         ikyEmailPollUniqueName,
         ikyEmailPollTaskName,
         frequency: const Duration(minutes: 15),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      );
+      await Workmanager().registerPeriodicTask(
+        ikyUpdateCheckUniqueName,
+        ikyUpdateCheckTaskName,
+        frequency: const Duration(hours: 12),
+        constraints: Constraints(networkType: NetworkType.connected),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
       );
     } catch (e) {

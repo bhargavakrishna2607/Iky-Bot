@@ -68,6 +68,8 @@ class SecretStoreService extends ChangeNotifier {
   static const String kDbEncryptionKey = 'iky_secret_db_key_v1';
   static const String _prefGoogleEmailBackup = 'iky_connected_google_email';
   static const String _prefAppPasswordEmailBackup = 'iky_connected_app_email';
+  static const String _prefDevImportedGemini = 'iky_dev_imported_gemini_v1';
+  static const String _prefDevImportedEleven = 'iky_dev_imported_eleven_v1';
 
   static const String defaultGeminiModel = 'gemini-3.1-flash-lite';
   static const String aliceElevenLabsVoiceId = 'Xb7hH8MSUJpSbSDYk0k2';
@@ -368,12 +370,21 @@ class SecretStoreService extends ChangeNotifier {
       kDiscoveredGeminiModel,
       kDbEncryptionKey,
     ];
+    bool geminiReadFailed = false;
+    bool elevenReadFailed = false;
     for (final k in keys) {
       final res = await _readStorageWithRetry(_storage!, k);
-      if (res.value != null && res.value!.isNotEmpty) {
+      if (res.failed) {
+        if (k == kGeminiApiKey) geminiReadFailed = true;
+        if (k == kElevenLabsApiKey) elevenReadFailed = true;
+      } else if (res.value != null && res.value!.isNotEmpty) {
         _cache[k] = res.value!;
       }
     }
+    await importBakedDevKeysIfEmpty(
+      geminiReadFailed: geminiReadFailed,
+      elevenReadFailed: elevenReadFailed,
+    );
     try {
       final prefs = await SharedPreferences.getInstance();
       if ((_cache[kGoogleEmail] ?? '').trim().isEmpty) {
@@ -392,6 +403,46 @@ class SecretStoreService extends ChangeNotifier {
     } catch (_) {}
     _loaded = true;
     notifyListeners();
+  }
+
+  /// Copies baked-in dev build keys into [FlutterSecureStorage] on first launch
+  /// ONLY if secure storage is currently empty (never overwrites user-changed or
+  /// user-removed keys), so a subsequent public update keeps keys working.
+  Future<void> importBakedDevKeysIfEmpty({
+    bool geminiReadFailed = false,
+    bool elevenReadFailed = false,
+    String? bakedGeminiOverride,
+    String? bakedElevenOverride,
+  }) async {
+    if (_storage == null) return;
+    final bakedGemini = (bakedGeminiOverride ?? _buildGeminiKey).trim();
+    final bakedEleven = (bakedElevenOverride ?? _buildElevenLabsKey).trim();
+    if (bakedGemini.isEmpty && bakedEleven.isEmpty) return;
+
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+
+    if (bakedGemini.isNotEmpty &&
+        !geminiReadFailed &&
+        (_cache[kGeminiApiKey] ?? '').trim().isEmpty &&
+        !(prefs?.getBool(_prefDevImportedGemini) ?? false)) {
+      try {
+        await _writeKey(kGeminiApiKey, bakedGemini);
+        await prefs?.setBool(_prefDevImportedGemini, true);
+      } catch (_) {}
+    }
+
+    if (bakedEleven.isNotEmpty &&
+        !elevenReadFailed &&
+        (_cache[kElevenLabsApiKey] ?? '').trim().isEmpty &&
+        !(prefs?.getBool(_prefDevImportedEleven) ?? false)) {
+      try {
+        await _writeKey(kElevenLabsApiKey, bakedEleven);
+        await prefs?.setBool(_prefDevImportedEleven, true);
+      } catch (_) {}
+    }
   }
 
   /// Returns the random SQLCipher key from Android Keystore, generating once only
@@ -495,6 +546,10 @@ class SecretStoreService extends ChangeNotifier {
     _testGeminiOverride = null;
     await _writeKey(kGeminiApiKey, '');
     await _writeKey(kDiscoveredGeminiModel, '');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefDevImportedGemini, true);
+    } catch (_) {}
     DiagnosticLogService.instance.log(
       'Security',
       'Removed Gemini API key (reason: $reason)',
@@ -511,6 +566,10 @@ class SecretStoreService extends ChangeNotifier {
   Future<void> removeElevenLabsApiKey({String reason = 'user_confirmed'}) async {
     _testElevenOverride = null;
     await _writeKey(kElevenLabsApiKey, '');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefDevImportedEleven, true);
+    } catch (_) {}
     DiagnosticLogService.instance.log(
       'Security',
       'Removed ElevenLabs voice key (reason: $reason)',
@@ -625,6 +684,8 @@ class SecretStoreService extends ChangeNotifier {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove(_prefGoogleEmailBackup);
         await prefs.remove(_prefAppPasswordEmailBackup);
+        await prefs.remove(_prefDevImportedGemini);
+        await prefs.remove(_prefDevImportedEleven);
       } catch (_) {}
     }
     notifyListeners();

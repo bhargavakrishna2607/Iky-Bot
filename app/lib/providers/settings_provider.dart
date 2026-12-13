@@ -135,6 +135,8 @@ class SettingsProvider extends ChangeNotifier {
   DeviceCalendarInfo? get selectedWritableCalendar =>
       _calendar.selectedWritableCalendar;
 
+  Future<void> initialize() => _init();
+
   Future<void> _init() async {
     try {
       final prefs = await SharedPreferences.getInstance();

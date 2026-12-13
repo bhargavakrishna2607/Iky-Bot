@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -11,6 +12,7 @@ import '../services/local_notification_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/celebration_burst.dart';
+import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/skeleton_card.dart';
 import '../widgets/task_card.dart';
@@ -32,15 +34,23 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   String? _celebrationText;
+  Timer? _celebrationTimer;
 
   void _showCelebration(String text) {
     HapticFeedback.mediumImpact();
+    _celebrationTimer?.cancel();
     setState(() => _celebrationText = text);
-    Future.delayed(const Duration(seconds: 3), () {
+    _celebrationTimer = Timer(const Duration(seconds: 3), () {
       if (mounted && _celebrationText == text) {
         setState(() => _celebrationText = null);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _celebrationTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -255,7 +265,16 @@ class _TasksScreenState extends State<TasksScreen> {
                                   children: [
                                     Icon(Icons.alarm_add_rounded,
                                             size: 42, color: pal.textSecondary)
-                                        .animate(onPlay: (c) => c.repeat(reverse: true))
+                                        .animate(
+                                          onPlay: (c) {
+                                            if (!(MediaQuery
+                                                    .maybeDisableAnimationsOf(
+                                                        context) ??
+                                                false)) {
+                                              c.repeat(reverse: true);
+                                            }
+                                          },
+                                        )
                                         .scale(
                                           begin: const Offset(0.95, 0.95),
                                           end: const Offset(1.05, 1.05),
@@ -607,33 +626,32 @@ class _TasksScreenState extends State<TasksScreen> {
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: () {
+            final wasDone = item.done;
             HapticFeedback.lightImpact();
             taskProvider.toggleTodoDone(item.id);
+            if (!wasDone) {
+              final todayItems = taskProvider.todayTodos;
+              final allTodayDone = todayItems.isNotEmpty &&
+                  todayItems.every((t) => t.id == item.id || t.done);
+              _showCelebration(
+                allTodayDone
+                    ? "All of today's to-dos done!"
+                    : 'Completed "${item.title}"!',
+              );
+            }
           },
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 24,
-                  height: 24,
-                  margin: const EdgeInsets.only(top: 1),
-                  decoration: BoxDecoration(
-                    color: item.done ? AppColors.statusActive : Colors.transparent,
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(
-                      color: item.done
-                          ? AppColors.statusActive
-                          : pal.textSecondary,
-                      width: 2,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: AnimatedTodoCheck(
+                    checked: item.done,
+                    activeColor: AppColors.statusActive,
+                    borderColor: pal.textSecondary,
                   ),
-                  child: item.done
-                      ? const Icon(Icons.check_rounded,
-                          size: 16, color: Colors.white)
-                      : null,
                 ),
                 const SizedBox(width: 12),
                 Expanded(

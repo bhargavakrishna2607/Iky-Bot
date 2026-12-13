@@ -14,10 +14,13 @@ import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/perf_probe.dart';
+import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import 'chat_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
+import 'settings_sub_screens.dart';
 import 'tasks_screen.dart';
 
 class MainNavigation extends StatefulWidget {
@@ -28,15 +31,33 @@ class MainNavigation extends StatefulWidget {
 }
 
 class _MainNavigationState extends State<MainNavigation>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int _currentIndex = 0;
   Timer? _briefingCheckTimer;
   String? _spokenDateKey;
+  late final List<Widget> _screens;
+  late final AnimationController _tabFadeCtrl;
+  late final Animation<double> _tabFadeAnim;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _screens = [
+      HomeScreen(onNavigateTab: _onTabSelected),
+      ChatScreen(onNavigateTab: _onTabSelected),
+      const TasksScreen(),
+      const SettingsScreen(),
+    ];
+    _tabFadeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+      value: 1.0,
+    );
+    _tabFadeAnim = CurvedAnimation(
+      parent: _tabFadeCtrl,
+      curve: Curves.easeOutCubic,
+    );
     _initLauncherShortcuts();
     _briefingCheckTimer = Timer.periodic(
       const Duration(seconds: 45),
@@ -46,10 +67,16 @@ class _MainNavigationState extends State<MainNavigation>
       if (!mounted) return;
       final notif = context.read<LocalNotificationService?>();
       if (notif != null) {
-        if (notif.pendingOpenChat) {
+        if (notif.pendingOpenUpdate) {
+          notif.clearPendingOpenUpdate();
+          _openUpdateScreen();
+        } else if (notif.pendingOpenChat) {
           notif.clearPendingOpenChat();
           _openChatFromNotification();
         }
+        notif.onOpenUpdate = () {
+          if (mounted) _openUpdateScreen();
+        };
         notif.onNotificationTap = (payload) {
           if (!mounted) return;
           if (payload != null && payload.contains('briefing')) {
@@ -85,7 +112,88 @@ class _MainNavigationState extends State<MainNavigation>
             ),
           );
       };
+      _maybeShowWhatsNewSheet();
     });
+  }
+
+  void _openUpdateScreen() {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      IkyRoute.push(context, const UpdatesAboutScreen()),
+    );
+  }
+
+  Future<void> _maybeShowWhatsNewSheet() async {
+    final updater = context.read<AppUpdaterService?>();
+    if (updater == null || !updater.shouldShowWhatsNew || !mounted) return;
+    await updater.markWhatsNewSeen();
+    if (!mounted) return;
+    final pal = IkyPalette.of(context);
+    final notes = updater.whatsNewNotes;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: pal.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 28),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pal.tealTint,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      "What's new in ${updater.currentVersion}",
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                notes,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: pal.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Got it'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _openChatFromNotification() {
@@ -126,6 +234,7 @@ class _MainNavigationState extends State<MainNavigation>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _briefingCheckTimer?.cancel();
+    _tabFadeCtrl.dispose();
     super.dispose();
   }
 
@@ -178,7 +287,24 @@ class _MainNavigationState extends State<MainNavigation>
   void _onTabSelected(int index, {bool openCreateTask = false}) {
     if (_currentIndex != index) {
       HapticFeedback.selectionClick();
+      Stopwatch? sw;
+      if (kProfileMode) {
+        sw = Stopwatch()..start();
+      }
+      final disableAnims =
+          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       setState(() => _currentIndex = index);
+      if (!disableAnims) {
+        _tabFadeCtrl.forward(from: 0.72);
+      } else {
+        _tabFadeCtrl.value = 1.0;
+      }
+      if (kProfileMode && sw != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          sw!.stop();
+          PerfProbe.instance.recordTabSwitch(index, sw.elapsedMilliseconds);
+        });
+      }
     }
     if (openCreateTask && index == 2) {
       context.read<TaskProvider>().setSegment('todo');
@@ -193,20 +319,20 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
-    final updater = context.watch<AppUpdaterService?>();
-    final List<Widget> screens = [
-      HomeScreen(onNavigateTab: _onTabSelected),
-      ChatScreen(onNavigateTab: _onTabSelected),
-      const TasksScreen(),
-      const SettingsScreen(),
-    ];
+    final disableAnims = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final showUpdateDot = context.select<AppUpdaterService?, bool>(
+      (u) => u?.showSettingsDot ?? false,
+    );
 
-    final navItems = [
+    const navItems = [
       (icon: Icons.home_rounded, label: 'Home'),
       (icon: Icons.chat_bubble_rounded, label: 'Chat'),
       (icon: Icons.check_circle_rounded, label: 'Tasks'),
       (icon: Icons.settings_rounded, label: 'Settings'),
     ];
+    const double activeWeight = 1.7;
+    const double inactiveWeight = 1.0;
+    const double totalWeight = activeWeight + (3 * inactiveWeight);
 
     return PopScope(
       canPop: _currentIndex == 0,
@@ -217,149 +343,136 @@ class _MainNavigationState extends State<MainNavigation>
       },
       child: Scaffold(
         backgroundColor: pal.bg,
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: Curves.linear,
-        switchOutCurve: Curves.linear,
-        transitionBuilder: (child, anim) {
-          final isIncoming = child.key == ValueKey<int>(_currentIndex);
-          final fade = isIncoming
-              ? anim.drive(
-                  CurveTween(
-                    curve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
-                  ),
-                )
-              : anim.drive(
-                  CurveTween(
-                    curve: const Interval(0.60, 1.0, curve: Curves.easeInCubic),
-                  ),
-                );
-          return FadeTransition(
-            opacity: fade,
-            child: child,
-          );
-        },
-        child: KeyedSubtree(
-          key: ValueKey<int>(_currentIndex),
-          child: screens[_currentIndex],
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          padding: const EdgeInsets.all(6),
-          height: 64,
-          decoration: BoxDecoration(
-            color: pal.card,
-            borderRadius: BorderRadius.circular(32),
-            border: Border.all(color: pal.border),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x14000000),
-                blurRadius: 18,
-                offset: Offset(0, 6),
-              ),
-            ],
+        body: FadeTransition(
+          opacity: _tabFadeAnim,
+          child: IndexedStack(
+            index: _currentIndex,
+            children: List.generate(_screens.length, (i) {
+              return TickerMode(
+                enabled: _currentIndex == i,
+                child: RepaintBoundary(child: _screens[i]),
+              );
+            }),
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final tabWidth = constraints.maxWidth / navItems.length;
-              return Stack(
-                children: [
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutBack,
-                    left: _currentIndex * tabWidth,
-                    top: 0,
-                    bottom: 0,
-                    width: tabWidth,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: pal.pillBg,
-                        borderRadius: BorderRadius.circular(26),
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            padding: const EdgeInsets.all(6),
+            height: 64,
+            decoration: BoxDecoration(
+              color: pal.card,
+              borderRadius: BorderRadius.circular(32),
+              border: Border.all(color: pal.border, width: 1.2),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final unit = constraints.maxWidth / totalWeight;
+                final pillWidth = unit * activeWeight;
+                final pillLeft = _currentIndex * unit;
+
+                return Stack(
+                  children: [
+                    AnimatedPositioned(
+                      duration: disableAnims
+                          ? Duration.zero
+                          : const Duration(milliseconds: 280),
+                      curve: Curves.easeOutBack,
+                      left: pillLeft,
+                      top: 0,
+                      bottom: 0,
+                      width: pillWidth,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: pal.pillBg,
+                          borderRadius: BorderRadius.circular(26),
+                        ),
                       ),
                     ),
-                  ),
-                  Row(
-                    children: List.generate(navItems.length, (index) {
-                      final active = _currentIndex == index;
-                      final item = navItems[index];
-                      return Expanded(
-                        child: Pressable(
-                          enableHaptic: false,
-                          onTap: () => _onTabSelected(index),
-                          borderRadius: BorderRadius.circular(26),
-                          child: SizedBox(
-                            height: double.infinity,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 3),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  AnimatedScale(
-                                    scale: active ? 1.06 : 0.96,
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutBack,
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        Icon(
-                                          item.icon,
-                                          size: 18,
-                                          color: active
-                                              ? pal.pillFg
-                                              : pal.textSecondary,
-                                        ),
-                                        if (index == 3 &&
-                                            (updater?.hasAvailableUpdate ??
-                                                false))
-                                          Positioned(
-                                            right: -3,
-                                            top: -2,
-                                            child: Container(
-                                              width: 8,
-                                              height: 8,
-                                              decoration: const BoxDecoration(
-                                                color: AppColors.danger,
-                                                shape: BoxShape.circle,
+                    Row(
+                      children: List.generate(navItems.length, (index) {
+                        final active = _currentIndex == index;
+                        final item = navItems[index];
+                        return Expanded(
+                          flex: active ? 170 : 100,
+                          child: Pressable(
+                            enableHaptic: false,
+                            onTap: () => _onTabSelected(index),
+                            borderRadius: BorderRadius.circular(26),
+                            child: SizedBox(
+                              height: double.infinity,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    AnimatedScale(
+                                      scale: active ? 1.06 : 0.96,
+                                      duration: disableAnims
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 220),
+                                      curve: Curves.easeOutBack,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Icon(
+                                            item.icon,
+                                            size: 18,
+                                            color: active
+                                                ? pal.pillFg
+                                                : pal.textSecondary,
+                                          ),
+                                          if (index == 3 && showUpdateDot)
+                                            Positioned(
+                                              right: -3,
+                                              top: -2,
+                                              child: Container(
+                                                width: 8,
+                                                height: 8,
+                                                decoration:
+                                                    const BoxDecoration(
+                                                  color: AppColors.danger,
+                                                  shape: BoxShape.circle,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  if (active) ...[
-                                    const SizedBox(width: 4),
-                                    Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          item.label,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            color: pal.pillFg,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
+                                    if (active) ...[
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            item.label,
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            style: TextStyle(
+                                              color: pal.pillFg,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    }),
-                  ),
-                ],
-              );
-            },
+                        );
+                      }),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
-      ),
       ),
     );
   }

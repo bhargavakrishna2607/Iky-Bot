@@ -10,6 +10,7 @@ import '../widgets/api_key_setup_cards.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/email_setup_card.dart';
 import '../widgets/iky_logo.dart';
+import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/typing_dots.dart';
 import '../widgets/voice_orb_widget.dart';
@@ -29,9 +30,37 @@ class _ChatScreenState extends State<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   int _lastMsgCount = 0;
   String _lastTailText = '';
+  bool _hasDraftText = false;
+  bool _showJumpToLatest = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _textController.addListener(_onTextChanged);
+    _scrollController.addListener(_onScrollChanged);
+  }
+
+  void _onTextChanged() {
+    final hasText = _textController.text.trim().isNotEmpty;
+    if (hasText != _hasDraftText && mounted) {
+      setState(() => _hasDraftText = hasText);
+    }
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollController.hasClients) return;
+    final max = _scrollController.position.maxScrollExtent;
+    final offset = _scrollController.offset;
+    final shouldShow = (max - offset) > 160;
+    if (shouldShow != _showJumpToLatest && mounted) {
+      setState(() => _showJumpToLatest = shouldShow);
+    }
+  }
 
   @override
   void dispose() {
+    _textController.removeListener(_onTextChanged);
+    _scrollController.removeListener(_onScrollChanged);
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -270,77 +299,157 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: chatProvider.isInitializing
-                ? const Center(child: CircularProgressIndicator())
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    itemCount: chatProvider.messages.length +
-                        (chatProvider.isLoading ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index >= chatProvider.messages.length) {
-                        return const TypingDots();
-                      }
-                      final message = chatProvider.messages[index];
-                      return ChatBubble(
-                        message: message,
-                        onConfirmAction: (actionId, confirm) {
-                          chatProvider.resolveConfirmation(
-                              message.id, actionId, confirm);
-                        },
-                        onActionLink: (actionType, msg) async {
-                          if (actionType == 'open_email_setup') {
-                            _openEmailSetupSheet(context);
-                          } else if (actionType == 'open_ai_setup') {
-                            _openAiSetupSheet(context);
-                          } else if (actionType == 'open_calendar') {
-                            final rawMs = msg.actionPayload?['start_ms'];
-                            final ms = rawMs is num ? rawMs.toInt() : null;
-                            await chatProvider.openCalendarApp(startMs: ms);
-                          } else if (actionType == 'undo_calendar_event') {
-                            final res =
-                                await chatProvider.undoCalendarEvent(msg.id);
-                            if (context.mounted && res['ok'] != true) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    (res['reason'] ?? 'Could not undo event.')
-                                        .toString(),
-                                  ),
-                                ),
-                              );
+            child: Stack(
+              children: [
+                chatProvider.isInitializing
+                    ? const Center(child: CircularProgressIndicator())
+                    : EdgeFadeOverlay(
+                        bgColor: pal.bg,
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          physics: const BouncingScrollPhysics(
+                            parent: AlwaysScrollableScrollPhysics(),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          itemCount: chatProvider.messages.length +
+                              (chatProvider.isLoading ? 1 : 0),
+                          itemBuilder: (context, index) {
+                            if (index >= chatProvider.messages.length) {
+                              return const TypingDots();
                             }
-                          } else if (actionType == 'open_tasks') {
-                            context.read<TaskProvider>().setSegment('todo');
-                            widget.onNavigateTab?.call(2);
-                          } else if (actionType == 'undo_todo') {
-                            final res = await chatProvider.undoCreatedTodo(msg.id);
-                            if (context.mounted && res['ok'] != true) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    (res['reason'] ?? 'Could not undo to-do.')
-                                        .toString(),
-                                  ),
+                            final message = chatProvider.messages[index];
+                            return RepaintBoundary(
+                              key: ValueKey<String>(message.id),
+                              child: ChatBubble(
+                                message: message,
+                                onConfirmAction: (actionId, confirm) {
+                                  chatProvider.resolveConfirmation(
+                                    message.id,
+                                    actionId,
+                                    confirm,
+                                  );
+                                },
+                                onActionLink: (actionType, msg) async {
+                                  if (actionType == 'open_email_setup') {
+                                    _openEmailSetupSheet(context);
+                                  } else if (actionType == 'open_ai_setup') {
+                                    _openAiSetupSheet(context);
+                                  } else if (actionType == 'open_calendar') {
+                                    final rawMs = msg.actionPayload?['start_ms'];
+                                    final ms =
+                                        rawMs is num ? rawMs.toInt() : null;
+                                    await chatProvider.openCalendarApp(
+                                      startMs: ms,
+                                    );
+                                  } else if (actionType ==
+                                      'undo_calendar_event') {
+                                    final res = await chatProvider
+                                        .undoCalendarEvent(msg.id);
+                                    if (context.mounted && res['ok'] != true) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            (res['reason'] ??
+                                                    'Could not undo event.')
+                                                .toString(),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } else if (actionType == 'open_tasks') {
+                                    context
+                                        .read<TaskProvider>()
+                                        .setSegment('todo');
+                                    widget.onNavigateTab?.call(2);
+                                  } else if (actionType == 'undo_todo') {
+                                    final res = await chatProvider
+                                        .undoCreatedTodo(msg.id);
+                                    if (context.mounted && res['ok'] != true) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            (res['reason'] ??
+                                                    'Could not undo to-do.')
+                                                .toString(),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } else if (actionType ==
+                                          'open_calendar_permission' ||
+                                      actionType == 'open_app_settings') {
+                                    await _handleCalendarPermissionAction(
+                                      context,
+                                    );
+                                  }
+                                },
+                                onSpeak: () {
+                                  if (voiceService.isSpeaking) {
+                                    voiceService.stopSpeaking();
+                                  } else {
+                                    voiceService.speak(message.text);
+                                  }
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                Positioned(
+                  right: 16,
+                  bottom: 12,
+                  child: AnimatedScale(
+                    scale: _showJumpToLatest ? 1.0 : 0.0,
+                    duration:
+                        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                    curve: Curves.easeOutBack,
+                    child: IgnorePointer(
+                      ignoring: !_showJumpToLatest,
+                      child: Pressable(
+                        onTap: _scrollToBottom,
+                        borderRadius: BorderRadius.circular(22),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pal.pillBg,
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.arrow_downward_rounded,
+                                size: 16,
+                                color: pal.pillFg,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Latest',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: pal.pillFg,
                                 ),
-                              );
-                            }
-                          } else if (actionType == 'open_calendar_permission' ||
-                              actionType == 'open_app_settings') {
-                            await _handleCalendarPermissionAction(context);
-                          }
-                        },
-                        onSpeak: () {
-                          if (voiceService.isSpeaking) {
-                            voiceService.stopSpeaking();
-                          } else {
-                            voiceService.speak(message.text);
-                          }
-                        },
-                      );
-                    },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
+                ),
+              ],
+            ),
           ),
 
           // Suggestion pills under greeting
@@ -443,49 +552,6 @@ class _ChatScreenState extends State<ChatScreen> {
             child: SafeArea(
               child: Row(
                 children: [
-                  Pressable(
-                    onTap: () async {
-                      if (voiceService.isListening) {
-                        await voiceService.stopListening();
-                      } else {
-                        await voiceService.startListening(
-                          onPartialResult: (partialText) {
-                            _textController.text = partialText;
-                          },
-                          onFinalResult: (spokenText) {
-                            _textController.clear();
-                            _sendPrompt(spokenText);
-                          },
-                        );
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(24),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.all(11),
-                      decoration: BoxDecoration(
-                        color: voiceService.isListening
-                            ? AppColors.danger
-                            : pal.card,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: voiceService.isListening
-                              ? AppColors.danger
-                              : pal.border,
-                        ),
-                      ),
-                      child: Icon(
-                        voiceService.isListening
-                            ? Icons.mic_rounded
-                            : Icons.mic_none_rounded,
-                        color: voiceService.isListening
-                            ? Colors.white
-                            : pal.textPrimary,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
                   Expanded(
                     child: TextField(
                       controller: _textController,
@@ -506,20 +572,62 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   const SizedBox(width: 10),
                   Pressable(
-                    onTap: (chatProvider.isLoading || chatProvider.isStreaming)
-                        ? null
-                        : () => _sendPrompt(),
+                    onTap: _hasDraftText
+                        ? ((chatProvider.isLoading || chatProvider.isStreaming)
+                            ? null
+                            : () => _sendPrompt())
+                        : () async {
+                            if (voiceService.isListening) {
+                              await voiceService.stopListening();
+                            } else {
+                              await voiceService.startListening(
+                                onPartialResult: (partialText) {
+                                  _textController.text = partialText;
+                                },
+                                onFinalResult: (spokenText) {
+                                  _textController.clear();
+                                  _sendPrompt(spokenText);
+                                },
+                              );
+                            }
+                          },
                     borderRadius: BorderRadius.circular(24),
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: pal.pillBg,
+                        color: (!_hasDraftText && voiceService.isListening)
+                            ? AppColors.danger
+                            : pal.pillBg,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(
-                        Icons.arrow_upward_rounded,
-                        color: pal.pillFg,
-                        size: 20,
+                      child: AnimatedSwitcher(
+                        duration:
+                            (MediaQuery.maybeDisableAnimationsOf(context) ??
+                                    false)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                        transitionBuilder: (child, anim) => ScaleTransition(
+                          scale: anim,
+                          child: FadeTransition(opacity: anim, child: child),
+                        ),
+                        child: Icon(
+                          _hasDraftText
+                              ? Icons.arrow_upward_rounded
+                              : (voiceService.isListening
+                                  ? Icons.mic_rounded
+                                  : Icons.mic_none_rounded),
+                          key: ValueKey<String>(
+                            _hasDraftText
+                                ? 'send'
+                                : (voiceService.isListening
+                                    ? 'listening'
+                                    : 'mic'),
+                          ),
+                          color: (!_hasDraftText && voiceService.isListening)
+                              ? Colors.white
+                              : pal.pillFg,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),

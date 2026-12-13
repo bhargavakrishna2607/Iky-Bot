@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <group android:name="badge_group"
+                android:pivotX="54"
+                android:pivotY="54">
+                <path
+                    android:name="badge_bg"
+                    android:fillColor="#141414"
+                    android:pathData="M54,18 C73.88,18 90,34.12 90,54 C90,73.88 73.88,90 54,90 C34.12,90 18,73.88 18,54 C18,34.12 34.12,18 54,18 Z" />
+            </group>
+            <path
+                android:name="i_stem"
+                android:pathData="M54,73 L54,48"
+                android:strokeColor="#F9F7F1"
+                android:strokeWidth="10.5"
+                android:strokeLineCap="round"
+                android:trimPathEnd="0" />
+            <group
+                android:name="dot_group"
+                android:pivotX="54"
+                android:pivotY="33"
+                android:translateY="-14"
+                android:scaleX="0.2"
+                android:scaleY="0.2">
+                <path
+                    android:name="i_dot"
+                    android:fillColor="#F5E6A3"
+                    android:pathData="M54,27 A6,6 0 1,1 53.99,27 Z" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="i_stem">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="trimPathEnd"
+                android:startOffset="40"
+                android:duration="380"
+                android:valueFrom="0"
+                android:valueTo="1"
+                android:valueType="floatType"
+                android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="dot_group">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator
+                    android:propertyName="translateY"
+                    android:startOffset="160"
+                    android:duration="420"
+                    android:valueFrom="-14"
+                    android:valueTo="0"
+                    android:valueType="floatType"
+                    android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:startOffset="160"
+                    android:duration="380"
+                    android:valueFrom="0.2"
+                    android:valueTo="1"
+                    android:valueType="floatType"
+                    android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:startOffset="160"
+                    android:duration="380"
+                    android:valueFrom="0.2"
+                    android:valueTo="1"
+                    android:valueType="floatType"
+                    android:interpolator="@android:interpolator/overshoot" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

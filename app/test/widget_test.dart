@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:device_calendar/device_calendar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +28,7 @@ import 'package:iky_bot/screens/main_navigation.dart';
 import 'package:iky_bot/screens/memory_screen.dart';
 import 'package:iky_bot/screens/onboarding_screen.dart';
 import 'package:iky_bot/screens/settings_screen.dart';
+import 'package:iky_bot/screens/settings_sub_screens.dart';
 import 'package:iky_bot/screens/tasks_screen.dart';
 import 'package:iky_bot/services/alarm_audio_service.dart';
 import 'package:iky_bot/services/app_updater_service.dart';
@@ -46,6 +48,7 @@ import 'package:iky_bot/theme/app_theme.dart';
 import 'package:iky_bot/utils/time_formatter.dart';
 import 'package:iky_bot/widgets/chat_bubble.dart';
 import 'package:iky_bot/widgets/email_setup_card.dart';
+import 'package:iky_bot/widgets/iky_intro_overlay.dart';
 import 'package:iky_bot/widgets/pressable.dart';
 import 'package:iky_bot/widgets/task_card.dart';
 import 'package:iky_bot/widgets/voice_orb_widget.dart';
@@ -416,6 +419,11 @@ void main() {
       expect(find.text("Today's plan"), findsOneWidget);
       expect(find.text('New task'), findsOneWidget);
       expect(find.text('My routines'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Add a daily briefing'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Add a daily briefing'), findsOneWidget);
       expect(find.textContaining('SQLite'), findsNothing);
     });
@@ -431,6 +439,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
 
       expect(find.text('Nothing queued here'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Add a daily briefing'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Add a daily briefing'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -478,30 +491,50 @@ void main() {
       expect(find.text('Connect your AI'), findsOneWidget);
       expect(find.text('Open Google AI Studio'), findsOneWidget);
 
-      // Open Settings and verify only Alice/Lily/Sarah, 24h toggle, neutral Updater & 7-tap hidden log
+      // Open Settings hub & verify Voice, Appearance, Updates & About + 7-tap hidden log
       DiagnosticLogService.instance.log('Chat', 'Sample hidden diagnostic');
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('Voice'));
+      await tester.pumpAndSettle();
       expect(find.text('Alice'), findsOneWidget);
       expect(find.text('Lily'), findsOneWidget);
       expect(find.text('Sarah'), findsOneWidget);
-
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('24-hour time'), findsOneWidget);
 
       await tester.scrollUntilVisible(
-        find.text('Version 2.0.4'),
-        300,
+        find.text('Appearance'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
+      expect(find.text('24-hour time'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Updates & About'),
+        250,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      expect(find.text('Version 2.0.4'), findsOneWidget);
+      await tester.tap(find.text('Updates & About'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('v2.0.4 (208)'), findsOneWidget);
       expect(find.text('Check for updates'), findsOneWidget);
       expect(find.text('Diagnostic & Task Audit'), findsNothing);
 
+      await tester.scrollUntilVisible(
+        find.text('v2.0.4 (208)'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       for (int i = 0; i < 7; i++) {
-        await tester.tap(find.text('Version 2.0.4'));
+        await tester.tap(find.text('v2.0.4 (208)'));
       }
       await tester.pumpAndSettle();
       expect(find.text('Diagnostic & Task Audit'), findsOneWidget);
@@ -754,6 +787,8 @@ void main() {
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
       expect(find.text('Edit Profile'), findsOneWidget);
@@ -818,11 +853,19 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Check for updates'),
+        find.text('Updates & About'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Updates & About'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Check for updates'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Check for updates'));
       await tester.pumpAndSettle();
       expect(
@@ -851,7 +894,7 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen(), textScale: 1.35));
       await tester.pump(const Duration(milliseconds: 450));
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Settings'), findsWidgets);
     });
   });
 
@@ -916,10 +959,12 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Delete all my data'),
+        find.text('Privacy & Data'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Privacy & Data'));
       await tester.pumpAndSettle();
 
       expect(find.text('Hide content in recent apps'), findsOneWidget);
@@ -931,15 +976,11 @@ void main() {
       await tester.tap(find.text('What Iky shares'));
       await tester.pumpAndSettle();
       expect(
-        find.text(
-          'Messages go to Google Gemini using your own API key for answers and assistant actions.',
-        ),
+        find.textContaining('Google Gemini'),
         findsOneWidget,
       );
       expect(
-        find.text(
-          'No analytics, no ads, and no Iky server — everything stays encrypted on your phone.',
-        ),
+        find.textContaining('No Iky server, no analytics, and no ads.'),
         findsOneWidget,
       );
     });
@@ -1304,6 +1345,8 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.text('Voice'));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
       await tester.pump(const Duration(seconds: 1));
     });
@@ -1324,6 +1367,8 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Voice'));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
       expect(find.text('Add a voice key to hear Iky'), findsNothing);
 
@@ -1474,7 +1519,7 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 250));
-      await tester.drag(find.byType(ListView), const Offset(0, -900));
+      await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
       expect(find.text('Use my Google Calendar'), findsNothing);
     });
@@ -1546,19 +1591,7 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 250));
-      await tester.scrollUntilVisible(
-        find.text('Connections'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Connections'), findsOneWidget);
-
-      await tester.scrollUntilVisible(
-        find.text('Voice (ElevenLabs)'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
 
       expect(find.text('AI (Gemini)'), findsOneWidget);
@@ -1570,9 +1603,9 @@ void main() {
       expect(find.textContaining('sk_MySecretElevenKey5432'), findsNothing);
 
       // Overflow menu -> Remove key -> Cancel keeps key
-      await tester.ensureVisible(find.byTooltip('More options for AI (Gemini)'));
+      await tester.ensureVisible(find.byTooltip('AI (Gemini) options'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('More options for AI (Gemini)'));
+      await tester.tap(find.byTooltip('AI (Gemini) options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remove key'));
       await tester.pumpAndSettle();
@@ -1582,7 +1615,7 @@ void main() {
       expect(h.secrets.hasGemini, isTrue);
 
       // Overflow menu -> Remove key -> Confirm deletes key and logs reason
-      await tester.tap(find.byTooltip('More options for AI (Gemini)'));
+      await tester.tap(find.byTooltip('AI (Gemini) options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remove key'));
       await tester.pumpAndSettle();
@@ -1908,11 +1941,11 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const HomeScreen()));
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Update available - v2.9.0'), findsOneWidget);
+      expect(find.text('Iky 2.9.0 is available'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Dismiss'));
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Update available - v2.9.0'), findsNothing);
+      expect(find.text('Iky 2.9.0 is available'), findsNothing);
       expect(h.updater.hasAvailableUpdate, isTrue);
     });
   });
@@ -2696,19 +2729,16 @@ void main() {
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 250));
 
+      expect(find.text('Memory'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('What Iky remembers'),
+        find.text('Privacy & Data'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('What Iky remembers'), findsOneWidget);
+      await tester.tap(find.text('Privacy & Data'));
+      await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(
-        find.text('Clear Chat History'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Clear Chat History'));
+      await tester.tap(find.text('Clear chat history'));
       await tester.pump(const Duration(milliseconds: 250));
       expect(
         find.text(
@@ -2771,6 +2801,11 @@ void main() {
       // HomeScreen shows unified Today card
       await tester.pumpWidget(h.wrap(const HomeScreen()));
       await tester.pump(const Duration(milliseconds: 250));
+      await tester.scrollUntilVisible(
+        find.text('Today'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Today'), findsOneWidget);
       expect(find.text('Dentist'), findsOneWidget);
     });
@@ -2968,6 +3003,8 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
       expect(find.text('Default To-do Reminder'), findsOneWidget);
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
@@ -3017,25 +3054,41 @@ void main() {
 
         await tester.scrollUntilVisible(
           find.text('Connections'),
-          250,
+          200,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.tap(find.text('Connections'));
         await tester.pumpAndSettle();
         expect(find.text('AI (Gemini)'), findsOneWidget);
-        expect(find.text('Key: AIza••••1234'), findsOneWidget);
-        expect(find.text('Key: sk_S••••5678'), findsOneWidget);
+        expect(find.text('AIza••••1234'), findsOneWidget);
+        expect(find.text('sk_S••••5678'), findsOneWidget);
         expect(find.text('Connected'), findsWidgets);
+        await tester.scrollUntilVisible(
+          find.text('alex.long.address@gmail.com'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('alex.long.address@gmail.com'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
         await tester.scrollUntilVisible(
-          find.text('Replay Welcome Guide'),
+          find.text('Updates & About'),
           250,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.tap(find.text('Updates & About'));
         await tester.pumpAndSettle();
         expect(find.text('Check for updates'), findsOneWidget);
+        expect(find.text('Replay Welcome Guide'), findsOneWidget);
         expect(tester.takeException(), isNull);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       }
     });
 
@@ -3099,6 +3152,11 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const HomeScreen()));
       await tester.pump(const Duration(milliseconds: 250));
+      await tester.scrollUntilVisible(
+        find.text('Today'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Today'), findsOneWidget);
       expect(find.text("Today's Routines"), findsNothing);
       expect(find.text('Submit assignment'), findsOneWidget);
@@ -3191,8 +3249,13 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 350));
         expect(tester.takeException(), isNull);
-        expect(find.text('Today'), findsOneWidget);
         expect(find.text('Quick Actions'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Today'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Today'), findsOneWidget);
 
         await tester.tap(find.byIcon(Icons.settings_rounded));
         await tester.pump(const Duration(milliseconds: 350));
@@ -3280,6 +3343,373 @@ void main() {
       await diag.clear();
       expect(diag.entries, isEmpty);
       expect(prefs.containsKey('diagnosticLogs.entries.v2'), isFalse);
+    });
+  });
+
+  group('v2.0.7 Phase 4-7 - Updater, SHA-256, Dedupe, Dev Keys, DB v8, Intro & 1.3x Sub-screens', () {
+    test('compareVersionAndBuild handles semantic versions and strictly higher build numbers', () {
+      expect(AppUpdaterService.compareVersionAndBuild('2.0.7', 208, 'v2.0.8+209'), lessThan(0));
+      expect(AppUpdaterService.compareVersionAndBuild('2.0.7', 208, 'v2.0.7+209'), lessThan(0));
+      expect(AppUpdaterService.compareVersionAndBuild('2.0.7', 208, 'v2.0.7+208'), 0);
+      expect(AppUpdaterService.compareVersionAndBuild('2.0.7', 208, 'v2.0.6+999'), greaterThan(0));
+      expect(AppUpdaterService.parseVersionAndBuild('v2.0.8+209').buildNumber, 209);
+    });
+
+    test('downloadAndInstallUpdate verifies SHA-256 and refuses install on mismatch', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('iky_upd_test_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final payload = utf8.encode('fake-apk-binary-bytes');
+      String servedSha = '0' * 64;
+      String? installedPath;
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response(
+            jsonEncode({
+              'tag_name': 'v2.0.8+209',
+              'body': 'Update notes',
+              'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.0.8',
+              'assets': [
+                {
+                  'name': 'IkyBot-2.0.8-arm64-v8a.apk',
+                  'browser_download_url': 'https://example.com/IkyBot-2.0.8-arm64-v8a.apk',
+                  'size': payload.length,
+                },
+                {
+                  'name': 'SHA256SUMS.txt',
+                  'browser_download_url': 'https://example.com/SHA256SUMS.txt',
+                  'size': 120,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/SHA256SUMS.txt')) {
+          return http.Response('$servedSha  IkyBot-2.0.8-arm64-v8a.apk\n', 200);
+        }
+        if (req.url.path.endsWith('/IkyBot-2.0.8-arm64-v8a.apk')) {
+          return http.Response.bytes(payload, 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final updater = AppUpdaterService(
+        httpClient: client,
+        skipPlatformInit: true,
+        versionOverride: '2.0.7',
+        buildNumberOverride: 208,
+        supportedAbisOverride: const ['arm64-v8a'],
+        cacheDirOverride: () async => tempDir,
+        canInstallOverride: () async => true,
+        installApkOverride: (path) async {
+          installedPath = path;
+          return true;
+        },
+      );
+      await updater.checkForUpdates(forceRefresh: true);
+      expect(updater.hasAvailableUpdate, isTrue);
+
+      // 1. Mismatch must refuse install
+      final okMismatch = await updater.downloadAndInstallUpdate();
+      expect(okMismatch, isFalse);
+      expect(updater.downloadStage, ApkDownloadStage.error);
+      expect(updater.downloadError, contains('checksum'));
+      expect(installedPath, isNull);
+
+      // 2. Real matching checksum must pass and invoke installer
+      servedSha = sha256.convert(payload).toString();
+      final okMatch = await updater.downloadAndInstallUpdate();
+      expect(okMatch, isTrue);
+      expect(updater.downloadStage, ApkDownloadStage.readyToInstall);
+      expect(installedPath, isNotNull);
+      expect(File(installedPath!).existsSync(), isTrue);
+    });
+
+    test('maybeNotifyUpdateAvailable sends at most one notification per version', () async {
+      SharedPreferences.setMockInitialValues({});
+      String activeTag = 'v2.0.8+209';
+      final notified = <String>[];
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response(
+            jsonEncode({
+              'tag_name': activeTag,
+              'body': 'New update',
+              'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
+              'assets': [],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final updater = AppUpdaterService(
+        httpClient: client,
+        versionOverride: '2.0.7',
+        buildNumberOverride: 208,
+        notifyUpdateOverride: (v) async {
+          notified.add(v);
+          return true;
+        },
+      );
+      await updater.checkForUpdates(forceRefresh: true);
+      expect(await updater.maybeNotifyUpdateAvailable(null), isTrue);
+      expect(await updater.maybeNotifyUpdateAvailable(null), isFalse);
+      expect(notified, ['2.0.8']);
+
+      activeTag = 'v2.0.9+210';
+      await updater.checkForUpdates(forceRefresh: true);
+      expect(await updater.maybeNotifyUpdateAvailable(null), isTrue);
+      expect(notified, ['2.0.8', '2.0.9']);
+    });
+
+    test('importBakedDevKeysIfEmpty sets defaults only when empty and preserves user changes or removal', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final secrets = SecretStoreService();
+      await secrets.initialize();
+
+      await secrets.importBakedDevKeysIfEmpty(
+        bakedGeminiOverride: 'AIzaBakedDefault1234',
+        bakedElevenOverride: 'sk_BakedDefault5678',
+      );
+      expect(secrets.geminiApiKey, 'AIzaBakedDefault1234');
+      expect(secrets.elevenlabsApiKey, 'sk_BakedDefault5678');
+
+      // User replaces Gemini key and removes ElevenLabs key -> re-import must NOT overwrite or resurrect
+      await secrets.saveGeminiApiKey('AIzaUserCustom9999');
+      await secrets.removeElevenLabsApiKey(reason: 'user_removed');
+      await secrets.importBakedDevKeysIfEmpty(
+        bakedGeminiOverride: 'AIzaBakedDefault1234',
+        bakedElevenOverride: 'sk_BakedDefault5678',
+      );
+      expect(secrets.geminiApiKey, 'AIzaUserCustom9999');
+      expect(secrets.elevenlabsApiKey, isEmpty);
+    });
+
+    test('DB v7 to v8 migration preserves tasks, todos, memories, conversations and backfills exchange pair', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      const dbDir = '/data/user/0/com.bhargava.iky/databases';
+      const dbPath = '$dbDir/iky_bot_encrypted.db';
+      final v7File = _FakeSqlDbFile('test-key', version: 7);
+      v7File.tables['tasks'] = [
+        {
+          'id': 't1',
+          'title': 'Morning Routine',
+          'task_type': 'custom',
+          'schedule_type': 'daily',
+          'time_of_day': '08:00',
+          'days_of_week': '1,2,3,4,5',
+          'status': 'active',
+          'created_at': '2026-12-10T08:00:00.000',
+          'is_completed': 0,
+        }
+      ];
+      v7File.tables['todos'] = [
+        {
+          'id': 'td1',
+          'title': 'Survive 208',
+          'done': 0,
+          'created_at': '2026-12-10T09:00:00.000',
+          'reminder_enabled': 0,
+        }
+      ];
+      v7File.tables['memories'] = [
+        {
+          'key': 'mem1',
+          'id': 'mem1',
+          'value': 'Desk is walnut',
+          'text': 'Desk is walnut',
+          'category': 'fact',
+          'created_at': '2026-12-10T09:00:00.000',
+          'last_used_at': '2026-12-10T09:00:00.000',
+          'updated_at': '2026-12-10T09:00:00.000',
+          'source': 'explicit',
+          'pinned': 0,
+        }
+      ];
+      v7File.tables['conversations'] = [
+        {
+          'id': 'c1',
+          'title': 'Old title',
+          'created_at': '2026-12-10T09:00:00.000',
+          'updated_at': '2026-12-10T09:05:00.000',
+          'last_message': 'Done!',
+          'message_count': 2,
+        }
+      ];
+      v7File.tables['messages'] = [
+        {
+          'id': 'm1',
+          'conversation_id': 'c1',
+          'text': 'Remember my desk is walnut',
+          'is_user': 1,
+          'timestamp': '2026-12-10T09:04:00.000',
+        },
+        {
+          'id': 'm2',
+          'conversation_id': 'c1',
+          'text': 'Done!',
+          'is_user': 0,
+          'timestamp': '2026-12-10T09:05:00.000',
+        },
+      ];
+
+      final db = LocalDbService(secrets: SecretStoreService());
+      db.dbDirOverride = () async => dbDir;
+      db.fileExistsOverride = (path) async => path == dbPath;
+      db.openDatabaseOverride = (
+        path, {
+        password,
+        version,
+        onConfigure,
+        onCreate,
+        onUpgrade,
+        onOpen,
+        bool readOnly = false,
+      }) async {
+        final handle = _FakeSqlDatabase(v7File);
+        if (v7File.version < (version ?? 8) && onUpgrade != null) {
+          await onUpgrade(handle, v7File.version, version ?? 8);
+          v7File.version = version ?? 8;
+        }
+        if (onOpen != null) {
+          await onOpen(handle);
+        }
+        return handle;
+      };
+      await db.initializeAndSeed();
+
+      expect((await db.listTasks()).map((t) => t.title), ['Morning Routine']);
+      expect((await db.listTodos()).map((t) => t.title), ['Survive 208']);
+      expect((await db.listMemoryItems()).map((m) => m.text), ['Desk is walnut']);
+      final convs = await db.listConversations();
+      expect(convs.length, 1);
+      expect(convs.first.lastUserMessage, 'Remember my desk is walnut');
+      expect(convs.first.lastAssistantMessage, 'Done!');
+
+      // Verify new v8 messages cleanly pair lastUserMessage + lastAssistantMessage
+      await db.addMessage(
+        conversationId: 'c1',
+        message: ChatMessage(
+          id: 'm3',
+          text: 'What color is my desk?',
+          isUser: true,
+          timestamp: DateTime(2026, 12, 10, 9, 10),
+        ),
+      );
+      await db.addMessage(
+        conversationId: 'c1',
+        message: ChatMessage(
+          id: 'm4',
+          text: 'Your desk is **walnut**.',
+          isUser: false,
+          timestamp: DateTime(2026, 12, 10, 9, 11),
+        ),
+      );
+      final updatedConvs = await db.listConversations();
+      expect(updatedConvs.first.lastUserMessage, 'What color is my desk?');
+      expect(updatedConvs.first.lastAssistantMessage, 'Your desk is **walnut**.');
+    });
+
+    testWidgets('IkyIntroOverlay supports tap-to-skip and respects disableAnimations', (tester) async {
+      bool done = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: IkyIntroOverlay(
+              appReady: true,
+              onFinished: () => done = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(done, isTrue);
+
+      bool skipped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: IkyIntroOverlay(
+            appReady: true,
+            onFinished: () => skipped = true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byType(IkyIntroOverlay));
+      await tester.pump();
+      expect(skipped, isTrue);
+    });
+
+    testWidgets('MainNavigation pill labels & Save new events to calendar picker render cleanly at 1.3x',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues({});
+      final h = _TestHarness();
+      h.calendar.retrieveCalendarsOverride = () async => [
+            Calendar(
+              id: 'cal1',
+              name: 'Work & Events Schedule',
+              accountName: 'alex.very.long.email@example.com',
+              accountType: 'com.google',
+              isReadOnly: false,
+              isDefault: true,
+            ),
+            Calendar(
+              id: 'cal2',
+              name: 'Personal',
+              accountName: 'alex.other@gmail.com',
+              accountType: 'com.google',
+              isReadOnly: false,
+              isDefault: false,
+            ),
+          ];
+      await h.settings.completeOnboarding(name: 'Alex');
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+          child: h.wrap(const MainNavigation()),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Home'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byIcon(Icons.settings_rounded));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Settings'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      // Verify Connections -> Save new events to sheet renders sectioned single-line rows cleanly at 1.3x
+      await tester.pumpWidget(
+        h.wrap(const ConnectionsSettingsScreen(), textScale: 1.3),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Connections'), findsWidgets);
+      await tester.scrollUntilVisible(
+        find.text('Save new events to'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Save new events to')),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save new events to'));
+      await tester.pumpAndSettle();
+      expect(find.text('alex.very.long.email@example.com'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
@@ -3481,6 +3911,8 @@ class _FakeSqlDatabase implements Database {
         return [
           {'name': 'id'},
           {'name': 'rolling_summary'},
+          {'name': 'last_user_message'},
+          {'name': 'last_assistant_message'},
         ];
       }
     }

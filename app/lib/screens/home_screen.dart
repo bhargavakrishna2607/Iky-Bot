@@ -10,8 +10,10 @@ import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/activity_card.dart';
+import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/voice_orb_widget.dart';
+import 'settings_sub_screens.dart';
 
 class HomeScreen extends StatelessWidget {
   final Function(int tabIndex, {bool openCreateTask})? onNavigateTab;
@@ -71,156 +73,215 @@ class HomeScreen extends StatelessWidget {
       backgroundColor: pal.bg,
       body: SafeArea(
         child: RefreshIndicator(
+          color: AppColors.pastelTeal,
+          backgroundColor: pal.card,
+          strokeWidth: 2.4,
           onRefresh: () async {
             await Future.wait([
               taskProvider.loadTasks(),
               chatProvider.refreshConversations(),
             ]);
           },
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Greeting & Big Date Header
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+          child: EdgeFadeOverlay(
+            bgColor: pal.bg,
+            child: CustomScrollView(
+              key: const PageStorageKey<String>('home_scroll'),
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              slivers: [
+                SliverAppBar(
+                  expandedHeight: 148,
+                  toolbarHeight: 0,
+                  floating: false,
+                  pinned: false,
+                  elevation: 0,
+                  scrolledUnderElevation: 0,
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  automaticallyImplyLeading: false,
+                  flexibleSpace: FlexibleSpaceBar(
+                    collapseMode: CollapseMode.parallax,
+                    background: SingleChildScrollView(
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Text(
-                            displayName.isNotEmpty
-                                ? 'Hello, $displayName!'
-                                : 'Hello!',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w600,
-                              color: pal.textSecondary,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Flexible(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    bigDateNum,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: TextStyle(
-                                      fontSize: 38,
-                                      fontWeight: FontWeight.w700,
-                                      color: pal.textPrimary,
-                                      letterSpacing: -1.0,
-                                    ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  displayName.isNotEmpty
+                                      ? 'Hello, $displayName!'
+                                      : 'Hello!',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.textSecondary,
+                                    letterSpacing: -0.2,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: AppColors.pastelYellow,
-                                  borderRadius: BorderRadius.circular(12),
+                                const SizedBox(height: 2),
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Flexible(
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          bigDateNum,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          style: TextStyle(
+                                            fontSize: 38,
+                                            fontWeight: FontWeight.w700,
+                                            color: pal.textPrimary,
+                                            letterSpacing: -1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.pastelYellow,
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        bigDayAbbr,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.blackPill,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
+                              ],
+                            ),
+                          ),
+                          Pressable(
+                            onTap: () => onNavigateTab?.call(3),
+                            borderRadius: BorderRadius.circular(28),
+                            child: Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: AppColors.pastelTeal,
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: pal.card, width: 2.5),
+                              ),
+                              child: Center(
                                 child: Text(
-                                  bigDayAbbr,
+                                  initial,
                                   style: const TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 19,
                                     fontWeight: FontWeight.w700,
                                     color: AppColors.blackPill,
                                   ),
                                 ),
                               ),
-                            ],
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    Pressable(
-                      onTap: () => onNavigateTab?.call(3),
-                      borderRadius: BorderRadius.circular(28),
-                      child: Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: AppColors.pastelTeal,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: pal.card, width: 2.5),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: AppColors.shadowSubtle,
-                              blurRadius: 10,
-                              offset: Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            initial,
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.blackPill,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-
-                if (updater != null && updater.showHomeBanner) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: pal.tealTint,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.pastelTeal),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.system_update_rounded,
-                            size: 18, color: pal.textPrimary),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => onNavigateTab?.call(3),
-                            child: Text(
-                              'Update available - v${updater.latestRelease!.version}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: pal.textPrimary,
-                              ),
-                            ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 2, 20, 20),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      if (updater != null && updater.showHomeBanner) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: pal.tealTint,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppColors.pastelTeal),
                           ),
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          tooltip: 'Dismiss',
-                          icon: Icon(Icons.close_rounded,
-                              size: 18, color: pal.textSecondary),
-                          onPressed: updater.dismissHomeBanner,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.system_update_rounded,
+                                    size: 18,
+                                    color: pal.textPrimary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Iky ${updater.latestRelease?.version ?? ''} is available',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: pal.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                    tooltip: 'Dismiss',
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: pal.textSecondary,
+                                    ),
+                                    onPressed: updater.dismissHomeBanner,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  FilledButton.tonal(
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        IkyRoute.push(
+                                          context,
+                                          const UpdatesAboutScreen(),
+                                        ),
+                                      );
+                                    },
+                                    child: const Text('Update'),
+                                  ),
+                                  TextButton(
+                                    onPressed: updater.remindMeLater,
+                                    child: const Text('Remind me later'),
+                                  ),
+                                  TextButton(
+                                    onPressed: updater.skipThisVersion,
+                                    child: const Text('Skip'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                  ),
-                ],
 
                 if (!settings.emailConnected) ...[
                   const SizedBox(height: 12),
@@ -267,13 +328,6 @@ class HomeScreen extends StatelessWidget {
                     color: pal.card,
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(color: pal.border),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: AppColors.shadowSubtle,
-                        blurRadius: 14,
-                        offset: Offset(0, 5),
-                      ),
-                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -487,24 +541,43 @@ class HomeScreen extends StatelessWidget {
                     onTap: () => onNavigateTab?.call(1),
                   )
                 else
-                  ...chatProvider.conversations.take(3).map(
-                        (conv) => ActivityCard(
-                          title: _stripMarkdown(conv.title),
-                          subtitle: conv.lastMessage != null
-                              ? _stripMarkdown(conv.lastMessage!)
-                              : '${conv.messageCount} messages',
-                          time: TimeFormatter.formatDateTimeTime(
-                            conv.updatedAt,
-                            use24Hour: settings.use24HourFormat,
-                          ),
-                          icon: Icons.chat_bubble_outline_rounded,
-                          iconBg: pal.yellowTint,
-                          onTap: () async {
-                            await chatProvider.selectConversation(conv.id);
-                            onNavigateTab?.call(1);
-                          },
-                        ),
+                  ...chatProvider.conversations.take(3).indexed.map(
+                        (entry) {
+                          final idx = entry.$1;
+                          final conv = entry.$2;
+                          final lastUser = (conv.lastUserMessage ?? '').trim();
+                          final lastReply =
+                              (conv.lastAssistantMessage ?? conv.lastMessage ?? '')
+                                  .trim();
+                          final exchangeTitle = lastUser.isNotEmpty
+                              ? _stripMarkdown(lastUser)
+                              : _stripMarkdown(conv.title);
+                          final exchangeSubtitle = lastReply.isNotEmpty
+                              ? _stripMarkdown(lastReply)
+                              : '${conv.messageCount} messages';
+                          return StaggeredOnce(
+                            key: ValueKey<String>('home_act_${conv.id}'),
+                            index: idx,
+                            child: ActivityCard(
+                              title: exchangeTitle,
+                              subtitle: exchangeSubtitle,
+                              time: TimeFormatter.formatDateTimeTime(
+                                conv.updatedAt,
+                                use24Hour: settings.use24HourFormat,
+                              ),
+                              icon: Icons.chat_bubble_outline_rounded,
+                              iconBg: pal.yellowTint,
+                              onTap: () async {
+                                await chatProvider.selectConversation(conv.id);
+                                onNavigateTab?.call(1);
+                              },
+                            ),
+                          );
+                        },
                       ),
+                    ]),
+                  ),
+                ),
               ],
             ),
           ),

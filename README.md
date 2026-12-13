@@ -15,7 +15,7 @@
 - **Calendar Access (Read & Write)**: Reads across all synced Android calendars and creates, updates, or undoes events directly on your chosen writable calendar (`Settings → Connections → Calendar → Save new events to`), with native Android timezone support.
 - **Long-Term Memory (Separate from Chat History)**: Remembers durable preferences, routines, people, and goals encrypted in your local database (**Settings → Memory**), surviving **Clear Chat History**. Automatically skips sensitive data (health, finances, IDs, passwords, addresses) and can be toggled off anytime (**Learn from my chats**).
 - **On-Device Privacy Controls**: Encrypted SQLCipher database, Android Keystore key storage, `allowBackup="false"`, strict HTTPS, 30-second App Lock biometric/PIN timeout, `FLAG_SECURE` screen-capture protection (**Hide content in recent apps**), **What Iky shares** breakdown, and **Delete all my data** full wipe.
-- **Automatic Update Check**: Token-free check against GitHub Releases matching your phone's CPU architecture (`arm64-v8a` / `armeabi-v7a`).
+- **Automatic Update Check & In-App Installer**: Token-free check every 12h against GitHub Releases matching your phone's CPU architecture (`arm64-v8a` / `armeabi-v7a`), with progress indicator, `SHA256SUMS.txt` verification before launch, and one-tap **Install update** via Android package installer.
 
 ---
 
@@ -60,8 +60,8 @@ Some Android manufacturers aggressively freeze background apps when the screen t
 
 ## How to Update
 
-- **Inside the app**: Open **Settings → About → Check for updates**. When a newer release exists on GitHub, tap **Download update** (Iky picks your phone's ABI automatically and opens the APK download in your browser), then install it when downloaded.
-- Iky keeps the same release signing certificate so newer releases install right over your existing data.
+- **Inside the app**: Open **Settings → Updates & About → Check for updates**. When a newer release exists on GitHub, tap **Download update** (Iky matches your phone's ABI, verifies the download against `SHA256SUMS.txt`, and opens the Android installer right inside the app).
+- Iky keeps the same release signing certificate and build numbers strictly increasing so newer releases install right over your existing data.
 
 ---
 
@@ -90,13 +90,13 @@ flutter test --reporter expanded
 Sign your own builds using a local gitignored `app/android/key.properties` (see [app/android/key.properties.example](app/android/key.properties.example)), then build split public APKs with zero bundled keys:
 
 ```powershell
-.\scripts\release.ps1 -Version 2.0.6 -BuildNumber 207 -SkipUpload
+.\scripts\release.ps1 -Version 2.0.7 -BuildNumber 208 -SkipUpload
 ```
 
 For personal local testing with your own gitignored `app/env.json` keys baked in as defaults (`dist-dev/`, never committed or uploaded):
 
 ```powershell
-.\scripts\release.ps1 -Version 2.0.6 -BuildNumber 207 -Dev
+.\scripts\release.ps1 -Version 2.0.7 -BuildNumber 208 -Dev
 ```
 
 See [docs/](docs/setup.md) for architecture, release signing, and troubleshooting guides.

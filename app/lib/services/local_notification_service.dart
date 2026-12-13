@@ -15,6 +15,11 @@ class LocalNotificationService extends ChangeNotifier {
   static const String channelName = 'Iky Reminders & Briefings';
   static const String channelDesc =
       'Scheduled task reminders, morning briefings, and email alerts.';
+  static const String updatesChannelId = 'iky_app_updates';
+  static const String updatesChannelName = 'App updates';
+  static const String updatesChannelDesc =
+      'Low-priority notifications when a new version of Iky is available.';
+  static const int updateNotificationId = 77007;
 
   final FlutterLocalNotificationsPlugin? _plugin;
   final bool _skipPlatformInit;
@@ -29,11 +34,15 @@ class LocalNotificationService extends ChangeNotifier {
   bool _microphoneGranted = false;
   bool _calendarGranted = false;
   void Function(String? payload)? onNotificationTap;
+  void Function()? onOpenUpdate;
   void Function()? onTaskDoneFromNotification;
   bool _pendingOpenChat = false;
+  bool _pendingOpenUpdate = false;
 
   bool get pendingOpenChat => _pendingOpenChat;
   void clearPendingOpenChat() => _pendingOpenChat = false;
+  bool get pendingOpenUpdate => _pendingOpenUpdate;
+  void clearPendingOpenUpdate() => _pendingOpenUpdate = false;
 
   bool get initialized => _initialized;
   int get scheduledCount => _scheduledCount;
@@ -79,6 +88,14 @@ class LocalNotificationService extends ChangeNotifier {
             );
             return;
           }
+          if ((response.payload ?? '').startsWith('open_update')) {
+            if (onOpenUpdate != null) {
+              onOpenUpdate!();
+            } else {
+              _pendingOpenUpdate = true;
+            }
+            return;
+          }
           onNotificationTap?.call(response.payload);
         },
         onDidReceiveBackgroundNotificationResponse:
@@ -90,7 +107,9 @@ class LocalNotificationService extends ChangeNotifier {
           launchDetails.didNotificationLaunchApp &&
           launchDetails.notificationResponse != null) {
         final r = launchDetails.notificationResponse!;
-        if (r.actionId == null || r.actionId!.isEmpty) {
+        if ((r.payload ?? '').startsWith('open_update')) {
+          _pendingOpenUpdate = true;
+        } else if (r.actionId == null || r.actionId!.isEmpty) {
           _pendingOpenChat = true;
         }
       }
@@ -103,6 +122,14 @@ class LocalNotificationService extends ChangeNotifier {
           channelName,
           description: channelDesc,
           importance: Importance.max,
+        ),
+      );
+      await androidImpl?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          updatesChannelId,
+          updatesChannelName,
+          description: updatesChannelDesc,
+          importance: Importance.low,
         ),
       );
 
@@ -207,6 +234,34 @@ class LocalNotificationService extends ChangeNotifier {
         body,
         _defaultDetails(),
         payload: payload,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Displays a low-importance notification on the `App updates` channel.
+  Future<bool> showUpdateAvailableNotification({
+    required String version,
+  }) async {
+    if (_skipPlatformInit || !_initialized || _plugin == null) return false;
+    try {
+      await _plugin!.show(
+        updateNotificationId,
+        'Iky $version is available',
+        'Tap to view release notes and install the update.',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            updatesChannelId,
+            updatesChannelName,
+            channelDescription: updatesChannelDesc,
+            importance: Importance.low,
+            priority: Priority.low,
+            ticker: 'Iky update available',
+          ),
+        ),
+        payload: 'open_update:$version',
       );
       return true;
     } catch (_) {

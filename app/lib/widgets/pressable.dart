@@ -35,10 +35,14 @@ class _PressableState extends State<Pressable> {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnims =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return AnimatedScale(
-      scale: _pressed ? widget.pressedScale : 1.0,
-      duration: Duration(milliseconds: _pressed ? 90 : 220),
-      curve: _pressed ? Curves.easeOutCubic : Curves.elasticOut,
+      scale: (!disableAnims && _pressed) ? widget.pressedScale : 1.0,
+      duration: disableAnims
+          ? Duration.zero
+          : Duration(milliseconds: _pressed ? 85 : 210),
+      curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
       child: Material(
         color: Colors.transparent,
         borderRadius: widget.borderRadius,

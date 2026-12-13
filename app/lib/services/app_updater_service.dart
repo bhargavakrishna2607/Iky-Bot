@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'local_notification_service.dart';
 
 enum UpdateCheckStatus {
   idle,
@@ -18,6 +23,16 @@ enum UpdateCheckStatus {
   offline,
   rateLimited,
   unknown,
+}
+
+enum ApkDownloadStage {
+  idle,
+  downloading,
+  verifying,
+  readyToInstall,
+  needsInstallPermission,
+  installing,
+  error,
 }
 
 class ReleaseAsset {
@@ -43,6 +58,7 @@ class ReleaseAsset {
 class ReleaseInfo {
   final String tagName;
   final String version;
+  final int? buildNumber;
   final String releaseNotes;
   final String htmlUrl;
   final List<ReleaseAsset> assets;
@@ -50,14 +66,21 @@ class ReleaseInfo {
   const ReleaseInfo({
     required this.tagName,
     required this.version,
+    this.buildNumber,
     required this.releaseNotes,
     required this.htmlUrl,
     this.assets = const [],
   });
 
+  String get versionKey =>
+      buildNumber != null ? '$version+$buildNumber' : version;
+
   factory ReleaseInfo.fromGitHubJson(Map<String, dynamic> json) {
     final rawTag = (json['tag_name'] ?? '').toString().trim();
-    final normVer = AppUpdaterService.normalizeVersion(rawTag);
+    final parsed = AppUpdaterService.parseVersionAndBuild(
+      rawTag,
+      body: (json['body'] ?? '').toString(),
+    );
     final rawNotes = (json['body'] ?? '').toString();
     final htmlUrl = (json['html_url'] ?? AppUpdaterService.releasesPageUrl)
         .toString()
@@ -70,8 +93,9 @@ class ReleaseInfo {
         .toList();
     return ReleaseInfo(
       tagName: rawTag,
-      version: normVer,
-      releaseNotes: AppUpdaterService.plainTextSummary(rawNotes),
+      version: parsed.version,
+      buildNumber: parsed.buildNumber,
+      releaseNotes: AppUpdaterService.plainTextSummary(rawNotes, maxLines: 12),
       htmlUrl: htmlUrl.isNotEmpty ? htmlUrl : AppUpdaterService.releasesPageUrl,
       assets: assets,
     );
@@ -79,8 +103,10 @@ class ReleaseInfo {
 }
 
 /// Token-free GitHub Releases updater against `bk5859200-blip/Iky-Bot`.
-/// Caches responses for 6 hours, checks silently at most once per 24 hours on
-/// launch, selects the matching ABI APK, and launches downloads in the browser.
+/// Checks silently on startup (max once per 6h) and via 12h WorkManager task,
+/// deduplicates update notifications per version, downloads ABI-matched APKs
+/// with progress + SHA-256 verification against SHA256SUMS.txt, and installs
+/// via Android FileProvider.
 class AppUpdaterService extends ChangeNotifier {
   static const String githubRepo = 'bk5859200-blip/Iky-Bot';
   static const String latestReleaseApiUrl =
@@ -89,63 +115,137 @@ class AppUpdaterService extends ChangeNotifier {
       'https://github.com/$githubRepo/releases/latest';
 
   static const Duration cacheTtl = Duration(hours: 6);
-  static const Duration autoCheckInterval = Duration(hours: 24);
+  static const Duration autoCheckInterval = Duration(hours: 6);
+  static const Duration remindLaterDuration = Duration(days: 2);
+
+  static const MethodChannel _systemChannel = MethodChannel('iky/system');
 
   static const String _prefCacheJson = 'iky_updater_cached_json';
   static const String _prefCacheStatus = 'iky_updater_cached_status';
   static const String _prefCacheAtMs = 'iky_updater_cached_at_ms';
   static const String _prefAutoCheckedAtMs = 'iky_updater_auto_checked_at_ms';
   static const String _prefDismissedVersion = 'iky_updater_dismissed_version';
+  static const String _prefSkippedVersion = 'iky_updater_skipped_version';
+  static const String _prefRemindUntilMs = 'iky_updater_remind_until_ms';
+  static const String _prefNotifiedVersion = 'iky_updater_notified_version';
+  static const String _prefLastSeenVersion = 'iky_last_seen_app_version';
+
+  static const String default207ReleaseNotes =
+      '• Smoother scrolling & instant tab switching with paused off-screen animations\n'
+      '• Grouped Settings sub-screens with collapsing titles\n'
+      '• Automated 12h/6h update alerts, SHA-256 verified in-app APK updater & install flow\n'
+      '• Animated Iky intro that runs alongside startup without slowing launch\n'
+      '• Consistent paired Recent Activity summaries & improved Calendar picker';
 
   static const String downloadInstallHint =
-      'When the download finishes, open it and tap Install. Android may ask you to allow installs from your browser.';
+      'When the download finishes, open it and tap Install. Android may ask you to allow installs from this source.';
 
   final bool _skipPlatformInit;
   final String? _versionOverride;
+  final int? _buildNumberOverride;
+  final String? _apiUrlOverride;
   final http.Client? _httpClient;
   final Future<bool> Function(Uri uri)? _launchUrlOverride;
   final List<String>? _supportedAbisOverride;
   final DateTime Function() _now;
+  final Future<bool> Function(String version)? _notifyUpdateOverride;
+  final Future<Directory> Function()? _cacheDirOverride;
+  final Future<bool> Function()? _canInstallOverride;
+  final Future<bool> Function()? _openInstallSettingsOverride;
+  final Future<bool> Function(String path)? _installApkOverride;
 
-  String _currentVersion = '2.0.6';
-  String _buildNumber = '207';
+  String _currentVersion = '2.0.7';
+  String _buildNumber = '208';
   UpdateCheckStatus _status = UpdateCheckStatus.idle;
   ReleaseInfo? _latestRelease;
   String? _dismissedVersion;
+  String? _skippedVersion;
+  int _remindUntilMs = 0;
   String? _cachedChecksumText;
   String? _downloadHint;
+
+  ApkDownloadStage _downloadStage = ApkDownloadStage.idle;
+  double _downloadProgress = 0.0;
+  String? _downloadedApkPath;
+  String? _downloadedAssetName;
+  String? _downloadError;
+  bool _shouldShowWhatsNew = false;
 
   AppUpdaterService({
     bool skipPlatformInit = false,
     String? versionOverride,
+    int? buildNumberOverride,
+    String? apiUrlOverride,
     http.Client? httpClient,
     Future<bool> Function(Uri uri)? launchUrlOverride,
     List<String>? supportedAbisOverride,
     DateTime Function()? nowOverride,
+    Future<bool> Function(String version)? notifyUpdateOverride,
+    Future<Directory> Function()? cacheDirOverride,
+    Future<bool> Function()? canInstallOverride,
+    Future<bool> Function()? openInstallSettingsOverride,
+    Future<bool> Function(String path)? installApkOverride,
   })  : _skipPlatformInit = skipPlatformInit,
         _versionOverride = versionOverride,
+        _buildNumberOverride = buildNumberOverride,
+        _apiUrlOverride = apiUrlOverride,
         _httpClient = httpClient,
         _launchUrlOverride = launchUrlOverride,
         _supportedAbisOverride = supportedAbisOverride,
-        _now = nowOverride ?? DateTime.now {
+        _now = nowOverride ?? DateTime.now,
+        _notifyUpdateOverride = notifyUpdateOverride,
+        _cacheDirOverride = cacheDirOverride,
+        _canInstallOverride = canInstallOverride,
+        _openInstallSettingsOverride = openInstallSettingsOverride,
+        _installApkOverride = installApkOverride {
     if (versionOverride != null && versionOverride.trim().isNotEmpty) {
-      _currentVersion = normalizeVersion(versionOverride);
+      final parsed = parseVersionAndBuild(versionOverride);
+      _currentVersion = parsed.version;
+      if (parsed.buildNumber != null) {
+        _buildNumber = parsed.buildNumber.toString();
+      }
+    }
+    if (buildNumberOverride != null) {
+      _buildNumber = buildNumberOverride.toString();
     }
   }
 
   String get currentVersion => _currentVersion;
   String get buildNumber => _buildNumber;
+  int get currentBuildInt => int.tryParse(_buildNumber.trim()) ?? 0;
   UpdateCheckStatus get status => _status;
   ReleaseInfo? get latestRelease => _latestRelease;
   String? get downloadHint => _downloadHint;
   String? get cachedChecksumText => _cachedChecksumText;
 
+  ApkDownloadStage get downloadStage => _downloadStage;
+  double get downloadProgress => _downloadProgress;
+  String? get downloadedApkPath => _downloadedApkPath;
+  String? get downloadedAssetName => _downloadedAssetName;
+  String? get downloadError => _downloadError;
+  bool get isVersionSkipped =>
+      _latestRelease != null && _skippedVersion == _latestRelease!.version;
+  bool get shouldShowWhatsNew => _shouldShowWhatsNew;
+
+  String get whatsNewNotes {
+    if (_latestRelease != null &&
+        _latestRelease!.version == _currentVersion &&
+        _latestRelease!.releaseNotes.trim().isNotEmpty) {
+      return _latestRelease!.releaseNotes;
+    }
+    return default207ReleaseNotes;
+  }
+
   bool get hasAvailableUpdate =>
       _status == UpdateCheckStatus.updateAvailable && _latestRelease != null;
 
+  bool get showSettingsDot => hasAvailableUpdate && !isVersionSkipped;
+
   bool get showHomeBanner =>
       hasAvailableUpdate &&
-      _dismissedVersion != _latestRelease!.version;
+      !isVersionSkipped &&
+      _dismissedVersion != _latestRelease!.version &&
+      _now().millisecondsSinceEpoch >= _remindUntilMs;
 
   ReleaseAsset? get checksumAsset {
     final assets = _latestRelease?.assets;
@@ -166,7 +266,9 @@ class AppUpdaterService extends ChangeNotifier {
         return "You're on the latest version (v$_currentVersion).";
       case UpdateCheckStatus.updateAvailable:
         final latest = _latestRelease?.version ?? '';
-        return 'Version $latest is available (you have $_currentVersion)';
+        final b = _latestRelease?.buildNumber;
+        final suffix = b != null ? ' (build $b)' : '';
+        return 'Version $latest$suffix is available (you have $_currentVersion)';
       case UpdateCheckStatus.aheadOfLatest:
         return "You're on a newer build than the latest release.";
       case UpdateCheckStatus.noReleases:
@@ -188,7 +290,7 @@ class AppUpdaterService extends ChangeNotifier {
           if (info.version.isNotEmpty) {
             _currentVersion = normalizeVersion(info.version);
           }
-          if (info.buildNumber.isNotEmpty) {
+          if (_buildNumberOverride == null && info.buildNumber.isNotEmpty) {
             _buildNumber = info.buildNumber;
           }
         } catch (_) {}
@@ -196,6 +298,22 @@ class AppUpdaterService extends ChangeNotifier {
       try {
         final prefs = await SharedPreferences.getInstance();
         _dismissedVersion = prefs.getString(_prefDismissedVersion);
+        _skippedVersion = prefs.getString(_prefSkippedVersion);
+        _remindUntilMs = prefs.getInt(_prefRemindUntilMs) ?? 0;
+
+        final lastSeen = prefs.getString(_prefLastSeenVersion);
+        final onboardingDone = prefs.getBool('iky_onboarding_done') ?? false;
+        if (lastSeen != null &&
+            lastSeen.isNotEmpty &&
+            lastSeen != _currentVersion) {
+          _shouldShowWhatsNew = true;
+        } else if (lastSeen == null && onboardingDone) {
+          // Upgraded from an earlier build before _prefLastSeenVersion existed.
+          _shouldShowWhatsNew = true;
+        } else if (lastSeen == null) {
+          await prefs.setString(_prefLastSeenVersion, _currentVersion);
+        }
+
         final cachedJson = prefs.getString(_prefCacheJson);
         final cachedAtMs = prefs.getInt(_prefCacheAtMs) ?? 0;
         final cachedStatus = prefs.getInt(_prefCacheStatus);
@@ -211,21 +329,60 @@ class AppUpdaterService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Strips leading "v", build metadata (+...), and prerelease tags (-...).
-  static String normalizeVersion(String raw) {
-    var clean = raw.trim();
+  Future<void> markWhatsNewSeen() async {
+    _shouldShowWhatsNew = false;
+    notifyListeners();
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefLastSeenVersion, _currentVersion);
+      } catch (_) {}
+    }
+  }
+
+  static ({String version, int? buildNumber}) parseVersionAndBuild(
+    String rawTag, {
+    String body = '',
+  }) {
+    var clean = rawTag.trim();
     if (clean.startsWith('v') || clean.startsWith('V')) {
       clean = clean.substring(1);
     }
+    int? buildNum;
     final plusIdx = clean.indexOf('+');
     if (plusIdx != -1) {
+      final afterPlus = clean.substring(plusIdx + 1).trim();
+      buildNum = int.tryParse(
+        RegExp(r'^(\d+)').firstMatch(afterPlus)?.group(1) ?? '',
+      );
       clean = clean.substring(0, plusIdx);
     }
     final dashIdx = clean.indexOf('-');
     if (dashIdx != -1) {
+      final suffix = clean.substring(dashIdx + 1);
+      buildNum ??= int.tryParse(
+        RegExp(r'build[._-]?(\d+)', caseSensitive: false)
+                .firstMatch(suffix)
+                ?.group(1) ??
+            '',
+      );
       clean = clean.substring(0, dashIdx);
     }
-    return clean.trim();
+    if (buildNum == null && body.isNotEmpty) {
+      final m = RegExp(
+        r'(?:build(?:\s*number)?\s*[:#]\s*|\(\s*build\s+)(\d{2,})',
+        caseSensitive: false,
+      ).firstMatch(body);
+      if (m != null) {
+        buildNum = int.tryParse(m.group(1)!);
+      }
+    }
+    return (version: clean.trim(), buildNumber: buildNum);
+  }
+
+  /// Strips leading "v", build metadata (+...), and prerelease tags (-...).
+  static String normalizeVersion(String raw) {
+    return parseVersionAndBuild(raw).version;
   }
 
   static List<int>? parseSemver(String raw) {
@@ -250,6 +407,23 @@ class AppUpdaterService extends ChangeNotifier {
     return 0;
   }
 
+  /// Compares semantic version first, then optional build number if versions match.
+  static int? compareVersionAndBuild(
+    String currentVer,
+    int currentBuild,
+    String targetRawTag, {
+    String targetBody = '',
+  }) {
+    final parsed = parseVersionAndBuild(targetRawTag, body: targetBody);
+    final semCmp = compareSemver(currentVer, parsed.version);
+    if (semCmp == null) return null;
+    if (semCmp != 0) return semCmp;
+    if (parsed.buildNumber != null && currentBuild > 0) {
+      return currentBuild.compareTo(parsed.buildNumber!);
+    }
+    return 0;
+  }
+
   static String plainTextSummary(String markdown, {int maxLines = 5}) {
     final lines = markdown
         .replaceAll('\r\n', '\n')
@@ -264,6 +438,28 @@ class AppUpdaterService extends ChangeNotifier {
         .take(maxLines)
         .toList();
     return lines.join('\n');
+  }
+
+  /// Parses SHA-256 hex digest matching [assetName] from a `SHA256SUMS.txt` body.
+  static String? parseExpectedSha256(String? sumsText, String assetName) {
+    if (sumsText == null || sumsText.trim().isEmpty) return null;
+    final cleanAsset = p.basename(assetName).toLowerCase();
+    for (final rawLine in sumsText.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final m = RegExp(r'^([a-fA-F0-9]{64})\s+\*?(.+)$').firstMatch(line);
+      if (m != null) {
+        final hash = m.group(1)!.toLowerCase();
+        final file = p.basename(m.group(2)!.trim()).toLowerCase();
+        if (file == cleanAsset) return hash;
+      }
+    }
+    // Single-line SHA fallback
+    final single = RegExp(r'\b([a-fA-F0-9]{64})\b').firstMatch(sumsText);
+    if (sumsText.trim().split('\n').length == 1 && single != null) {
+      return single.group(1)!.toLowerCase();
+    }
+    return null;
   }
 
   /// Picks the matching `.apk` asset for the device ABI, falling back to the
@@ -314,7 +510,12 @@ class AppUpdaterService extends ChangeNotifier {
   void _applyReleaseJson(Map<String, dynamic> decoded) {
     final info = ReleaseInfo.fromGitHubJson(decoded);
     _latestRelease = info;
-    final cmp = compareSemver(_currentVersion, info.version);
+    final cmp = compareVersionAndBuild(
+      _currentVersion,
+      currentBuildInt,
+      info.tagName,
+      targetBody: (decoded['body'] ?? '').toString(),
+    );
     if (cmp == null) {
       _status = UpdateCheckStatus.unknown;
     } else if (cmp < 0) {
@@ -327,7 +528,10 @@ class AppUpdaterService extends ChangeNotifier {
   }
 
   /// Checks GitHub Releases API (respecting 6h cache unless `forceRefresh: true`).
-  Future<UpdateCheckStatus> checkForUpdates({bool forceRefresh = false}) async {
+  Future<UpdateCheckStatus> checkForUpdates({
+    bool forceRefresh = false,
+    LocalNotificationService? notificationService,
+  }) async {
     if (!forceRefresh && !_skipPlatformInit) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -358,7 +562,7 @@ class AppUpdaterService extends ChangeNotifier {
     final client = _httpClient ?? http.Client();
     try {
       final resp = await client.get(
-        Uri.parse(latestReleaseApiUrl),
+        Uri.parse(_apiUrlOverride ?? latestReleaseApiUrl),
         headers: {
           'Accept': 'application/vnd.github+json',
           'User-Agent': 'IkyBot-Android/$_currentVersion',
@@ -376,6 +580,10 @@ class AppUpdaterService extends ChangeNotifier {
             await prefs.setInt(
                 _prefCacheAtMs, _now().millisecondsSinceEpoch);
           } catch (_) {}
+        }
+        if (_status == UpdateCheckStatus.updateAvailable &&
+            notificationService != null) {
+          await maybeNotifyUpdateAvailable(notificationService);
         }
       } else if (resp.statusCode == 404) {
         _latestRelease = null;
@@ -409,8 +617,40 @@ class AppUpdaterService extends ChangeNotifier {
     return _status;
   }
 
-  /// Runs silently on app launch at most once per 24 hours; never shows errors.
-  Future<void> silentAutoCheckOnStartup() async {
+  /// Sends at most ONE notification per new version on the `App updates` channel.
+  Future<bool> maybeNotifyUpdateAvailable(
+    LocalNotificationService? notif,
+  ) async {
+    if (!hasAvailableUpdate || _latestRelease == null) return false;
+    final rel = _latestRelease!;
+    if (_skippedVersion == rel.version) return false;
+
+    final notifyKey = rel.versionKey;
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      final lastNotified = prefs.getString(_prefNotifiedVersion);
+      if (lastNotified == notifyKey) return false;
+    } catch (_) {}
+
+    bool sent = false;
+    if (_notifyUpdateOverride != null) {
+      sent = await _notifyUpdateOverride!(rel.version);
+    } else if (notif != null) {
+      sent = await notif.showUpdateAvailableNotification(version: rel.version);
+    }
+    if (sent) {
+      try {
+        await prefs?.setString(_prefNotifiedVersion, notifyKey);
+      } catch (_) {}
+    }
+    return sent;
+  }
+
+  /// Runs silently on app launch at most once per 6 hours; never shows errors.
+  Future<void> silentAutoCheckOnStartup({
+    LocalNotificationService? notificationService,
+  }) async {
     if (_skipPlatformInit) return;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -419,8 +659,9 @@ class AppUpdaterService extends ChangeNotifier {
           _now().difference(DateTime.fromMillisecondsSinceEpoch(lastMs));
       if (age < autoCheckInterval) return;
       await prefs.setInt(_prefAutoCheckedAtMs, _now().millisecondsSinceEpoch);
-      final res = await checkForUpdates();
-      // Ignore offline/rate-limit silently on background startup check
+      final res = await checkForUpdates(
+        notificationService: notificationService,
+      );
       if (res == UpdateCheckStatus.offline ||
           res == UpdateCheckStatus.rateLimited ||
           res == UpdateCheckStatus.unknown) {
@@ -443,6 +684,31 @@ class AppUpdaterService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> remindMeLater() async {
+    final untilMs = _now().add(remindLaterDuration).millisecondsSinceEpoch;
+    _remindUntilMs = untilMs;
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_prefRemindUntilMs, untilMs);
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  Future<void> skipThisVersion() async {
+    final ver = _latestRelease?.version;
+    if (ver == null || ver.isEmpty) return;
+    _skippedVersion = ver;
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefSkippedVersion, ver);
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
   Future<bool> _openUri(Uri uri) async {
     try {
       if (_launchUrlOverride != null) {
@@ -454,6 +720,192 @@ class AppUpdaterService extends ChangeNotifier {
     }
   }
 
+  /// Downloads the ABI-matched `.apk` into cache/updates/, verifies its SHA-256
+  /// against SHA256SUMS.txt from the same release, and invokes the Android installer.
+  /// Refuses to install on checksum mismatch. Falls back to the release page on
+  /// network/installer errors.
+  Future<bool> downloadAndInstallUpdate() async {
+    if (_downloadStage == ApkDownloadStage.downloading ||
+        _downloadStage == ApkDownloadStage.verifying) {
+      return false;
+    }
+
+    final abis = await _getDeviceAbis();
+    final asset = selectApkAsset(_latestRelease?.assets ?? const [], abis);
+    if (asset == null) {
+      return downloadUpdate();
+    }
+
+    _downloadError = null;
+    _cachedChecksumText = null;
+    _downloadStage = ApkDownloadStage.downloading;
+    _downloadProgress = 0.0;
+    _downloadedAssetName = asset.name;
+    notifyListeners();
+
+    final client = _httpClient ?? http.Client();
+    File? destFile;
+    try {
+      final sumAsset = checksumAsset;
+      final sumText = sumAsset != null ? await fetchChecksumText() : null;
+      final expectedSha = parseExpectedSha256(sumText, asset.name);
+      if (sumAsset != null && expectedSha == null) {
+        _downloadStage = ApkDownloadStage.error;
+        _downloadError =
+            'Could not verify checksum metadata for ${asset.name}. Please open the release page instead.';
+        notifyListeners();
+        return false;
+      }
+
+      final baseCacheDir = _cacheDirOverride != null
+          ? await _cacheDirOverride!()
+          : await getTemporaryDirectory();
+      final updatesDir = Directory(p.join(baseCacheDir.path, 'updates'));
+      if (!updatesDir.existsSync()) {
+        updatesDir.createSync(recursive: true);
+      }
+      // Remove older cached APKs before writing the new one
+      for (final entity in updatesDir.listSync()) {
+        if (entity is File && entity.path.toLowerCase().endsWith('.apk')) {
+          try {
+            entity.deleteSync();
+          } catch (_) {}
+        }
+      }
+      destFile = File(p.join(updatesDir.path, p.basename(asset.name)));
+
+      final req = http.Request('GET', Uri.parse(asset.downloadUrl))
+        ..headers['User-Agent'] = 'IkyBot-Android/$_currentVersion'
+        ..headers['Accept'] = 'application/octet-stream';
+      final streamed =
+          await client.send(req).timeout(const Duration(seconds: 25));
+      if (streamed.statusCode != 200) {
+        throw HttpException('HTTP ${streamed.statusCode}');
+      }
+
+      final totalBytes = streamed.contentLength ?? asset.sizeBytes;
+      int receivedBytes = 0;
+      double lastNotifiedPct = -1;
+      final sink = destFile.openWrite();
+      try {
+        await for (final chunk in streamed.stream) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          if (totalBytes > 0) {
+            final pct = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+            if (pct - lastNotifiedPct >= 0.02 || pct >= 1.0) {
+              lastNotifiedPct = pct;
+              _downloadProgress = pct;
+              notifyListeners();
+            }
+          }
+        }
+      } finally {
+        await sink.flush();
+        await sink.close();
+      }
+
+      _downloadStage = ApkDownloadStage.verifying;
+      _downloadProgress = 1.0;
+      notifyListeners();
+
+      final digest = await sha256.bind(destFile.openRead()).first;
+      final actualSha = digest.toString().toLowerCase();
+      if (expectedSha != null && actualSha != expectedSha) {
+        try {
+          if (destFile.existsSync()) destFile.deleteSync();
+        } catch (_) {}
+        _downloadedApkPath = null;
+        _downloadStage = ApkDownloadStage.error;
+        _downloadError =
+            'Security check failed: downloaded APK checksum did not match SHA256SUMS.txt. Installation blocked.';
+        notifyListeners();
+        return false;
+      }
+
+      _downloadedApkPath = destFile.path;
+      _downloadStage = ApkDownloadStage.readyToInstall;
+      notifyListeners();
+      return await launchDownloadedInstaller();
+    } catch (_) {
+      try {
+        if (destFile != null && destFile.existsSync()) destFile.deleteSync();
+      } catch (_) {}
+      _downloadStage = ApkDownloadStage.error;
+      _downloadError =
+          'In-app download failed. You can open the GitHub release page to download it manually.';
+      notifyListeners();
+      return false;
+    } finally {
+      if (_httpClient == null) client.close();
+    }
+  }
+
+  Future<bool> canRequestPackageInstalls() async {
+    if (_canInstallOverride != null) return _canInstallOverride!();
+    if (_skipPlatformInit || kIsWeb || !Platform.isAndroid) return true;
+    try {
+      return await _systemChannel
+              .invokeMethod<bool>('canRequestPackageInstalls') ??
+          true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> openUnknownAppSourcesSettings() async {
+    if (_openInstallSettingsOverride != null) {
+      return _openInstallSettingsOverride!();
+    }
+    if (_skipPlatformInit || kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return await _systemChannel
+              .invokeMethod<bool>('openUnknownAppSourcesSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> launchDownloadedInstaller() async {
+    final path = _downloadedApkPath;
+    if (path == null || path.isEmpty) return false;
+    final allowed = await canRequestPackageInstalls();
+    if (!allowed) {
+      _downloadStage = ApkDownloadStage.needsInstallPermission;
+      notifyListeners();
+      return false;
+    }
+    _downloadStage = ApkDownloadStage.installing;
+    notifyListeners();
+    bool launched = false;
+    try {
+      if (_installApkOverride != null) {
+        launched = await _installApkOverride!(path);
+      } else if (!_skipPlatformInit && !kIsWeb && Platform.isAndroid) {
+        launched = await _systemChannel.invokeMethod<bool>(
+              'installApk',
+              {'filePath': path},
+            ) ??
+            false;
+      }
+    } catch (_) {
+      launched = false;
+    }
+    if (!launched) {
+      _downloadStage = ApkDownloadStage.error;
+      _downloadError =
+          'Could not start the Android package installer. Opening release page instead.';
+      notifyListeners();
+      await openReleasesPage();
+      return false;
+    }
+    _downloadStage = ApkDownloadStage.readyToInstall;
+    notifyListeners();
+    return true;
+  }
+
+  /// Opens external browser APK URL / release page fallback.
   Future<bool> downloadUpdate() async {
     final abis = await _getDeviceAbis();
     final asset =

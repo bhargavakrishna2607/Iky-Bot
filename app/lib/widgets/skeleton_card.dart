@@ -17,7 +17,9 @@ class SkeletonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
-    return Container(
+    final disableAnims =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final box = Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
@@ -25,12 +27,15 @@ class SkeletonCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(color: pal.border.withValues(alpha: 0.5)),
       ),
-    )
-        .animate(onPlay: (c) => c.repeat())
-        .shimmer(
-          duration: 1200.ms,
-          color: (pal.isDark ? Colors.white : Colors.white)
-              .withValues(alpha: pal.isDark ? 0.12 : 0.55),
-        );
+    );
+    if (disableAnims) return box;
+    return RepaintBoundary(
+      child: box
+          .animate(onPlay: (c) => c.repeat())
+          .shimmer(
+            duration: 1200.ms,
+            color: Colors.white.withValues(alpha: pal.isDark ? 0.12 : 0.55),
+          ),
+    );
   }
 }

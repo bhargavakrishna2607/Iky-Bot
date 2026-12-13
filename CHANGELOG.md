@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-13
+
+### Added
+- **Non-Blocking Animated App Intro**: Added Android 12+ `AnimatedVectorDrawable` icon splash + cold-start Flutter `IkyIntroOverlay` (<=1.2s mark draw, yellow-dot drop, soft glow pulse, wordmark fade-up, tap-to-skip, reduced-motion aware) running concurrently with startup initialization without delaying launch.
+- **In-App Updater & Update Notifications**: Added 12h WorkManager background update checks (`NetworkType.connected`), 6h silent launch checks, a low-importance `App updates` notification channel deduplicated per version, a real APK download progress bar, `SHA256SUMS.txt` digest verification (refusing mismatched installs), `FileProvider` + `REQUEST_INSTALL_PACKAGES` installer launch, `"Remind me later"` / `"Skip this version"`, once-per-version **What's new in 2.0.7** bottom sheet, and first-launch dev-key migration into Keystore without overwriting user-edited or removed keys.
+- **Tactile Motion & Sub-Screen Polish**: Grouped **Settings** into 8 lightweight sub-screens with `SliverAppBar.large` headers and `PageStorageKey` scroll memory, spring `Pressable` scaling, first-build `StaggeredOnce`, custom-painted `AnimatedTodoCheck` + completion celebration bursts, parallax Home header, chat `"Latest"` jump pill, and morphing Mic ↔ Send composer action wrapped in `RepaintBoundary` and `TickerMode`.
+
+### Fixed
+- **Performance & Frame Pacing**: Eliminated unconditional 60fps blurred `VoiceOrbWidget` shadows, switched `MainNavigation` from rebuilding `AnimatedSwitcher` to `IndexedStack` + `TickerMode` pausing off-screen animations, narrowed root rebuilds with `context.select`, and indexed SQLite queries in DB v8.
+- **UI & Data Consistency**: Fixed bottom pill label clipping (`"Home"` / `"Settings"`) across `1.0x`–`1.4x` font scales, fixed `"Save new events to"` calendar picker header overlap and mid-word email wrapping (sectioned by account with single-line ellipsis), paired `Recent Activity` user/assistant message summaries, and added multi-line name error hints in onboarding.
+
 ## [2.0.6] - 2026-12-10
 
 ### Added

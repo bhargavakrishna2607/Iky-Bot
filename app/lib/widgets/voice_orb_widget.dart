@@ -37,7 +37,31 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTickerState();
+  }
+
+  @override
+  void didUpdateWidget(covariant VoiceOrbWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTickerState();
+  }
+
+  void _syncTickerState() {
+    final disableAnims =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final active = widget.isListening || widget.isSpeaking;
+    final shouldTick = !disableAnims && (active || widget.showIdleOrb);
+    if (shouldTick && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!shouldTick && _controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   @override
@@ -56,9 +80,7 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
     final pal = IkyPalette.of(context);
     final Color primary = widget.isListening
         ? AppColors.danger
-        : widget.isSpeaking
-            ? AppColors.pastelTeal
-            : AppColors.pastelTeal;
+        : AppColors.pastelTeal;
     final Color accent = widget.isListening
         ? AppColors.pastelCoral
         : AppColors.pastelYellow;
@@ -69,163 +91,155 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
             ? 'Iky is speaking...'
             : 'Tap to talk';
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value;
-        final breath = 0.96 + 0.05 * math.sin(t * 2 * math.pi);
-        final pulse = 0.90 + 0.18 * math.sin(t * 2 * math.pi);
-        final ripple1 = 1.0 + 0.42 * t;
-        final ripple2 = 1.0 + 0.42 * ((t + 0.5) % 1.0);
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value;
+          final breath = 0.96 + 0.04 * math.sin(t * 2 * math.pi);
+          final pulse = 0.92 + 0.14 * math.sin(t * 2 * math.pi);
+          final ripple1 = 1.0 + 0.40 * t;
+          final ripple2 = 1.0 + 0.40 * ((t + 0.5) % 1.0);
 
-        final orbVisual = SizedBox(
-          width: widget.size * 1.48,
-          height: widget.size * 1.48,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              if (active) ...[
-                Transform.scale(
-                  scale: ripple1,
-                  child: Container(
-                    width: widget.size,
-                    height: widget.size,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: primary.withValues(alpha: (1 - t) * 0.24),
-                    ),
-                  ),
-                ),
-                Transform.scale(
-                  scale: ripple2,
-                  child: Container(
-                    width: widget.size,
-                    height: widget.size,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: accent.withValues(
-                        alpha: (1 - ((t + 0.5) % 1.0)) * 0.22,
+          final orbVisual = SizedBox(
+            width: widget.size * 1.48,
+            height: widget.size * 1.48,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (active) ...[
+                  Transform.scale(
+                    scale: ripple1,
+                    child: Container(
+                      width: widget.size,
+                      height: widget.size,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: primary.withValues(alpha: (1 - t) * 0.24),
                       ),
                     ),
                   ),
-                ),
-              ] else
+                  Transform.scale(
+                    scale: ripple2,
+                    child: Container(
+                      width: widget.size,
+                      height: widget.size,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accent.withValues(
+                          alpha: (1 - ((t + 0.5) % 1.0)) * 0.22,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else
+                  Transform.scale(
+                    scale: breath + 0.08,
+                    child: Container(
+                      width: widget.size * 1.14,
+                      height: widget.size * 1.14,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.pastelTeal.withValues(alpha: 0.22),
+                      ),
+                    ),
+                  ),
                 Transform.scale(
-                  scale: breath + 0.08,
+                  scale: active ? pulse : breath,
                   child: Container(
-                    width: widget.size * 1.12,
-                    height: widget.size * 1.12,
+                    width: widget.size * 0.94,
+                    height: widget.size * 0.94,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: AppColors.pastelTeal.withValues(alpha: 0.22),
-                    ),
-                  ),
-                ),
-              Transform.scale(
-                scale: active ? pulse : breath,
-                child: Container(
-                  width: widget.size * 0.94,
-                  height: widget.size * 0.94,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [primary, accent],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: primary.withValues(alpha: 0.34),
-                        blurRadius: 14,
-                        spreadRadius: 2,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [primary, accent],
                       ),
-                    ],
-                  ),
-                  child: Center(
-                    child: widget.isSpeaking
-                        ? _buildWaveform(t, widget.size * 0.42)
-                        : Icon(
-                            widget.isListening
-                                ? Icons.mic_rounded
-                                : Icons.graphic_eq_rounded,
-                            color: AppColors.blackPill,
-                            size: widget.size * 0.46,
-                          ),
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.45),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Center(
+                      child: widget.isSpeaking
+                          ? _buildWaveform(t, widget.size * 0.42)
+                          : Icon(
+                              widget.isListening
+                                  ? Icons.mic_rounded
+                                  : Icons.graphic_eq_rounded,
+                              color: AppColors.blackPill,
+                              size: widget.size * 0.46,
+                            ),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        );
-
-        final interactiveOrb = widget.onTap != null
-            ? Pressable(
-                onTap: widget.onTap,
-                borderRadius: BorderRadius.circular(widget.size),
-                child: orbVisual,
-              )
-            : orbVisual;
-
-        if (!widget.showLabel) return interactiveOrb;
-
-        return AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: pal.card,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: (active ? primary : AppColors.pastelTeal)
-                  .withValues(alpha: 0.55),
+              ],
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: AppColors.shadowSubtle,
-                blurRadius: 12,
-                offset: Offset(0, 4),
+          );
+
+          final interactiveOrb = widget.onTap != null
+              ? Pressable(
+                  onTap: widget.onTap,
+                  borderRadius: BorderRadius.circular(widget.size),
+                  child: orbVisual,
+                )
+              : orbVisual;
+
+          if (!widget.showLabel) return interactiveOrb;
+
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: pal.card,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: (active ? primary : AppColors.pastelTeal)
+                    .withValues(alpha: 0.55),
               ),
-            ],
-          ),
-          child: Row(
-            children: [
-              interactiveOrb,
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: pal.textPrimary,
+            ),
+            child: Row(
+              children: [
+                interactiveOrb,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: pal.textPrimary,
+                    ),
                   ),
                 ),
-              ),
-              if (active && widget.onStop != null)
-                Pressable(
-                  onTap: widget.onStop,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: pal.pillBg,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'Stop',
-                      style: TextStyle(
-                        color: pal.pillFg,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                if (active && widget.onStop != null)
+                  Pressable(
+                    onTap: widget.onStop,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: pal.pillBg,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        'Stop',
+                        style: TextStyle(
+                          color: pal.pillFg,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 

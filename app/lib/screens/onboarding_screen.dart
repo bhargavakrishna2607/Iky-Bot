@@ -474,6 +474,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                               errorText: _nameCtrl.text.isNotEmpty
                                   ? nameError
                                   : null,
+                              errorMaxLines: 2,
                               prefixIcon:
                                   const Icon(Icons.person_outline_rounded),
                               suffixIcon: _nameCtrl.text.isNotEmpty

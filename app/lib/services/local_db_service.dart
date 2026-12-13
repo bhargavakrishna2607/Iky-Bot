@@ -17,7 +17,7 @@ import 'secret_store_service.dart';
 class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
   static const String _dbName = 'iky_bot_encrypted.db';
-  static const int _dbVersion = 7;
+  static const int _dbVersion = 8;
   static const String _flagLegacyPurged = 'legacy_defaults_purged_v2';
 
   static const List<String> legacyDefaultTaskIds = [
@@ -296,6 +296,7 @@ class LocalDbService {
         await _runV5CalendarEventsMigration(db);
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
+        await _runV8ExchangeAndIndexMigration(db);
         // Fresh v2 installs have zero defaults and are already marked clean.
         await db.insert('meta_flags', {
           'key': _flagLegacyPurged,
@@ -321,16 +322,20 @@ class LocalDbService {
         if (oldVersion < 7) {
           await _runV7TodosMigration(db);
         }
+        if (oldVersion < 8) {
+          await _runV8ExchangeAndIndexMigration(db);
+        }
       },
       onOpen: (db) async {
         // Safety guard: ensure legacy defaults from v1 are cleaned once if missed,
-        // and v3/v4/v5/v6/v7 schema is always present without losing tasks.
+        // and v3/v4/v5/v6/v7/v8 schema is always present without losing tasks.
         await _runLegacyCleanupMigration(db);
         await _runV3TaskAuditMigration(db);
         await _runV4EmailPrivacyMigration(db);
         await _runV5CalendarEventsMigration(db);
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
+        await _runV8ExchangeAndIndexMigration(db);
       },
     );
 
@@ -518,6 +523,84 @@ class LocalDbService {
         calendar_event_id TEXT
       )
     ''');
+  }
+
+  Future<void> _runV8ExchangeAndIndexMigration(Database db) async {
+    try {
+      final cCols = await db.rawQuery('PRAGMA table_info(conversations)');
+      final cNames = cCols.map((c) => (c['name'] ?? '').toString()).toSet();
+      if (cNames.isNotEmpty) {
+        if (!cNames.contains('last_user_message')) {
+          await db.execute(
+            'ALTER TABLE conversations ADD COLUMN last_user_message TEXT',
+          );
+        }
+        if (!cNames.contains('last_assistant_message')) {
+          await db.execute(
+            'ALTER TABLE conversations ADD COLUMN last_assistant_message TEXT',
+          );
+        }
+      }
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_messages_conv_ts ON messages(conversation_id, timestamp)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_todos_done_due ON todos(done, due_date)',
+      );
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_memories_pin_used ON memories(pinned, last_used_at)',
+      );
+      // Backfill paired last_user_message / last_assistant_message on pre-v8 rows
+      final convRows = await db.query('conversations');
+      for (final c in convRows) {
+        final cid = (c['id'] ?? '').toString();
+        if (cid.isEmpty) continue;
+        final existingU = (c['last_user_message'] ?? '').toString().trim();
+        final existingA = (c['last_assistant_message'] ?? '').toString().trim();
+        if (existingU.isNotEmpty && existingA.isNotEmpty) continue;
+
+        final msgs = await db.query(
+          'messages',
+          where: 'conversation_id = ?',
+          whereArgs: [cid],
+          orderBy: 'timestamp ASC',
+        );
+        if (msgs.isEmpty) continue;
+        int lastUserIdx = -1;
+        for (int i = msgs.length - 1; i >= 0; i--) {
+          if (((msgs[i]['is_user'] as num?) ?? 0) == 1) {
+            lastUserIdx = i;
+            break;
+          }
+        }
+        String? backU;
+        String? backA;
+        if (lastUserIdx >= 0) {
+          backU = (msgs[lastUserIdx]['text'] ?? '').toString();
+          for (int j = msgs.length - 1; j > lastUserIdx; j--) {
+            if (((msgs[j]['is_user'] as num?) ?? 0) == 0) {
+              backA = (msgs[j]['text'] ?? '').toString();
+              break;
+            }
+          }
+        }
+        backA ??= (c['last_message'] as String?);
+        if ((backU != null && backU.isNotEmpty) ||
+            (backA != null && backA.isNotEmpty)) {
+          await db.update(
+            'conversations',
+            {
+              if (backU != null && backU.isNotEmpty)
+                'last_user_message': backU,
+              if (backA != null && backA.isNotEmpty)
+                'last_assistant_message': backA,
+            },
+            where: 'id = ?',
+            whereArgs: [cid],
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> wipeAllData() async {
@@ -1163,6 +1246,8 @@ class LocalDbService {
                 id: c['id'] as String,
                 title: c['title'] as String,
                 lastMessage: c['last_message'] as String?,
+                lastUserMessage: c['last_user_message'] as String?,
+                lastAssistantMessage: c['last_assistant_message'] as String?,
                 messageCount: c['message_count'] as int? ?? 0,
                 createdAt: DateTime.parse(c['created_at'] as String),
                 updatedAt: DateTime.parse(c['updated_at'] as String),
@@ -1176,6 +1261,8 @@ class LocalDbService {
               id: r['id'] as String,
               title: (r['title'] as String?) ?? 'New Chat',
               lastMessage: r['last_message'] as String?,
+              lastUserMessage: r['last_user_message'] as String?,
+              lastAssistantMessage: r['last_assistant_message'] as String?,
               messageCount: (r['message_count'] as int?) ?? 0,
               createdAt: DateTime.tryParse((r['created_at'] as String?) ?? '') ??
                   DateTime.now(),
@@ -1345,6 +1432,12 @@ class LocalDbService {
         final c = _memConversations[idx];
         final prevCount = (c['message_count'] as int? ?? 0);
         c['last_message'] = message.text;
+        if (message.isUser) {
+          c['last_user_message'] = message.text;
+          c['last_assistant_message'] = '';
+        } else if (message.id != 'welcome_1') {
+          c['last_assistant_message'] = message.text;
+        }
         c['message_count'] = prevCount + 1;
         c['updated_at'] = nowIso;
         if (message.isUser && prevCount == 0 && (c['title'] == 'New Chat')) {
@@ -1388,14 +1481,21 @@ class LocalDbService {
             ? '${message.text.substring(0, 36)}...'
             : message.text;
       }
+      final updateFields = <String, Object?>{
+        'title': nextTitle,
+        'last_message': message.text,
+        'message_count': prevCount + 1,
+        'updated_at': nowIso,
+      };
+      if (message.isUser) {
+        updateFields['last_user_message'] = message.text;
+        updateFields['last_assistant_message'] = '';
+      } else if (message.id != 'welcome_1') {
+        updateFields['last_assistant_message'] = message.text;
+      }
       await db.update(
         'conversations',
-        {
-          'title': nextTitle,
-          'last_message': message.text,
-          'message_count': prevCount + 1,
-          'updated_at': nowIso,
-        },
+        updateFields,
         where: 'id = ?',
         whereArgs: [conversationId],
       );

@@ -23,27 +23,20 @@ import 'services/secret_store_service.dart';
 import 'services/voice_service.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
+import 'utils/perf_probe.dart';
+import 'widgets/iky_intro_overlay.dart';
 import 'widgets/iky_logo.dart';
 import 'widgets/pressable.dart';
 
 final GlobalKey<ScaffoldMessengerState> ikyMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-
-  await DiagnosticLogService.instance.initialize();
 
   final secretStore = SecretStoreService();
-  await secretStore.initialize();
-
   final updaterService = AppUpdaterService();
-  await updaterService.initialize();
-
   final dbService = LocalDbService(secrets: secretStore);
-  await dbService.initialize();
-
   final googleAuthService = GoogleAuthService(secretStore);
   final emailService =
       EmailService(secretStore, googleAuth: googleAuthService);
@@ -67,11 +60,7 @@ void main() async {
   voiceService.onVoiceUnavailable = showSnackHint;
   voiceService.onVolumeHint = showSnackHint;
 
-  await AlarmAudioService.initialize();
   final localNotificationService = LocalNotificationService();
-  await localNotificationService.initialize(requestPermissions: false);
-  await BackgroundWorkerService.initializeAndSchedule();
-
   final agentService = GeminiAgentService(
     secrets: secretStore,
     db: dbService,
@@ -81,11 +70,6 @@ void main() async {
     voice: voiceService,
     briefing: briefingService,
   );
-  unawaited(agentService.discoverFastestModel());
-  unawaited(updaterService.silentAutoCheckOnStartup());
-  if (secretStore.hasGoogleAuth) {
-    unawaited(googleAuthService.restoreSessionSilently());
-  }
 
   final settingsProvider = SettingsProvider(
     secrets: secretStore,
@@ -95,6 +79,7 @@ void main() async {
     calendar: calendarService,
     voice: voiceService,
     notifications: localNotificationService,
+    skipPlatformInit: true,
   );
 
   localNotificationService.onNotificationTap = (payload) {
@@ -124,6 +109,7 @@ void main() async {
     calendarService: calendarService,
     getUserName: () => settingsProvider.userName,
     getSpokenName: () => settingsProvider.spokenName,
+    skipAutoLoad: true,
   );
   taskProvider.getDefaultTodoReminderHhMm =
       () => settingsProvider.defaultTodoReminderHhMm;
@@ -138,10 +124,38 @@ void main() async {
     taskProvider: taskProvider,
     memoryService: memoryService,
     getUserName: () => settingsProvider.userName,
+    skipPlatformInit: true,
   );
   memoryService.isLearnEnabled = () => settingsProvider.learnFromChats;
 
   settingsProvider.onProfileNameChanged = chatProvider.refreshGreetingIfApplicable;
+
+  Future<void> bootstrapApp() async {
+    await Future.wait<void>([
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
+      DiagnosticLogService.instance.initialize(),
+      secretStore.initialize(),
+      updaterService.initialize(),
+      AlarmAudioService.initialize(),
+    ]);
+    await dbService.initialize();
+    await Future.wait<void>([
+      localNotificationService.initialize(requestPermissions: false),
+      BackgroundWorkerService.initializeAndSchedule(),
+      settingsProvider.initialize(),
+      taskProvider.loadTasks(),
+      chatProvider.initialize(),
+    ]);
+    unawaited(agentService.discoverFastestModel());
+    unawaited(
+      updaterService.silentAutoCheckOnStartup(
+        notificationService: localNotificationService,
+      ),
+    );
+    if (secretStore.hasGoogleAuth) {
+      unawaited(googleAuthService.restoreSessionSilently());
+    }
+  }
 
   runApp(
     MultiProvider(
@@ -161,13 +175,20 @@ void main() async {
         ChangeNotifierProvider.value(value: taskProvider),
         ChangeNotifierProvider.value(value: chatProvider),
       ],
-      child: const IkyBotApp(),
+      child: IkyBotApp(bootstrap: bootstrapApp),
     ),
   );
 }
 
 class IkyBotApp extends StatefulWidget {
-  const IkyBotApp({super.key});
+  final Future<void> Function()? bootstrap;
+  final bool skipIntro;
+
+  const IkyBotApp({
+    super.key,
+    this.bootstrap,
+    this.skipIntro = false,
+  });
 
   @override
   State<IkyBotApp> createState() => _IkyBotAppState();
@@ -175,11 +196,30 @@ class IkyBotApp extends StatefulWidget {
 
 class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
   bool _obscureInBackground = false;
+  late bool _bootstrapReady;
+  late bool _introCompleted;
 
   @override
   void initState() {
     super.initState();
+    _bootstrapReady = widget.bootstrap == null;
+    _introCompleted = widget.skipIntro;
     WidgetsBinding.instance.addObserver(this);
+    PerfProbe.instance.start();
+    if (widget.bootstrap != null) {
+      _runBootstrap();
+    }
+  }
+
+  Future<void> _runBootstrap() async {
+    try {
+      await widget.bootstrap!.call();
+    } catch (_) {
+      // Proceed cleanly even if an optional initialization throws.
+    }
+    if (mounted) {
+      setState(() => _bootstrapReady = true);
+    }
   }
 
   @override
@@ -209,7 +249,17 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<SettingsProvider>();
+    final themeMode =
+        context.select<SettingsProvider, ThemeMode>((s) => s.themeMode);
+    final prefsLoaded =
+        context.select<SettingsProvider, bool>((s) => s.prefsLoaded);
+    final isAppLocked =
+        context.select<SettingsProvider, bool>((s) => s.isAppLocked);
+    final onboardingDone =
+        context.select<SettingsProvider, bool>((s) => s.onboardingDone);
+    final hideRecents =
+        context.select<SettingsProvider, bool>((s) => s.hideRecentsPreview);
+    final ready = _bootstrapReady && prefsLoaded;
 
     return MaterialApp(
       title: 'Iky',
@@ -217,7 +267,7 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
       scaffoldMessengerKey: ikyMessengerKey,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
-      themeMode: settings.themeMode,
+      themeMode: themeMode,
       themeAnimationDuration: const Duration(milliseconds: 280),
       themeAnimationCurve: Curves.easeInOutCubic,
       builder: (context, child) {
@@ -250,7 +300,7 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
             return child ?? const SizedBox.shrink();
           },
         );
-        if (_obscureInBackground && settings.hideRecentsPreview) {
+        if (_obscureInBackground && hideRecents) {
           final pal = IkyPalette.of(context);
           return Stack(
             children: [
@@ -267,16 +317,26 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
         return content;
       },
       home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 180),
+        duration: const Duration(milliseconds: 240),
         layoutBuilder: (currentChild, previousChildren) =>
             currentChild ?? const SizedBox.shrink(),
-        child: !settings.prefsLoaded
-            ? const _SplashLoader(key: ValueKey('loading'))
-            : settings.isAppLocked
-                ? const _BiometricLockScreen(key: ValueKey('locked'))
-                : settings.onboardingDone
-                    ? const MainNavigation(key: ValueKey('main_nav'))
-                    : const OnboardingScreen(key: ValueKey('onboarding')),
+        child: !_introCompleted
+            ? IkyIntroOverlay(
+                key: const ValueKey('cold_intro'),
+                appReady: ready,
+                onFinished: () {
+                  if (mounted) {
+                    setState(() => _introCompleted = true);
+                  }
+                },
+              )
+            : !ready
+                ? const _SplashLoader(key: ValueKey('loading'))
+                : isAppLocked
+                    ? const _BiometricLockScreen(key: ValueKey('locked'))
+                    : onboardingDone
+                        ? const MainNavigation(key: ValueKey('main_nav'))
+                        : const OnboardingScreen(key: ValueKey('onboarding')),
       ),
     );
   }
