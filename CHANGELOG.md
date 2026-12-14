@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-12-14
+
+- **Faster app start**: Iky now opens much quicker with a smooth welcome animation that never stalls on a blank screen.
+- **Setup stays saved**: Your name, preferences, and tasks stay safely saved across restarts and app updates without resetting setup.
+- **Spoken reminders & messages together**: Every reminder (routines, to-dos, chat reminders, and snoozes) now speaks aloud and shows a clear notification and chat message at the same time, with a new **Reminder voice check** in Settings.
+- **Cleaner Settings & version display**: Fixed cropped headers and subtitle text in Settings, and corrected how your installed app version number is shown.
+- **In-app updates**: Check for updates inside **Settings → Updates & About** to download, verify, and install new releases directly on your phone.
+
 ### Fixed (2.0.7 build 210)
 - **Unified Spoken Reminder Pipeline**: Routed routines, to-do reminders, chat-created reminders (`create_reminder`), 10-minute notification snoozes, and test reminders through one native Android pipeline (`setAlarmClock` / exact alarm -> `ReminderAlarmReceiver` -> `ReminderPlaybackService` foreground `mediaPlayback` service with `WakeLock`, simultaneous notification + `MediaPlayer` `USAGE_ALARM`/`CONTENT_TYPE_SPEECH` audio focus, 6s-timeout + 1-retry missing-clip synthesis fallback, per-reminder `FileProvider` custom-sound `NotificationChannel` backup, and default sound + `"Voice couldn't play: ..."` chat fallback), plus boot/app-update rescheduling and `TaskProvider` voice-ready/missing indicators.
 - **Reminder Voice Diagnostics**: Expanded **Settings → Notifications & Reminders** with a 9-point **Reminder voice check** (ringer mode, alarm volume, Do Not Disturb, battery optimization, OEM autostart guidance, exact alarms, channel importance, voice key, next clip cache), **Test spoken reminder (30 seconds)**, and **Last reminder** delivery status.

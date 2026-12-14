@@ -4257,6 +4257,179 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('v2.0.8 Release Updater & Dev-to-Public Key Preservation', () {
+    test('Manual Check for updates bypasses 6h cache, handles v2.0.8 JSON across 208/210/211, picks arm64 & enforces SHA256SUMS.txt', () async {
+      final tmpDir = Directory.systemTemp.createTempSync('iky_v208_updater_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+
+      final fakeArm64Bytes = Uint8List.fromList(List<int>.generate(64, (i) => i + 1));
+      final goodSha = sha256.convert(fakeArm64Bytes).toString();
+      final badSha = 'f' * 64;
+      String activeSums = '$goodSha  IkyBot-2.0.8-arm64-v8a.apk\n${'0' * 64}  IkyBot-2.0.8-armeabi-v7a.apk\n';
+
+      final v208Json = {
+        'tag_name': 'v2.0.8',
+        'name': 'Iky v2.0.8',
+        'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.0.8',
+        'body': '- Faster app start\n- Setup stays saved\n- Spoken reminders with voice and message together',
+        'assets': [
+          {
+            'name': 'IkyBot-2.0.8-arm64-v8a.apk',
+            'browser_download_url': 'https://example.invalid/IkyBot-2.0.8-arm64-v8a.apk',
+            'size': fakeArm64Bytes.length,
+          },
+          {
+            'name': 'IkyBot-2.0.8-armeabi-v7a.apk',
+            'browser_download_url': 'https://example.invalid/IkyBot-2.0.8-armeabi-v7a.apk',
+            'size': 32,
+          },
+          {
+            'name': 'SHA256SUMS.txt',
+            'browser_download_url': 'https://example.invalid/SHA256SUMS.txt',
+            'size': activeSums.length,
+          },
+        ],
+      };
+
+      // Seed fresh (< 1h old) 2.0.7 cache to prove silent check uses cache while manual Check bypasses it
+      final now = DateTime(2026, 12, 14, 18, 0);
+      final cached207Json = jsonEncode({
+        'tag_name': 'v2.0.7',
+        'body': 'Older release',
+        'assets': [],
+      });
+      SharedPreferences.setMockInitialValues({
+        'iky_updater_cached_json': cached207Json,
+        'iky_updater_cached_status': 200,
+        'iky_updater_cached_at_ms':
+            now.subtract(const Duration(minutes: 30)).millisecondsSinceEpoch,
+      });
+
+      int apiCalls = 0;
+      final requestedAssets = <String>[];
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.endsWith('/releases/latest')) {
+          apiCalls++;
+          return http.Response(jsonEncode(v208Json), 200);
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return http.Response(activeSums, 200);
+        }
+        if (u.endsWith('/IkyBot-2.0.8-arm64-v8a.apk')) {
+          requestedAssets.add('arm64-v8a');
+          return http.Response.bytes(fakeArm64Bytes, 200);
+        }
+        if (u.endsWith('/IkyBot-2.0.8-armeabi-v7a.apk')) {
+          requestedAssets.add('armeabi-v7a');
+          return http.Response.bytes([1, 2, 3], 200);
+        }
+        return http.Response('not found', 404);
+      });
+
+      // 1. Installed 2.0.7+208 (raw split 2208) -> silent uses cache (upToDate), manual bypasses cache -> updateAvailable (v2.0.8)
+      final u208 = AppUpdaterService(
+        versionOverride: '2.0.7',
+        buildNumberOverride: 2208,
+        httpClient: client,
+        supportedAbisOverride: const ['arm64-v8a', 'armeabi-v7a'],
+        nowOverride: () => now,
+      );
+      await u208.initialize();
+      expect(u208.buildNumber, '208');
+      expect(await u208.checkForUpdates(forceRefresh: false), UpdateCheckStatus.upToDate);
+      expect(apiCalls, 0);
+
+      expect(await u208.checkForUpdates(forceRefresh: true), UpdateCheckStatus.updateAvailable);
+      expect(apiCalls, 1);
+      expect(u208.latestRelease?.version, '2.0.8');
+
+      // 2. Installed 2.0.7+210 (dev arm64 build) -> offered v2.0.8 + selects arm64-v8a + validates SHA256SUMS.txt
+      final installedPaths = <String>[];
+      final u210 = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.7',
+        buildNumberOverride: 210,
+        httpClient: client,
+        supportedAbisOverride: const ['arm64-v8a', 'armeabi-v7a'],
+        cacheDirOverride: () async => tmpDir,
+        canInstallOverride: () async => true,
+        installApkOverride: (path) async {
+          installedPaths.add(path);
+          return true;
+        },
+      );
+      expect(await u210.checkForUpdates(forceRefresh: true), UpdateCheckStatus.updateAvailable);
+      expect(u210.latestRelease?.version, '2.0.8');
+      final okDownload = await u210.downloadAndInstallUpdate();
+      expect(okDownload, isTrue);
+      expect(requestedAssets, ['arm64-v8a']);
+      expect(installedPaths.single, endsWith('IkyBot-2.0.8-arm64-v8a.apk'));
+
+      // 3. Mismatch in SHA256SUMS.txt refuses install
+      activeSums = '$badSha  IkyBot-2.0.8-arm64-v8a.apk\n';
+      installedPaths.clear();
+      final uMismatch = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.7',
+        buildNumberOverride: 210,
+        httpClient: client,
+        supportedAbisOverride: const ['arm64-v8a'],
+        cacheDirOverride: () async => tmpDir,
+        canInstallOverride: () async => true,
+        installApkOverride: (path) async {
+          installedPaths.add(path);
+          return true;
+        },
+      );
+      await uMismatch.checkForUpdates(forceRefresh: true);
+      expect(await uMismatch.downloadAndInstallUpdate(), isFalse);
+      expect(uMismatch.downloadStage, ApkDownloadStage.error);
+      expect(uMismatch.downloadError, contains('checksum'));
+      expect(installedPaths, isEmpty);
+
+      // 4. Installed 2.0.8+211 (raw split 2211 arm64 & 1211 armv7) -> normalized 211 & upToDate
+      final u211Arm64 = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.8',
+        buildNumberOverride: 2211,
+        httpClient: client,
+      );
+      expect(u211Arm64.buildNumber, '211');
+      expect(AppUpdaterService.normalizeBuildNumber(1211), 211);
+      expect(await u211Arm64.checkForUpdates(forceRefresh: true), UpdateCheckStatus.upToDate);
+    });
+
+    test('Dev build imports Gemini and ElevenLabs keys into FlutterSecureStorage so public update preserves both keys', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+
+      // Simulate dev build startup writing baked keys into Keystore
+      final devStore = SecretStoreService();
+      await devStore.initialize();
+      await devStore.importBakedDevKeysIfEmpty(
+        bakedGeminiOverride: 'AIzaTestKey123456',
+        bakedElevenOverride: 'test-eleven-dev-key-1234',
+      );
+      expect(devStore.hasGemini, isTrue);
+      expect(devStore.hasElevenLabs, isTrue);
+
+      // Simulate installing PUBLIC v2.0.8 APK (zero compile-time keys) over the same Keystore & Prefs
+      final publicStore = SecretStoreService();
+      await publicStore.initialize();
+      expect(publicStore.hasGemini, isTrue);
+      expect(publicStore.hasElevenLabs, isTrue);
+      expect(
+        await publicStore.readSecret(SecretKeyType.geminiApiKey),
+        'AIzaTestKey123456',
+      );
+      expect(
+        await publicStore.readSecret(SecretKeyType.elevenLabsApiKey),
+        'test-eleven-dev-key-1234',
+      );
+    });
+  });
 }
 
 http.StreamedResponse _streamModelsJson() {
