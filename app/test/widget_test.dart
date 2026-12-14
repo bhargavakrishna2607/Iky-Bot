@@ -3494,7 +3494,9 @@ void main() {
 
     test('DB v7 to v8 migration preserves tasks, todos, memories, conversations and backfills exchange pair', () async {
       SharedPreferences.setMockInitialValues({});
-      FlutterSecureStorage.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({
+        SecretStoreService.kDbEncryptionKey: 'test-key',
+      });
       const dbDir = '/data/user/0/com.bhargava.iky/databases';
       const dbPath = '$dbDir/iky_bot_encrypted.db';
       final v7File = _FakeSqlDbFile('test-key', version: 7);
@@ -3563,7 +3565,8 @@ void main() {
 
       final db = LocalDbService(secrets: SecretStoreService());
       db.dbDirOverride = () async => dbDir;
-      db.fileExistsOverride = (path) async => path == dbPath;
+      db.fileExistsOverride =
+          (path) async => path.replaceAll('\\', '/') == dbPath;
       db.openDatabaseOverride = (
         path, {
         password,
