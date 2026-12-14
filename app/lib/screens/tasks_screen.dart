@@ -716,6 +716,27 @@ class _TasksScreenState extends State<TasksScreen> {
                                         color: pal.textSecondary,
                                       ),
                                     ),
+                                    if (!item.done) ...[
+                                      const SizedBox(width: 6),
+                                      Builder(
+                                        builder: (_) {
+                                          final ready = taskProvider
+                                              .isReminderVoiceReady(item.title);
+                                          return Text(
+                                            ready
+                                                ? 'Voice ready'
+                                                : 'Voice missing',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: ready
+                                                  ? AppColors.statusActive
+                                                  : AppColors.statusPaused,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ],
                                   ],
                                 ),
                               if (item.calendarEventId != null)

@@ -105,12 +105,78 @@ class TaskProvider extends ChangeNotifier {
     );
   }
 
+  bool isReminderVoiceReady(String title) {
+    if (_voiceService == null || !_voiceService!.readUpdatesAloud) {
+      return false;
+    }
+    final speech = LocalNotificationService.buildReminderSpeech(
+      title: title,
+      spokenName: _safeSpokenName(),
+    );
+    return _voiceService!.isClipCachedSync(speech);
+  }
+
+  String? get nextScheduledReminderTitle {
+    for (final t in _tasks) {
+      if (t.isActive && !t.isCompleted && t.triggerType == 'time') {
+        return t.title;
+      }
+    }
+    for (final td in _todos) {
+      if (!td.done && td.reminderEnabled && td.dueDateParsed != null) {
+        return td.title;
+      }
+    }
+    for (final r in _reminders) {
+      final done = r['is_completed'] == 1 || r['is_completed'] == true;
+      if (!done) {
+        final t = (r['title'] ?? '').toString().trim();
+        if (t.isNotEmpty) return t;
+      }
+    }
+    return null;
+  }
+
+  bool get isNextReminderVoiceReady {
+    final title = nextScheduledReminderTitle;
+    if (title == null) return false;
+    return isReminderVoiceReady(title);
+  }
+
+  Future<void> resyncReminderAudio() async {
+    try {
+      await _syncNotifications();
+      await _syncTodoNotifications();
+      if (_voiceService != null) {
+        for (final r in _reminders) {
+          final done = r['is_completed'] == 1 || r['is_completed'] == true;
+          final title = (r['title'] ?? '').toString().trim();
+          if (!done && title.isNotEmpty) {
+            await _localNotifications?.scheduleChatReminder(
+              reminderId: (r['id'] ?? '').toString(),
+              title: title,
+              dueDateIsoOrYmd: r['due_date']?.toString(),
+              voiceService: _voiceService,
+              spokenName: _safeSpokenName(),
+              userName: _safeUserName(),
+              fallbackTime: _fallbackTodoTime(),
+            );
+          }
+        }
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
   Future<void> loadTasks() async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
+      if (_localNotifications?.isPlatformInitSkipped != true) {
+        await AlarmAudioService.syncPendingNativeEvents(_db);
+      }
       final purgedLegacy = _db.consumePendingLegacyAlarmPurge();
       if (purgedLegacy.isNotEmpty && _localNotifications != null) {
         for (final item in purgedLegacy) {

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -39,6 +38,7 @@ class LocalNotificationService extends ChangeNotifier {
   bool _pendingOpenChat = false;
   bool _pendingOpenUpdate = false;
 
+  bool get isPlatformInitSkipped => _skipPlatformInit;
   bool get pendingOpenChat => _pendingOpenChat;
   void clearPendingOpenChat() => _pendingOpenChat = false;
   bool get pendingOpenUpdate => _pendingOpenUpdate;
@@ -294,16 +294,21 @@ class LocalNotificationService extends ChangeNotifier {
     String? userName,
     String? taskId,
   }) async {
-    if (!_initialized || _plugin == null) return false;
+    if (_skipPlatformInit) return false;
     final fireAt = DateTime.now().add(delay);
     final alarmId = 90000 + (id.abs() % 9000);
     final notifId = 100000 + alarmId;
+    final finalSpeech =
+        spokenText ?? buildReminderSpeech(title: title, spokenName: spokenName);
 
     String? audioPath;
     if (voiceService != null) {
-      audioPath = await voiceService.precacheAudio(
-        spokenText ?? buildReminderSpeech(title: title, spokenName: spokenName),
+      final res = await voiceService.precacheAudioWithRetry(
+        finalSpeech,
+        timeout: const Duration(seconds: 6),
+        maxAttempts: 2,
       );
+      audioPath = res.audioPath;
     }
 
     await AlarmAudioService.scheduleAlarm(
@@ -314,6 +319,10 @@ class LocalNotificationService extends ChangeNotifier {
       userName: (userName ?? spokenName ?? '').trim(),
       notifId: notifId,
       audioPath: audioPath,
+      speechText: finalSpeech,
+      voiceId: voiceService?.selectedVoiceId,
+      readAloud: voiceService?.readUpdatesAloud ?? true,
+      channelKey: 'oneshot_$alarmId',
       mode: 'one_off',
       taskId: taskId,
     );
@@ -328,6 +337,7 @@ class LocalNotificationService extends ChangeNotifier {
     VoiceService? voiceService,
     String? spokenName,
   }) async {
+    if (_skipPlatformInit || kIsWeb) return;
     final baseId = taskId.hashCode.abs() % 50000;
     if (_plugin != null && _initialized) {
       try {
@@ -338,7 +348,7 @@ class LocalNotificationService extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    await AlarmAudioService.cancelAlarm(baseId);
+    await AlarmAudioService.cancelAlarm(baseId, channelKey: 'task_$taskId');
     if (voiceService != null &&
         taskTitle != null &&
         taskTitle.trim().isNotEmpty) {
@@ -379,29 +389,18 @@ class LocalNotificationService extends ChangeNotifier {
         final baseId = task.id.hashCode.abs() % 50000;
         keepAlarmIds.add(baseId);
         final noteText = TimeFormatter.formatEmbeddedTimes(task.description);
-        final body = buildReminderNotificationBody(
-          taskTitle: task.title,
-          note: noteText,
-          userName: cleanUser,
-        );
-        const title = 'Reminder';
+        final speechText =
+            buildReminderSpeech(title: task.title, spokenName: spokenName);
 
         String? cachedAudio;
         if (voiceService != null) {
-          cachedAudio = await voiceService.precacheAudio(
-            buildReminderSpeech(title: task.title, spokenName: spokenName),
+          final res = await voiceService.precacheAudioWithRetry(
+            speechText,
+            timeout: const Duration(seconds: 6),
+            maxAttempts: 2,
           );
+          cachedAudio = res.audioPath;
         }
-        final payload = jsonEncode({
-          'open_chat': true,
-          'task_id': task.id,
-          'task_title': task.title,
-          'note': noteText,
-          'user_name': cleanUser,
-          'audio_path': cachedAudio ?? '',
-          'alarm_id': baseId,
-          'notif_id': 100000 + baseId,
-        });
 
         final cron = (task.cronExpression ?? '').trim().toLowerCase();
         final dow = (task.dayOfWeek ?? '').trim().toLowerCase();
@@ -425,16 +424,6 @@ class LocalNotificationService extends ChangeNotifier {
             if (earliestFire == null || dtLocal.isBefore(earliestFire)) {
               earliestFire = dtLocal;
             }
-            if (cachedAudio == null) {
-              await _scheduleZoned(
-                id: baseId + wd,
-                title: title,
-                body: body,
-                scheduledDate: nextTz,
-                matchComponents: DateTimeComponents.dayOfWeekAndTime,
-                payload: payload,
-              );
-            }
             count++;
           }
           if (earliestFire != null) {
@@ -446,6 +435,10 @@ class LocalNotificationService extends ChangeNotifier {
               userName: cleanUser,
               notifId: 100000 + baseId,
               audioPath: cachedAudio,
+              speechText: speechText,
+              voiceId: voiceService?.selectedVoiceId,
+              readAloud: voiceService?.readUpdatesAloud ?? true,
+              channelKey: 'task_${task.id}',
               mode: 'weekdays',
               taskId: task.id,
               hour: hour,
@@ -469,21 +462,15 @@ class LocalNotificationService extends ChangeNotifier {
             userName: cleanUser,
             notifId: 100000 + baseId,
             audioPath: cachedAudio,
+            speechText: speechText,
+            voiceId: voiceService?.selectedVoiceId,
+            readAloud: voiceService?.readUpdatesAloud ?? true,
+            channelKey: 'task_${task.id}',
             mode: 'weekly',
             taskId: task.id,
             hour: hour,
             minute: minute,
           );
-          if (cachedAudio == null) {
-            await _scheduleZoned(
-              id: baseId,
-              title: title,
-              body: body,
-              scheduledDate: nextTz,
-              matchComponents: DateTimeComponents.dayOfWeekAndTime,
-              payload: payload,
-            );
-          }
           count++;
         } else if (task.scheduleType == 'one_off') {
           final nextTz = _nextDailyTime(hour, minute);
@@ -501,6 +488,10 @@ class LocalNotificationService extends ChangeNotifier {
             userName: cleanUser,
             notifId: 100000 + baseId,
             audioPath: cachedAudio,
+            speechText: speechText,
+            voiceId: voiceService?.selectedVoiceId,
+            readAloud: voiceService?.readUpdatesAloud ?? true,
+            channelKey: 'task_${task.id}',
             mode: 'one_off',
             taskId: task.id,
           );
@@ -521,21 +512,15 @@ class LocalNotificationService extends ChangeNotifier {
             userName: cleanUser,
             notifId: 100000 + baseId,
             audioPath: cachedAudio,
+            speechText: speechText,
+            voiceId: voiceService?.selectedVoiceId,
+            readAloud: voiceService?.readUpdatesAloud ?? true,
+            channelKey: 'task_${task.id}',
             mode: 'daily',
             taskId: task.id,
             hour: hour,
             minute: minute,
           );
-          if (cachedAudio == null) {
-            await _scheduleZoned(
-              id: baseId,
-              title: title,
-              body: body,
-              scheduledDate: nextTz,
-              matchComponents: DateTimeComponents.time,
-              payload: payload,
-            );
-          }
           count++;
         }
       }
@@ -545,50 +530,6 @@ class LocalNotificationService extends ChangeNotifier {
       _lastSyncedAt = DateTime.now();
       notifyListeners();
     } catch (_) {}
-  }
-
-  Future<bool> _scheduleZoned({
-    required int id,
-    required String title,
-    required String body,
-    required tz.TZDateTime scheduledDate,
-    DateTimeComponents? matchComponents,
-    String? payload,
-  }) async {
-    if (_plugin == null) return false;
-    try {
-      await _plugin!.zonedSchedule(
-        id,
-        title,
-        body,
-        scheduledDate,
-        _defaultDetails(includeActions: true),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: matchComponents,
-        payload: payload,
-      );
-      return true;
-    } catch (_) {
-      try {
-        await _plugin!.zonedSchedule(
-          id,
-          title,
-          body,
-          scheduledDate,
-          _defaultDetails(includeActions: true),
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: matchComponents,
-          payload: payload,
-        );
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
   }
 
   tz.TZDateTime _nextDailyTime(int hour, int minute) {
@@ -629,6 +570,7 @@ class LocalNotificationService extends ChangeNotifier {
   }
 
   Future<void> cancelTodoReminder(String todoId) async {
+    if (_skipPlatformInit || kIsWeb) return;
     final alarmId = 200000 + (todoId.hashCode.abs() % 290000);
     if (_plugin != null && _initialized) {
       try {
@@ -636,7 +578,7 @@ class LocalNotificationService extends ChangeNotifier {
         await _plugin!.cancel(100000 + alarmId);
       } catch (_) {}
     }
-    await AlarmAudioService.cancelAlarm(alarmId);
+    await AlarmAudioService.cancelAlarm(alarmId, channelKey: 'todo_$todoId');
   }
 
   Future<bool> scheduleTodoReminder(
@@ -652,11 +594,12 @@ class LocalNotificationService extends ChangeNotifier {
       return false;
     }
     final due = todo.dueDateParsed!;
-    final hhmm = (todo.reminderTime != null && todo.reminderTime!.trim().isNotEmpty)
-        ? todo.reminderTime!.trim()
-        : ((todo.dueTime != null && todo.dueTime!.trim().isNotEmpty)
-            ? todo.dueTime!.trim()
-            : fallbackTime);
+    final hhmm =
+        (todo.reminderTime != null && todo.reminderTime!.trim().isNotEmpty)
+            ? todo.reminderTime!.trim()
+            : ((todo.dueTime != null && todo.dueTime!.trim().isNotEmpty)
+                ? todo.dueTime!.trim()
+                : fallbackTime);
     final parts = hhmm.split(':');
     final hh = int.tryParse(parts[0]) ?? 9;
     final mm = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
@@ -667,11 +610,16 @@ class LocalNotificationService extends ChangeNotifier {
     if (_skipPlatformInit || kIsWeb) return true;
     final cleanSpoken = (spokenName ?? '').trim();
     final cleanUser = (userName ?? '').trim();
+    final speechText =
+        buildReminderSpeech(title: todo.title, spokenName: cleanSpoken);
     String? audioPath;
     if (voiceService != null) {
-      audioPath = await voiceService.precacheAudio(
-        buildReminderSpeech(title: todo.title, spokenName: cleanSpoken),
+      final res = await voiceService.precacheAudioWithRetry(
+        speechText,
+        timeout: const Duration(seconds: 6),
+        maxAttempts: 2,
       );
+      audioPath = res.audioPath;
     }
     await AlarmAudioService.scheduleAlarm(
       alarmId: alarmId,
@@ -681,32 +629,104 @@ class LocalNotificationService extends ChangeNotifier {
       userName: cleanUser.isNotEmpty ? cleanUser : cleanSpoken,
       notifId: 100000 + alarmId,
       audioPath: audioPath,
+      speechText: speechText,
+      voiceId: voiceService?.selectedVoiceId,
+      readAloud: voiceService?.readUpdatesAloud ?? true,
+      channelKey: 'todo_${todo.id}',
       mode: 'one_off',
       taskId: todo.id,
     );
-    if (audioPath == null && _initialized && _plugin != null) {
-      final tzTime = tz.TZDateTime(
-        tz.local,
-        fireAt.year,
-        fireAt.month,
-        fireAt.day,
-        fireAt.hour,
-        fireAt.minute,
-      );
-      await _scheduleZoned(
-        id: alarmId,
-        title: 'Reminder',
-        body: todo.notes?.isNotEmpty == true ? todo.notes! : todo.title,
-        scheduledDate: tzTime,
-        payload: 'todo:${todo.id}',
-      );
-    }
     return true;
   }
 
+  /// Schedules a chat-created reminder (`create_reminder`) through the exact same
+  /// unified native foreground-service + ElevenLabs spoken pipeline.
+  Future<bool> scheduleChatReminder({
+    required String reminderId,
+    required String title,
+    String? dueDateIsoOrYmd,
+    VoiceService? voiceService,
+    String? spokenName,
+    String? userName,
+    String fallbackTime = '09:00',
+  }) async {
+    final alarmId = 300000 + (reminderId.hashCode.abs() % 190000);
+    DateTime? fireAt;
+    final raw = (dueDateIsoOrYmd ?? '').trim();
+    final now = DateTime.now();
+    if (raw.isNotEmpty) {
+      final normalized = raw.replaceFirst(' ', 'T');
+      final parsed = DateTime.tryParse(normalized);
+      if (parsed != null) {
+        if (raw.contains(':')) {
+          fireAt = parsed.isUtc ? parsed.toLocal() : parsed;
+        } else {
+          final fbParts = fallbackTime.split(':');
+          final hh = int.tryParse(fbParts[0]) ?? 9;
+          final mm = fbParts.length > 1 ? (int.tryParse(fbParts[1]) ?? 0) : 0;
+          fireAt = DateTime(parsed.year, parsed.month, parsed.day, hh, mm);
+          if (!fireAt.isAfter(now) &&
+              parsed.year == now.year &&
+              parsed.month == now.month &&
+              parsed.day == now.day) {
+            fireAt = now.add(const Duration(minutes: 1));
+          }
+        }
+      }
+    }
+    fireAt ??= now.add(const Duration(minutes: 1));
+    if (!fireAt.isAfter(now)) {
+      return false;
+    }
+
+    final cleanSpoken = (spokenName ?? '').trim();
+    final cleanUser = (userName ?? '').trim();
+    final speechText =
+        buildReminderSpeech(title: title, spokenName: cleanSpoken);
+    String? audioPath;
+    if (voiceService != null) {
+      final res = await voiceService.precacheAudioWithRetry(
+        speechText,
+        timeout: const Duration(seconds: 6),
+        maxAttempts: 2,
+      );
+      audioPath = res.audioPath;
+    }
+    if (_skipPlatformInit || kIsWeb) return true;
+    await AlarmAudioService.scheduleAlarm(
+      alarmId: alarmId,
+      fireAt: fireAt,
+      taskTitle: title,
+      note: title,
+      userName: cleanUser.isNotEmpty ? cleanUser : cleanSpoken,
+      notifId: 100000 + alarmId,
+      audioPath: audioPath,
+      speechText: speechText,
+      voiceId: voiceService?.selectedVoiceId,
+      readAloud: voiceService?.readUpdatesAloud ?? true,
+      channelKey: 'rem_$reminderId',
+      mode: 'one_off',
+      taskId: reminderId,
+    );
+    return true;
+  }
+
+  Future<void> cancelChatReminder(String reminderId) async {
+    if (_skipPlatformInit || kIsWeb) return;
+    final alarmId = 300000 + (reminderId.hashCode.abs() % 190000);
+    if (_plugin != null && _initialized) {
+      try {
+        await _plugin!.cancel(alarmId);
+        await _plugin!.cancel(100000 + alarmId);
+      } catch (_) {}
+    }
+    await AlarmAudioService.cancelAlarm(alarmId, channelKey: 'rem_$reminderId');
+  }
+
   Future<void> cancelAllNotifications() async {
+    if (_skipPlatformInit || kIsWeb) return;
     await AlarmAudioService.cancelAllScheduledAlarms();
-    if (_skipPlatformInit || kIsWeb || _plugin == null) return;
+    if (_plugin == null) return;
     try {
       await _plugin!.cancelAll();
       _scheduledCount = 0;

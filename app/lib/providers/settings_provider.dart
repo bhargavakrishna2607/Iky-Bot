@@ -849,4 +849,24 @@ class SettingsProvider extends ChangeNotifier {
       userName: cleanDisplay,
     );
   }
+
+  Future<bool> scheduleThirtySecondSpokenReminder() async {
+    if (_notifications == null) return false;
+    final cleanSpoken = spokenName;
+    final cleanDisplay = _userName.trim();
+    final spoken = cleanSpoken.isNotEmpty
+        ? 'Hey $cleanSpoken, your 30-second spoken reminder is working.'
+        : 'Your 30-second spoken reminder is working.';
+    return _notifications!.scheduleSpokenOneShot(
+      id: 95030,
+      delay: const Duration(seconds: 30),
+      title: 'Test Reminder',
+      body: '30-second spoken reminder',
+      payload: 'reminder_30s',
+      voiceService: _voice,
+      spokenText: spoken,
+      spokenName: cleanSpoken,
+      userName: cleanDisplay,
+    );
+  }
 }

@@ -4059,6 +4059,201 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Unified Spoken Reminder Pipeline (v2.0.7 build 210)', () {
+    test('Chat create_reminder routes through scheduleChatReminder and saves reminder in DB', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      int chatTurn = 0;
+      final client = MockClient.streaming((req, _) async {
+        if (req.url.path.endsWith('/models')) return _streamModelsJson();
+        chatTurn++;
+        if (chatTurn == 1) {
+          return _streamSseFnCall('create_reminder', {
+            'title': 'Take vitamins',
+            'due_date': '2030-01-15T09:00:00',
+          });
+        }
+        return _streamSseText('Reminder scheduled for 9:00 AM.');
+      });
+
+      final spyNotif = _SpyLocalNotificationService();
+      final db = LocalDbService(inMemoryOnly: true);
+      await db.initialize();
+      final secrets = SecretStoreService(skipPlatformInit: true);
+      secrets.setTestOverrides(geminiKey: 'AIzaTestKey123456');
+      final googleAuth = GoogleAuthService(secrets, skipPlatformInit: true);
+      final email = EmailService(secrets, googleAuth: googleAuth, httpClient: client);
+      final cal = CalendarService(secrets, httpClient: client, skipPlatformInit: true);
+      final voice = VoiceService(secrets, skipPlatformInit: true, httpClient: client);
+      final briefing = BriefingService(db, email, cal);
+      final agent = GeminiAgentService(
+        secrets: secrets,
+        db: db,
+        email: email,
+        calendar: cal,
+        notifications: spyNotif,
+        voice: voice,
+        briefing: briefing,
+        httpClient: client,
+      );
+
+      final res = await agent.processMessage(
+        userMessage: 'Set up my morning vitamin check',
+      );
+      expect(res.reply, contains('Reminder scheduled'));
+      expect(spyNotif.scheduledChatTitles, contains('Take vitamins'));
+      final rems = await db.listReminders();
+      expect(rems.any((r) => r['title'] == 'Take vitamins'), isTrue);
+    });
+
+    test('precacheAudioWithRetry retries once on transient error and caches clip for TaskProvider voice badge', () async {
+      final tmpDir = Directory.systemTemp.createTempSync('iky_voice_retry_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+
+      SharedPreferences.setMockInitialValues({});
+      int ttsCalls = 0;
+      final client = MockClient((req) async {
+        ttsCalls++;
+        if (ttsCalls == 1) {
+          return http.Response('transient', 503);
+        }
+        return http.Response.bytes(Uint8List.fromList(List<int>.filled(256, 7)), 200);
+      });
+
+      final secrets = SecretStoreService(skipPlatformInit: true);
+      secrets.setTestOverrides(elevenLabsKey: 'test-elevenlabs-key-for-mock');
+      final voice = VoiceService(
+        secrets,
+        skipPlatformInit: true,
+        httpClient: client,
+        cacheDirectoryOverride: tmpDir,
+      );
+      final res = await voice.precacheAudioWithRetry(
+        'Reminder: Take vitamins.',
+        timeout: const Duration(seconds: 3),
+        maxAttempts: 2,
+      );
+
+      expect(res.audioPath, isNotNull);
+      expect(res.statusCode, 200);
+      expect(ttsCalls, 2);
+      expect(voice.isClipCachedSync('Reminder: Take vitamins.'), isTrue);
+
+      final db = LocalDbService(inMemoryOnly: true);
+      await db.initialize();
+      final tp = TaskProvider(db: db, voiceService: voice, skipAutoLoad: true);
+      await tp.addTask({
+        'title': 'Take vitamins',
+        'trigger_type': 'time',
+        'schedule_type': 'daily',
+        'time_of_day': '09:00',
+      });
+      expect(tp.isReminderVoiceReady('Take vitamins'), isTrue);
+      expect(tp.isReminderVoiceReady('Uncached alert'), isFalse);
+
+      // Verify persistent failure returns plain reason
+      final failVoice = VoiceService(
+        secrets,
+        skipPlatformInit: true,
+        httpClient: MockClient((_) async => http.Response('quota', 429)),
+      );
+      final failRes = await failVoice.precacheAudioWithRetry(
+        'Will fail audio',
+        timeout: const Duration(seconds: 3),
+        maxAttempts: 1,
+      );
+      expect(failRes.audioPath, isNull);
+      expect(failRes.reason, isNotEmpty);
+    });
+
+    testWidgets('TaskCard renders Voice ready / Voice missing badge on active time routines', (tester) async {
+      final h = _TestHarness();
+      final task = ScheduledTask(
+        id: 't_voice_1',
+        title: 'Stretch break',
+        description: 'Move around for 2 minutes',
+        triggerType: 'time',
+        scheduleType: 'daily',
+        timeOfDay: '15:00',
+        isActive: true,
+      );
+      await tester.pumpWidget(
+        h.wrap(
+          Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: TaskCard(task: task),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Stretch break'), findsOneWidget);
+      expect(find.text('Voice missing'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('NotificationsSettingsScreen renders 9-point Reminder voice check, 30s test & Last reminder at 1.3x', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+
+      const sysChannel = MethodChannel('iky/system');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(sysChannel, (call) async {
+        if (call.method == 'getReminderVoiceChecklist') {
+          return <String, dynamic>{
+            'manufacturer': 'Xiaomi',
+            'model': 'TestPhone',
+            'sdkInt': 34,
+            'ringerMode': 1,
+            'alarmVolume': 5,
+            'alarmMax': 7,
+            'dndFilter': 1,
+            'batteryIgnored': false,
+            'exactAlarms': true,
+            'notificationsEnabled': true,
+            'channelImportance': 4,
+          };
+        }
+        if (call.method == 'getLastReminderStatus') {
+          return <String, dynamic>{
+            'status': 'spoke',
+            'reason': 'Spoke aloud via alarm channel',
+            'timestamp': 1765670000000,
+          };
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(sysChannel, null);
+      });
+
+      final h = _TestHarness();
+      await tester.pumpWidget(
+        h.wrap(const NotificationsSettingsScreen(), textScale: 1.3),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Test spoken reminder (30 seconds)'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Last reminder: Spoke aloud'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Ringer mode'), findsOneWidget);
+      expect(find.text('Alarm volume'), findsOneWidget);
+      expect(find.text('Do Not Disturb'), findsOneWidget);
+      expect(find.text('Autostart & background limits'), findsOneWidget);
+      expect(find.text('Notification channel sound'), findsOneWidget);
+      expect(find.text('Voice key'), findsOneWidget);
+      expect(find.text('Cached clip for next reminder'), findsOneWidget);
+      expect(find.text('Last reminder: Spoke aloud'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 http.StreamedResponse _streamModelsJson() {
@@ -4416,4 +4611,24 @@ class _FailingWriteDbService extends LocalDbService {
 
   @override
   Future<ScheduledTask?> getTask(String taskId) async => null;
+}
+
+class _SpyLocalNotificationService extends LocalNotificationService {
+  _SpyLocalNotificationService() : super(skipPlatformInit: true);
+
+  final List<String> scheduledChatTitles = [];
+
+  @override
+  Future<bool> scheduleChatReminder({
+    required String reminderId,
+    required String title,
+    String? dueDateIsoOrYmd,
+    VoiceService? voiceService,
+    String? spokenName,
+    String? userName,
+    String fallbackTime = '09:00',
+  }) async {
+    scheduledChatTitles.add(title);
+    return true;
+  }
 }

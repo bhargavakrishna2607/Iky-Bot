@@ -1,10 +1,14 @@
 package com.bhargava.iky
 
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.view.WindowManager
@@ -12,6 +16,7 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.io.File
 import java.util.TimeZone
 
@@ -141,6 +146,199 @@ class MainActivity : FlutterFragmentActivity() {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "scheduleNativeReminder" -> {
+                        try {
+                            val rawJson = call.argument<String>("payloadJson") ?: "{}"
+                            val obj = JSONObject(rawJson)
+                            ReminderStore.saveAndSchedule(applicationContext, obj)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "cancelNativeReminder" -> {
+                        val alarmId = call.argument<Int>("alarmId") ?: -1
+                        val chKey = call.argument<String>("channelKey")
+                        if (alarmId >= 0) {
+                            ReminderStore.cancelReminder(applicationContext, alarmId, chKey)
+                        }
+                        result.success(true)
+                    }
+                    "cancelAllNativeReminders" -> {
+                        ReminderStore.cancelAll(applicationContext)
+                        result.success(true)
+                    }
+                    "deletePerReminderChannel" -> {
+                        val chKey = call.argument<String>("channelKey") ?: ""
+                        if (chKey.isNotEmpty()) {
+                            ReminderStore.deletePerReminderChannel(applicationContext, chKey)
+                        }
+                        result.success(true)
+                    }
+                    "consumePendingReminderEvents" -> {
+                        result.success(ReminderStore.consumePendingEvents(applicationContext))
+                    }
+                    "getLastReminderStatus" -> {
+                        result.success(ReminderStore.getLastStatus(applicationContext))
+                    }
+                    "consumeOpenChatIntent" -> {
+                        val shouldOpen = intent?.getBooleanExtra("open_chat", false) == true
+                        intent?.removeExtra("open_chat")
+                        result.success(shouldOpen)
+                    }
+                    "getReminderVoiceChecklist" -> {
+                        try {
+                            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                            val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                            val alarmMax = am.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+                            val ringerMode = am.ringerMode
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            val dndFilter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                nm.currentInterruptionFilter
+                            } else 1
+                            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                            val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                pm.isIgnoringBatteryOptimizations(packageName)
+                            } else true
+                            val alm = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                            val exactAlarms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                alm.canScheduleExactAlarms()
+                            } else true
+                            val chImportance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                nm.getNotificationChannel(ReminderStore.MAIN_CHANNEL_ID)?.importance
+                                    ?: NotificationManager.IMPORTANCE_HIGH
+                            } else NotificationManager.IMPORTANCE_HIGH
+                            val notifEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                nm.areNotificationsEnabled()
+                            } else true
+                            result.success(
+                                mapOf(
+                                    "manufacturer" to (Build.MANUFACTURER ?: "Android"),
+                                    "model" to (Build.MODEL ?: "Phone"),
+                                    "sdkInt" to Build.VERSION.SDK_INT,
+                                    "ringerMode" to ringerMode,
+                                    "alarmVolume" to alarmVol,
+                                    "alarmMax" to alarmMax,
+                                    "dndFilter" to dndFilter,
+                                    "batteryIgnored" to batteryIgnored,
+                                    "exactAlarms" to exactAlarms,
+                                    "notificationsEnabled" to notifEnabled,
+                                    "channelImportance" to chImportance,
+                                )
+                            )
+                        } catch (_: Exception) {
+                            result.success(emptyMap<String, Any>())
+                        }
+                    }
+                    "openBatteryOptimizationSettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                val reqIntent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(reqIntent)
+                                result.success(true)
+                                return@setMethodCallHandler
+                            }
+                        } catch (_: Exception) {}
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "openOemAutostartSettings" -> {
+                        val candidates = listOf(
+                            Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+                            Intent().setComponent(ComponentName("com.letv.android.letvsafe", "com.letv.android.letvsafe.AutobootManageActivity")),
+                            Intent().setComponent(ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")),
+                            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+                            Intent().setComponent(ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity")),
+                            Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+                            Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+                            Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")),
+                            Intent().setComponent(ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"))
+                        )
+                        var opened = false
+                        for (c in candidates) {
+                            try {
+                                c.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                if (packageManager.resolveActivity(c, 0) != null) {
+                                    startActivity(c)
+                                    opened = true
+                                    break
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        if (!opened) {
+                            try {
+                                startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                opened = true
+                            } catch (_: Exception) {}
+                        }
+                        result.success(opened)
+                    }
+                    "openExactAlarmSettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                startActivity(
+                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                result.success(true)
+                                return@setMethodCallHandler
+                            }
+                        } catch (_: Exception) {}
+                        result.success(false)
+                    }
+                    "openDndPolicySettings" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                result.success(true)
+                                return@setMethodCallHandler
+                            }
+                        } catch (_: Exception) {}
+                        result.success(false)
+                    }
+                    "openNotificationChannelSettings" -> {
+                        try {
+                            val chId = call.argument<String>("channelId") ?: ReminderStore.MAIN_CHANNEL_ID
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                    putExtra(Settings.EXTRA_CHANNEL_ID, chId)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                                return@setMethodCallHandler
+                            }
+                        } catch (_: Exception) {}
+                        result.success(false)
+                    }
+                    "openSoundSettings" -> {
+                        try {
+                            startActivity(
+                                Intent(Settings.ACTION_SOUND_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
                             result.success(true)
                         } catch (_: Exception) {
                             result.success(false)

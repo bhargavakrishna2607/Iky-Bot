@@ -7,9 +7,11 @@ import 'package:quick_actions/quick_actions.dart';
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
+import '../services/alarm_audio_service.dart';
 import '../services/app_updater_service.dart';
 import '../services/briefing_service.dart';
 import '../services/google_auth_service.dart';
+import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
@@ -113,7 +115,36 @@ class _MainNavigationState extends State<MainNavigation>
           );
       };
       _maybeShowWhatsNewSheet();
+      unawaited(_syncNativeReminderState(openChatIfRequested: true));
     });
+  }
+
+  Future<void> _syncNativeReminderState({
+    bool openChatIfRequested = false,
+  }) async {
+    if (!mounted) return;
+    if (context.read<LocalNotificationService?>()?.isPlatformInitSkipped ==
+        true) {
+      return;
+    }
+    try {
+      final db = context.read<LocalDbService?>();
+      final chat = context.read<ChatProvider?>();
+      final tasks = context.read<TaskProvider?>();
+      if (db != null) {
+        final applied = await AlarmAudioService.syncPendingNativeEvents(db);
+        if (applied > 0 && mounted) {
+          await chat?.reloadActiveConversation();
+          await tasks?.loadTasks();
+        }
+      }
+      if (openChatIfRequested && mounted) {
+        final shouldOpenChat = await AlarmAudioService.consumeOpenChatIntent();
+        if (shouldOpenChat && mounted) {
+          _openChatFromNotification();
+        }
+      }
+    } catch (_) {}
   }
 
   void _openUpdateScreen() {
@@ -242,7 +273,8 @@ class _MainNavigationState extends State<MainNavigation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       context.read<SettingsProvider>().refreshCalendarAccess();
-      context.read<TaskProvider>().loadTasks();
+      unawaited(_syncNativeReminderState(openChatIfRequested: true));
+      unawaited(context.read<TaskProvider>().resyncReminderAudio());
       context.read<ChatProvider>().reloadActiveConversation();
       final secrets = context.read<SecretStoreService?>();
       if (secrets != null && secrets.hasGoogleAuth) {

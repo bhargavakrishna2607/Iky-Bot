@@ -1224,8 +1224,18 @@ Rules:
               reason: 'Could not verify the reminder was saved in storage.',
             );
           }
-          if (_voice != null) {
-            unawaited(_voice!.precacheAudio(
+          final scheduled = await _notifications?.scheduleChatReminder(
+                reminderId: remId,
+                title: rTitle,
+                dueDateIsoOrYmd: args['due_date'] as String?,
+                voiceService: _voice,
+                spokenName: _safeSpokenName(),
+                userName: _safeUserName(),
+                fallbackTime: _safeDefaultTodoTime(),
+              ) ??
+              false;
+          if (!scheduled && _voice != null) {
+            unawaited(_voice!.precacheAudioWithRetry(
               LocalNotificationService.buildReminderSpeech(
                 title: rTitle,
                 spokenName: _safeSpokenName(),
@@ -1236,8 +1246,12 @@ Rules:
           return _toolResult(
             ok: true,
             id: remId,
-            reason: 'Reminder saved and verified.',
-            extra: {'status': 'created', 'reminder': verifiedRem.first},
+            reason: 'Reminder saved and scheduled.',
+            extra: {
+              'status': 'created',
+              'scheduled': scheduled,
+              'reminder': verifiedRem.first,
+            },
           );
 
         case 'delete_reminder':
@@ -1868,6 +1882,9 @@ Rules:
       case 'delete_reminder':
         final rid = (action.payload['reminder_id'] ?? '').toString();
         final deleted = await _db.deleteReminder(rid);
+        if (deleted) {
+          await _notifications?.cancelChatReminder(rid);
+        }
         final rems = await _db.listReminders(includeCompleted: true);
         final stillExists = rems.any((r) => r['id'] == rid);
         final verifiedRemoved = deleted && !stillExists;

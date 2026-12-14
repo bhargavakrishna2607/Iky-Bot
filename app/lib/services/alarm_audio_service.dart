@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +15,7 @@ import 'voice_service.dart';
 const String ikyAlarmPrefsPrefix = 'iky_alarm_meta_';
 const String ikyActiveTaskAlarmIdsKey = 'iky_active_task_alarm_ids';
 const String ikySafetyNetRemindersKey = 'iky_safety_net_reminders_v1';
+const MethodChannel _ikySystemChannel = MethodChannel('iky/system');
 
 String buildReminderNotificationBody({
   required String taskTitle,
@@ -153,6 +156,40 @@ Future<void> ikyHandleNotificationAction(
     await onOpenChatTap?.call();
   } catch (e) {
     SafeLogger.warn('NotificationAction', 'warning: ${e.runtimeType}');
+  }
+}
+
+@pragma('vm:entry-point')
+Future<void> ikySynthesizeMissingReminderMp3() async {
+  String? resolvedPath;
+  const ch = MethodChannel('iky/headless_tts');
+  try {
+    WidgetsFlutterBinding.ensureInitialized();
+    DartPluginRegistrant.ensureInitialized();
+    final req = await ch.invokeMapMethod<String, dynamic>('getSynthesizeRequest');
+    final speechText = (req?['speechText'] ?? '').toString().trim();
+    final voiceId = (req?['voiceId'] ?? '').toString().trim();
+    if (speechText.isNotEmpty) {
+      final secrets = SecretStoreService();
+      await secrets.initialize();
+      final voice = VoiceService(secrets, skipPlatformInit: false);
+      final res = await voice.precacheAudioWithRetry(
+        speechText,
+        voiceId: voiceId.isEmpty ? null : voiceId,
+        timeout: const Duration(seconds: 6),
+        maxAttempts: 2,
+      );
+      resolvedPath = res.audioPath;
+    }
+  } catch (e) {
+    SafeLogger.warn('HeadlessTTS', 'failed: ${e.runtimeType}');
+  } finally {
+    try {
+      await ch.invokeMethod<void>(
+        'reportSynthesizeResult',
+        {'audioPath': resolvedPath ?? ''},
+      );
+    } catch (_) {}
   }
 }
 
@@ -307,16 +344,53 @@ class AlarmAudioService {
           caller: caller,
           reason: 'Spoken updates disabled in Settings',
         );
-      } else if (audioPath != null && audioPath.isNotEmpty) {
-        await VoiceService.playCachedFileInBackground(audioPath);
-      } else {
-        await db.recordTaskAuditEvent(
-          taskId: taskId.isNotEmpty ? taskId : 'alarm_$alarmId',
-          title: taskTitle,
-          action: 'audio_skip',
-          caller: caller,
-          reason: 'No cached audio available offline',
+        await db.appendSystemChatMessage(
+          text: "Voice couldn't play: Spoken updates are turned off in Settings.",
         );
+      } else {
+        String? playablePath = audioPath;
+        bool hasFile = playablePath != null &&
+            playablePath.isNotEmpty &&
+            await File(playablePath).exists();
+        String failReason = 'Cached voice clip missing or offline';
+
+        if (!hasFile) {
+          final speechText = (params['speech_text'] ?? '').toString().trim();
+          final voiceId = (params['voice_id'] ?? '').toString().trim();
+          if (speechText.isNotEmpty) {
+            final secrets = SecretStoreService();
+            await secrets.initialize();
+            final voice = VoiceService(secrets, skipPlatformInit: false);
+            final synth = await voice.precacheAudioWithRetry(
+              speechText,
+              voiceId: voiceId.isEmpty ? null : voiceId,
+              timeout: const Duration(seconds: 6),
+              maxAttempts: 2,
+            );
+            if (synth.audioPath != null &&
+                await File(synth.audioPath!).exists()) {
+              playablePath = synth.audioPath;
+              hasFile = true;
+            } else {
+              failReason = synth.reason;
+            }
+          }
+        }
+
+        if (hasFile && playablePath != null) {
+          await VoiceService.playCachedFileInBackground(playablePath);
+        } else {
+          await db.recordTaskAuditEvent(
+            taskId: taskId.isNotEmpty ? taskId : 'alarm_$alarmId',
+            title: taskTitle,
+            action: 'audio_skip',
+            caller: caller,
+            reason: failReason,
+          );
+          await db.appendSystemChatMessage(
+            text: "Voice couldn't play: $failReason.",
+          );
+        }
       }
     } catch (e) {
       SafeLogger.warn('AlarmAudio', 'fireReminder warning: ${e.runtimeType}');
@@ -331,6 +405,10 @@ class AlarmAudioService {
     String userName = '',
     required int notifId,
     String? audioPath,
+    String? speechText,
+    String? voiceId,
+    bool readAloud = true,
+    String? channelKey,
     String mode = 'one_off',
     String? taskId,
     int? hour,
@@ -338,40 +416,63 @@ class AlarmAudioService {
   }) async {
     if (kIsWeb) return;
     await initialize();
-    if (!_initialized) return;
 
     final safeAudioPath = audioPath ?? '';
+    final chKey = (channelKey != null && channelKey.trim().isNotEmpty)
+        ? channelKey.trim()
+        : ((taskId != null && taskId.isNotEmpty) ? taskId : 'alarm_$alarmId');
     final params = <String, dynamic>{
+      'alarm_id': alarmId,
+      'fire_at_ms': fireAt.millisecondsSinceEpoch,
       'task_title': taskTitle,
       'note': note,
       'user_name': userName,
       'notif_id': notifId,
       'audio_path': safeAudioPath,
+      'speech_text': (speechText ?? '').trim(),
+      'voice_id': (voiceId ?? '').trim(),
+      'read_aloud': readAloud,
+      'channel_key': chKey,
       'mode': mode,
       if (taskId != null && taskId.isNotEmpty) 'task_id': taskId,
       if (hour != null) 'hour': hour,
       if (minute != null) 'minute': minute,
     };
 
+    bool nativeScheduled = false;
     try {
-      await AndroidAlarmManager.cancel(alarmId);
-      await AndroidAlarmManager.oneShotAt(
-        fireAt,
-        alarmId,
-        ikySpokenAlarmEntry,
-        exact: true,
-        wakeup: true,
-        rescheduleOnReboot: true,
-        params: params,
-      );
+      nativeScheduled = await _ikySystemChannel.invokeMethod<bool>(
+            'scheduleNativeReminder',
+            {'payloadJson': jsonEncode(params)},
+          ) ??
+          false;
+    } catch (_) {
+      nativeScheduled = false;
+    }
+
+    try {
+      if (!nativeScheduled && _initialized) {
+        await AndroidAlarmManager.cancel(alarmId);
+        await AndroidAlarmManager.oneShotAt(
+          fireAt,
+          alarmId,
+          ikySpokenAlarmEntry,
+          exact: true,
+          wakeup: true,
+          rescheduleOnReboot: true,
+          params: params,
+        );
+      }
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('$ikyAlarmPrefsPrefix$alarmId', safeAudioPath);
       if (mode != 'one_off') {
-        final existing = prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
+        final existing =
+            prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
         final keyStr = alarmId.toString();
         if (!existing.contains(keyStr)) {
-          await prefs.setStringList(ikyActiveTaskAlarmIdsKey, [...existing, keyStr]);
+          await prefs
+              .setStringList(ikyActiveTaskAlarmIdsKey, [...existing, keyStr]);
         }
       }
 
@@ -467,13 +568,21 @@ class AlarmAudioService {
     }
   }
 
-  static Future<void> cancelAlarm(int alarmId) async {
-    if (kIsWeb || !_initialized) return;
+  static Future<void> cancelAlarm(int alarmId, {String? channelKey}) async {
+    if (kIsWeb) return;
+    try {
+      await _ikySystemChannel.invokeMethod<bool>(
+        'cancelNativeReminder',
+        {'alarmId': alarmId, 'channelKey': channelKey},
+      );
+    } catch (_) {}
+    if (!_initialized) return;
     try {
       await AndroidAlarmManager.cancel(alarmId);
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('$ikyAlarmPrefsPrefix$alarmId');
-      final existing = prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
+      final existing =
+          prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
       final keyStr = alarmId.toString();
       if (existing.contains(keyStr)) {
         await prefs.setStringList(
@@ -488,10 +597,10 @@ class AlarmAudioService {
   static Future<void> cancelAllTrackedTaskAlarmsExcept(Set<int> keepIds) async {
     if (kIsWeb) return;
     await initialize();
-    if (!_initialized) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final existing = prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
+      final existing =
+          prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
       final kept = <String>[];
       for (final raw in existing) {
         final id = int.tryParse(raw);
@@ -499,8 +608,7 @@ class AlarmAudioService {
         if (keepIds.contains(id)) {
           kept.add(raw);
         } else {
-          await AndroidAlarmManager.cancel(id);
-          await prefs.remove('$ikyAlarmPrefsPrefix$id');
+          await cancelAlarm(id);
         }
       }
       await prefs.setStringList(ikyActiveTaskAlarmIdsKey, kept);
@@ -509,11 +617,15 @@ class AlarmAudioService {
 
   static Future<void> cancelAllScheduledAlarms() async {
     if (kIsWeb) return;
+    try {
+      await _ikySystemChannel.invokeMethod<bool>('cancelAllNativeReminders');
+    } catch (_) {}
     await initialize();
     if (!_initialized) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final existing = prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
+      final existing =
+          prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
       for (final raw in existing) {
         final id = int.tryParse(raw);
         if (id != null) {
@@ -526,6 +638,151 @@ class AlarmAudioService {
       await prefs.remove(ikyActiveTaskAlarmIdsKey);
       await prefs.remove(ikySafetyNetRemindersKey);
     } catch (_) {}
+  }
+
+  /// Drains pending reminder fire/done/snooze/fallback events written natively
+  /// by `ReminderPlaybackService` and `ReminderActionReceiver` into SQLite.
+  static Future<int> syncPendingNativeEvents(LocalDbService db) async {
+    if (kIsWeb) return 0;
+    try {
+      final raw = await _ikySystemChannel
+          .invokeMethod<String>('consumePendingReminderEvents');
+      if (raw == null || raw.trim().isEmpty || raw.trim() == '[]') return 0;
+      final list = jsonDecode(raw);
+      if (list is! List || list.isEmpty) return 0;
+      int applied = 0;
+      for (final item in list) {
+        if (item is! Map) continue;
+        final ev = Map<String, dynamic>.from(item);
+        final type = (ev['type'] ?? '').toString();
+        final taskId = (ev['task_id'] ?? '').toString();
+        final taskTitle = (ev['task_title'] ?? 'Reminder').toString();
+        final alarmId = (ev['alarm_id'] as num?)?.toInt() ?? 95001;
+        final chatLine = (ev['chat_line'] ?? '').toString();
+        final mode = (ev['mode'] ?? 'one_off').toString();
+
+        if (type == 'fired') {
+          if (chatLine.isNotEmpty) {
+            await db.appendSystemChatMessage(text: chatLine);
+          }
+          if (taskId.isNotEmpty) {
+            final existingTodo = await db.getTodo(taskId);
+            if (existingTodo != null) {
+              await db.recordTaskAuditEvent(
+                taskId: taskId,
+                title: taskTitle,
+                action: 'fire',
+                caller: 'ReminderPlaybackService',
+                reason: 'To-do reminder fired',
+              );
+            } else if (mode == 'one_off') {
+              await db.markTaskCompleted(
+                taskId,
+                caller: 'ReminderPlaybackService',
+                reason: 'One-time reminder fired',
+              );
+            } else {
+              await db.markTaskRan(taskId, caller: 'ReminderPlaybackService');
+            }
+          } else {
+            await db.recordTaskAuditEvent(
+              taskId: 'alarm_$alarmId',
+              title: taskTitle,
+              action: 'fire',
+              caller: 'ReminderPlaybackService',
+              reason: 'Spoken reminder fired',
+            );
+          }
+          await markSafetyNetFired(taskId.isNotEmpty ? taskId : 'alarm_$alarmId');
+          applied++;
+        } else if (type == 'audio_fallback_note') {
+          if (chatLine.isNotEmpty) {
+            await db.appendSystemChatMessage(text: chatLine);
+            applied++;
+          }
+        } else if (type == 'action_done') {
+          if (taskId.isNotEmpty) {
+            final existingTodo = await db.getTodo(taskId);
+            if (existingTodo != null) {
+              await db.updateTodo(
+                taskId,
+                done: true,
+                caller: 'NotificationAction.Done',
+              );
+            } else {
+              await db.markTaskCompleted(
+                taskId,
+                caller: 'NotificationAction.Done',
+                reason: 'User tapped Done',
+              );
+            }
+          } else {
+            await db.recordTaskAuditEvent(
+              taskId: 'quick_$alarmId',
+              title: taskTitle,
+              action: 'done',
+              caller: 'NotificationAction.Done',
+              reason: 'User tapped Done on one-shot reminder',
+            );
+          }
+          applied++;
+        } else if (type == 'action_snooze') {
+          await db.recordTaskAuditEvent(
+            taskId: taskId.isNotEmpty ? taskId : 'quick_$alarmId',
+            title: taskTitle,
+            action: 'snooze',
+            caller: 'NotificationAction.Snooze10',
+            reason: 'Snoozed 10 min from notification',
+          );
+          applied++;
+        }
+      }
+      return applied;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getLastReminderStatus() async {
+    if (kIsWeb) return const {'status': 'none', 'reason': 'No reminder fired yet'};
+    try {
+      final res = await _ikySystemChannel
+          .invokeMapMethod<String, dynamic>('getLastReminderStatus');
+      return res ?? const {'status': 'none', 'reason': 'No reminder fired yet'};
+    } catch (_) {
+      return const {'status': 'none', 'reason': 'No reminder fired yet'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> getReminderVoiceChecklist() async {
+    if (kIsWeb) return const {};
+    try {
+      final res = await _ikySystemChannel
+          .invokeMapMethod<String, dynamic>('getReminderVoiceChecklist');
+      return res ?? const {};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static Future<bool> openFixSetting(String method, {Map<String, dynamic>? args}) async {
+    if (kIsWeb) return false;
+    try {
+      return await _ikySystemChannel.invokeMethod<bool>(method, args) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> consumeOpenChatIntent() async {
+    if (kIsWeb) return false;
+    try {
+      return await _ikySystemChannel
+              .invokeMethod<bool>('consumeOpenChatIntent') ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Reads an encrypted key via the shared async secure-storage accessor,

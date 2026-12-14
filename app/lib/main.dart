@@ -132,7 +132,13 @@ void main() {
   );
   memoryService.isLearnEnabled = () => settingsProvider.learnFromChats;
 
-  settingsProvider.onProfileNameChanged = chatProvider.refreshGreetingIfApplicable;
+  settingsProvider.onProfileNameChanged = () {
+    chatProvider.refreshGreetingIfApplicable();
+    unawaited(taskProvider.resyncReminderAudio());
+  };
+  voiceService.onVoiceSelectionChanged = () {
+    unawaited(taskProvider.resyncReminderAudio());
+  };
 
   Future<void> bootstrapApp() async {
     await Future.wait<void>([

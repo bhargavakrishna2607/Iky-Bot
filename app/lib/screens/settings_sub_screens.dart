@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/task_provider.dart';
+import '../services/alarm_audio_service.dart';
 import '../services/app_updater_service.dart';
 import '../services/calendar_service.dart';
 import '../services/diagnostic_log_service.dart';
@@ -1669,43 +1671,129 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
 // ---------------------------------------------------------------------------
 // 4. NOTIFICATIONS & REMINDERS SUB-SCREEN
 // ---------------------------------------------------------------------------
-class NotificationsSettingsScreen extends StatelessWidget {
+class NotificationsSettingsScreen extends StatefulWidget {
   const NotificationsSettingsScreen({super.key});
+
+  @override
+  State<NotificationsSettingsScreen> createState() =>
+      _NotificationsSettingsScreenState();
+}
+
+class _NotificationsSettingsScreenState extends State<NotificationsSettingsScreen>
+    with WidgetsBindingObserver {
+  Map<String, dynamic> _checklist = const {};
+  Map<String, dynamic> _lastStatus = const {
+    'status': 'none',
+    'reason': 'No reminder fired yet',
+  };
+  bool _resyncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshChecklist();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<LocalNotificationService?>()?.refreshPermissionStatus();
+      _refreshChecklist();
+    }
+  }
+
+  Future<void> _refreshChecklist() async {
+    final checks = await AlarmAudioService.getReminderVoiceChecklist();
+    final last = await AlarmAudioService.getLastReminderStatus();
+    if (!mounted) return;
+    setState(() {
+      if (checks.isNotEmpty) _checklist = checks;
+      if (last.isNotEmpty) _lastStatus = last;
+    });
+  }
+
+  String _oemHint(String manufacturer) {
+    final m = manufacturer.toLowerCase();
+    if (m.contains('xiaomi') || m.contains('redmi') || m.contains('poco')) {
+      return 'Xiaomi/MIUI: Turn on Autostart and set Battery saver to No restrictions.';
+    }
+    if (m.contains('oppo') || m.contains('realme') || m.contains('oneplus')) {
+      return 'ColorOS/OxygenOS: Enable Auto-launch & Allow background activity.';
+    }
+    if (m.contains('vivo') || m.contains('iqoo')) {
+      return 'Vivo: Enable Autostart and High background power consumption.';
+    }
+    if (m.contains('samsung')) {
+      return 'Samsung: Remove Iky from Sleeping & Deep sleeping apps.';
+    }
+    return 'Allow background execution and autostart if your phone restricts apps.';
+  }
 
   Widget _permTile(
     IkyPalette pal, {
     required String title,
     required bool granted,
     required VoidCallback onFix,
+    String? subtitle,
+    String readyLabel = 'Ready',
+    String fixLabel = 'Fix',
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(
-            granted ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-            size: 20,
+            granted
+                ? Icons.check_circle_rounded
+                : Icons.warning_amber_rounded,
             color: granted ? AppColors.statusActive : AppColors.statusPaused,
+            size: 21,
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-                color: pal.textPrimary,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: pal.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
+          const SizedBox(width: 8),
           if (!granted)
             OutlinedButton(
               onPressed: onFix,
-              child: const Text('Fix'),
+              child: Text(fixLabel),
             )
           else
             Text(
-              'Ready',
+              readyLabel,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -1722,6 +1810,49 @@ class NotificationsSettingsScreen extends StatelessWidget {
     final pal = IkyPalette.of(context);
     final localNotif = context.watch<LocalNotificationService?>();
     final settings = context.read<SettingsProvider>();
+    final voice = context.watch<VoiceService?>();
+    final taskProvider = context.watch<TaskProvider?>();
+
+    final ringerMode = (_checklist['ringerMode'] as num?)?.toInt() ?? 2;
+    final alarmVol = (_checklist['alarmVolume'] as num?)?.toInt() ?? 5;
+    final alarmMax = (_checklist['alarmMax'] as num?)?.toInt() ?? 7;
+    final dndFilter = (_checklist['dndFilter'] as num?)?.toInt() ?? 1;
+    final batteryIgnored = _checklist.containsKey('batteryIgnored')
+        ? (_checklist['batteryIgnored'] == true)
+        : (localNotif?.batteryOptIgnored ?? true);
+    final exactAlarms = _checklist.containsKey('exactAlarms')
+        ? (_checklist['exactAlarms'] == true)
+        : (localNotif?.exactAlarmsGranted ?? true);
+    final chImportance = (_checklist['channelImportance'] as num?)?.toInt() ?? 4;
+    final manufacturer = (_checklist['manufacturer'] ?? 'Android').toString();
+
+    final ringerOk = ringerMode == 2;
+    final ringerText =
+        ringerMode == 2 ? 'Normal' : (ringerMode == 1 ? 'Vibrate' : 'Silent');
+    final alarmVolOk = alarmVol > 0;
+    final alarmPct = alarmMax > 0 ? ((alarmVol / alarmMax) * 100).round() : 100;
+    final dndOk = dndFilter <= 1;
+    final channelOk = chImportance >= 4;
+    final voiceKeyOk = voice?.hasVoiceKey ?? false;
+    final hasNext = taskProvider?.nextScheduledReminderTitle != null;
+    final nextClipOk =
+        !hasNext || (taskProvider?.isNextReminderVoiceReady ?? false);
+
+    final lastStatusRaw = (_lastStatus['status'] ?? 'none').toString();
+    final lastReason =
+        (_lastStatus['reason'] ?? 'No reminder fired yet').toString();
+    final lastLabel = switch (lastStatusRaw) {
+      'spoke' => 'Spoke aloud',
+      'backup_channel' => 'Used backup voice channel',
+      'message_only' => 'Message only',
+      _ => 'No reminder yet',
+    };
+    final lastColor = switch (lastStatusRaw) {
+      'spoke' => AppColors.statusActive,
+      'backup_channel' => AppColors.pastelTeal,
+      'message_only' => AppColors.statusPaused,
+      _ => pal.textSecondary,
+    };
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -1768,20 +1899,223 @@ class NotificationsSettingsScreen extends StatelessWidget {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             final ok = await settings
-                                .scheduleOneMinuteSpokenReminder();
+                                .scheduleThirtySecondSpokenReminder();
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   ok
-                                      ? 'Test reminder scheduled for 1 minute from now.'
+                                      ? 'Test reminder scheduled for 30 seconds from now. Lock your screen to test.'
                                       : 'Enable notification permissions to test.',
                                 ),
                               ),
                             );
                           },
                           icon: const Icon(Icons.alarm_add_rounded, size: 18),
-                          label: const Text('Test 1-Min Spoken Reminder'),
+                          label: const Text('Test spoken reminder (30 seconds)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                settingsSectionTitle(pal, 'Reminder voice check'),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _permTile(
+                        pal,
+                        title: 'Ringer mode',
+                        subtitle: ringerOk
+                            ? 'Sound on'
+                            : '$ringerText (reminders use alarm audio)',
+                        granted: ringerOk,
+                        readyLabel: 'Normal',
+                        onFix: () =>
+                            AlarmAudioService.openFixSetting('openSoundSettings'),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Alarm volume',
+                        subtitle: alarmVolOk
+                            ? '$alarmPct% volume'
+                            : 'Muted (0%) — turn up Alarm volume',
+                        granted: alarmVolOk,
+                        readyLabel: '$alarmPct%',
+                        onFix: () =>
+                            AlarmAudioService.openFixSetting('openSoundSettings'),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Do Not Disturb',
+                        subtitle: dndOk
+                            ? 'Allowing reminder audio'
+                            : 'On — may silence alerts',
+                        granted: dndOk,
+                        readyLabel: 'Off',
+                        onFix: () => AlarmAudioService.openFixSetting(
+                            'openDndPolicySettings'),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Battery optimization',
+                        subtitle: batteryIgnored
+                            ? 'Unrestricted background wakeups'
+                            : 'Restricted — set to Unrestricted',
+                        granted: batteryIgnored,
+                        readyLabel: 'Unrestricted',
+                        onFix: () async {
+                          await AlarmAudioService.openFixSetting(
+                              'openBatteryOptimizationSettings');
+                          await _refreshChecklist();
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              color: pal.textSecondary,
+                              size: 21,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Autostart & background limits',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: pal.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _oemHint(manufacturer),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: pal.textSecondary,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton(
+                              onPressed: () => AlarmAudioService.openFixSetting(
+                                  'openOemAutostartSettings'),
+                              child: const Text('Fix'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Exact alarm permission',
+                        subtitle: exactAlarms
+                            ? 'Exact firing enabled'
+                            : 'Delayed unless granted',
+                        granted: exactAlarms,
+                        readyLabel: 'Allowed',
+                        onFix: () => AlarmAudioService.openFixSetting(
+                            'openExactAlarmSettings'),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Notification channel sound',
+                        subtitle: channelOk
+                            ? 'High priority banner & sound enabled'
+                            : 'Channel sound/importance lowered in Android settings',
+                        granted: channelOk,
+                        readyLabel: 'High',
+                        onFix: () => AlarmAudioService.openFixSetting(
+                            'openNotificationChannelSettings'),
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Voice key',
+                        subtitle: voiceKeyOk
+                            ? 'ElevenLabs voice ready'
+                            : 'Add an ElevenLabs key to speak reminders',
+                        granted: voiceKeyOk,
+                        readyLabel: 'Ready',
+                        fixLabel: 'Add key',
+                        onFix: () {
+                          Navigator.of(context).push(
+                            IkyRoute.push(context, const VoiceSettingsScreen()),
+                          );
+                        },
+                      ),
+                      _permTile(
+                        pal,
+                        title: 'Cached clip for next reminder',
+                        subtitle: !hasNext
+                            ? 'No active upcoming reminder scheduled'
+                            : (nextClipOk
+                                ? 'Offline audio cached for "${taskProvider!.nextScheduledReminderTitle}"'
+                                : _resyncing
+                                    ? 'Preparing audio...'
+                                    : 'Clip missing for "${taskProvider!.nextScheduledReminderTitle}"'),
+                        granted: nextClipOk,
+                        readyLabel: hasNext ? 'Ready' : 'None',
+                        fixLabel: _resyncing ? 'Wait...' : 'Cache',
+                        onFix: () async {
+                          if (_resyncing || taskProvider == null) return;
+                          setState(() => _resyncing = true);
+                          await taskProvider.resyncReminderAudio();
+                          if (mounted) {
+                            setState(() => _resyncing = false);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                settingsSectionTitle(pal, 'Last reminder'),
+                settingsCard(
+                  pal,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        lastStatusRaw == 'spoke'
+                            ? Icons.volume_up_rounded
+                            : (lastStatusRaw == 'backup_channel'
+                                ? Icons.notifications_active_rounded
+                                : Icons.info_outline_rounded),
+                        color: lastColor,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Last reminder: $lastLabel',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              lastReason,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: pal.textSecondary,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],

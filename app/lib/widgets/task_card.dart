@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/scheduled_task.dart';
 import '../providers/settings_provider.dart';
+import '../providers/task_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/time_formatter.dart';
 import 'pressable.dart';
@@ -72,6 +73,11 @@ class TaskCard extends StatelessWidget {
     final use24Hour = context.select<SettingsProvider?, bool>(
       (s) => s?.use24HourFormat ?? TimeFormatter.defaultUse24Hour,
     );
+    final voiceReady = (task.triggerType == 'time' && !task.isCompleted)
+        ? context.select<TaskProvider?, bool?>(
+            (tp) => tp?.isReminderVoiceReady(task.title),
+          )
+        : null;
     final badge = _humanBadge(use24Hour);
     final isMuted = !task.isActive || task.isCompleted;
     final tint = task.isCompleted ? pal.cardSubtle : _getCardTint(pal);
@@ -260,6 +266,29 @@ class TaskCard extends StatelessWidget {
                                     : AppColors.statusPaused,
                               ),
                             ),
+                            if (voiceReady != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: voiceReady
+                                      ? AppColors.statusActive
+                                          .withValues(alpha: 0.14)
+                                      : AppColors.statusPaused
+                                          .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  voiceReady ? 'Voice ready' : 'Voice missing',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: voiceReady
+                                        ? AppColors.statusActive
+                                        : AppColors.statusPaused,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ],

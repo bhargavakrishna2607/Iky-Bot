@@ -72,6 +72,8 @@ class VoiceService extends ChangeNotifier {
   String? _unavailableMessage;
   String? lastSynthesizedText;
   bool _volumeHintShownThisMute = false;
+  Directory? _cachedSupportDir;
+  VoidCallback? onVoiceSelectionChanged;
 
   // Sentence playback pipeline
   int _sessionCounter = 0;
@@ -230,8 +232,10 @@ class VoiceService extends ChangeNotifier {
     this._secrets, {
     bool skipPlatformInit = false,
     http.Client? httpClient,
+    Directory? cacheDirectoryOverride,
   })  : _skipPlatformInit = skipPlatformInit,
         _httpClient = httpClient,
+        _cachedSupportDir = cacheDirectoryOverride,
         _audioPlayer = skipPlatformInit ? null : AudioPlayer(),
         _speech = skipPlatformInit ? null : stt.SpeechToText() {
     _selectedVoiceId = aliceVoiceId;
@@ -243,6 +247,9 @@ class VoiceService extends ChangeNotifier {
 
   Future<void> _loadPrefs() async {
     try {
+      try {
+        _cachedSupportDir = await getApplicationSupportDirectory();
+      } catch (_) {}
       final prefs = await SharedPreferences.getInstance();
       _readUpdatesAloud = prefs.getBool('iky_read_updates_aloud') ?? true;
       await prefs.remove('iky_custom_voice_locked');
@@ -392,6 +399,48 @@ class VoiceService extends ChangeNotifier {
     return File(p.join(cacheDir.path, '$hash.mp3'));
   }
 
+  Future<File> _resolveCacheFile(String voiceId, String sentenceText) async {
+    final dir = _cachedSupportDir ?? await getApplicationSupportDirectory();
+    _cachedSupportDir ??= dir;
+    final cacheDir = Directory(p.join(dir.path, 'tts_cache'));
+    if (!await cacheDir.exists()) {
+      await cacheDir.create(recursive: true);
+    }
+    final hash =
+        sha256.convert(utf8.encode('$voiceId::$sentenceText')).toString();
+    return File(p.join(cacheDir.path, '$hash.mp3'));
+  }
+
+  /// Synchronous best-effort check for whether a reminder clip exists locally.
+  bool isClipCachedSync(String text) {
+    if (kIsWeb || _cachedSupportDir == null) return false;
+    final cleaned = prepareForSpeech(text, maxChars: 240);
+    if (cleaned.isEmpty) return false;
+    final hash = sha256
+        .convert(utf8.encode('$_selectedVoiceId::$cleaned'))
+        .toString();
+    final f = File(p.join(_cachedSupportDir!.path, 'tts_cache', '$hash.mp3'));
+    try {
+      return f.existsSync() && f.lengthSync() > 120;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> isClipCached(String text, {String? voiceId}) async {
+    if (kIsWeb || (_skipPlatformInit && _cachedSupportDir == null)) {
+      return false;
+    }
+    final cleaned = prepareForSpeech(text, maxChars: 240);
+    if (cleaned.isEmpty) return false;
+    try {
+      final f = await _resolveCacheFile(voiceId ?? _selectedVoiceId, cleaned);
+      return await f.exists() && await f.length() > 120;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Clears ALL cached TTS audio files (e.g. when user changes name or pronunciation).
   Future<void> invalidateAllCache() async {
     _inFlightFetches.clear();
@@ -433,24 +482,84 @@ class VoiceService extends ChangeNotifier {
     final key = await _secrets.readSecret(SecretKeyType.elevenLabsApiKey);
     if (!_secrets.hasProxy && key.isEmpty) return null;
     final res = await _synthesize(cleaned, _selectedVoiceId);
+    if (res.file != null) {
+      notifyListeners();
+    }
     return res.file?.path;
+  }
+
+  /// Synthesizes missing reminder speech at fire time with a strict per-attempt
+  /// [timeout] (default 6s) and [maxAttempts] (default 2 = initial + 1 retry).
+  Future<({String? audioPath, int statusCode, String reason})>
+      precacheAudioWithRetry(
+    String text, {
+    String? voiceId,
+    Duration timeout = const Duration(seconds: 6),
+    int maxAttempts = 2,
+  }) async {
+    final cleaned = prepareForSpeech(text, maxChars: 240);
+    if (cleaned.isEmpty) {
+      return (audioPath: null, statusCode: 0, reason: 'Empty speech text');
+    }
+    final key = await _secrets.readSecret(SecretKeyType.elevenLabsApiKey);
+    if (!_secrets.hasProxy && key.isEmpty) {
+      return (audioPath: null, statusCode: 0, reason: 'No ElevenLabs voice key added');
+    }
+    final targetVoice =
+        (voiceId != null && curatedVoices.any((v) => v.id == voiceId))
+            ? voiceId
+            : _selectedVoiceId;
+
+    int lastStatus = 0;
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
+      final res = await _fetchSentenceAudioRaw(
+        cleaned,
+        targetVoice,
+        timeout: timeout,
+      );
+      lastStatus = res.statusCode;
+      if (res.file != null && res.statusCode == 200) {
+        notifyListeners();
+        return (audioPath: res.file!.path, statusCode: 200, reason: 'ok');
+      }
+      if (res.statusCode == 401 || res.statusCode == 402 || res.statusCode == 403) {
+        break;
+      }
+    }
+    final reason = lastStatus == 401
+        ? 'Invalid ElevenLabs voice key'
+        : lastStatus == 429
+            ? 'ElevenLabs quota reached'
+            : lastStatus == -1
+                ? 'Offline or timed out'
+                : 'ElevenLabs unavailable (HTTP $lastStatus)';
+    return (audioPath: null, statusCode: lastStatus, reason: reason);
   }
 
   Future<({File? file, int statusCode})> _synthesize(
     String sentence,
-    String preferredVoiceId,
-  ) async {
+    String preferredVoiceId, {
+    Duration timeout = const Duration(seconds: 14),
+  }) async {
     lastSynthesizedText = sentence;
     DiagnosticLogService.instance.log(
       'Voice',
       'Synthesizing speech text="$sentence"',
     );
-    final res = await _fetchSentenceAudioRaw(sentence, preferredVoiceId);
+    final res = await _fetchSentenceAudioRaw(
+      sentence,
+      preferredVoiceId,
+      timeout: timeout,
+    );
     if (res.file != null || res.statusCode == 200) {
       return res;
     }
     if (preferredVoiceId != aliceVoiceId) {
-      final fallback = await _fetchSentenceAudioRaw(sentence, aliceVoiceId);
+      final fallback = await _fetchSentenceAudioRaw(
+        sentence,
+        aliceVoiceId,
+        timeout: timeout,
+      );
       return fallback;
     }
     return res;
@@ -458,8 +567,9 @@ class VoiceService extends ChangeNotifier {
 
   Future<({File? file, int statusCode})> _fetchSentenceAudioRaw(
     String sentence,
-    String voiceId,
-  ) async {
+    String voiceId, {
+    Duration timeout = const Duration(seconds: 14),
+  }) async {
     final key = await _secrets.readSecret(SecretKeyType.elevenLabsApiKey);
     final useProxy = _secrets.hasProxy;
     if (!useProxy && key.isEmpty) {
@@ -467,9 +577,11 @@ class VoiceService extends ChangeNotifier {
       return (file: null, statusCode: 0);
     }
 
-    if (!kIsWeb && !_skipPlatformInit) {
+    final canDiskCache =
+        !kIsWeb && (!_skipPlatformInit || _cachedSupportDir != null);
+    if (canDiskCache) {
       try {
-        final cached = await cacheFileFor(voiceId, sentence);
+        final cached = await _resolveCacheFile(voiceId, sentence);
         if (await cached.exists() && await cached.length() > 100) {
           _lastHttpStatus = 200;
           return (file: cached, statusCode: 200);
@@ -530,15 +642,15 @@ class VoiceService extends ChangeNotifier {
             });
       final resp = await client
           .post(uri, headers: headers, body: body)
-          .timeout(const Duration(seconds: 14));
+          .timeout(timeout);
 
       statusCode = resp.statusCode;
       _lastHttpStatus = statusCode;
       if (statusCode == 200 && resp.bodyBytes.isNotEmpty) {
         _unavailableMessage = null;
         File? outFile;
-        if (!kIsWeb && !_skipPlatformInit) {
-          outFile = await cacheFileFor(voiceId, sentence);
+        if (canDiskCache) {
+          outFile = await _resolveCacheFile(voiceId, sentence);
           await outFile.writeAsBytes(resp.bodyBytes, flush: true);
         }
         completer.complete(outFile);
@@ -696,11 +808,13 @@ class VoiceService extends ChangeNotifier {
     _selectedVoiceId = voiceId;
     _unavailableMessage = null;
     notifyListeners();
-    if (_skipPlatformInit) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('iky_selected_voice_id', voiceId);
-    } catch (_) {}
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('iky_selected_voice_id', voiceId);
+      } catch (_) {}
+    }
+    onVoiceSelectionChanged?.call();
   }
 
   void refreshVoiceKeyState() {
