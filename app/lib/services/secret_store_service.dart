@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/startup_trace.dart';
 import 'diagnostic_log_service.dart';
 import 'safe_logger.dart';
 
@@ -354,33 +356,55 @@ class SecretStoreService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    const keys = [
-      kGeminiApiKey,
-      kElevenLabsApiKey,
-      kGmailAddress,
-      kGmailAppPassword,
-      kImapHost,
-      kImapPort,
-      kImapSsl,
-      kSmtpHost,
-      kSmtpPort,
-      kCalendarIcalUrl,
-      kGoogleEmail,
-      kGoogleAccessToken,
-      kDiscoveredGeminiModel,
-      kDbEncryptionKey,
-    ];
-    bool geminiReadFailed = false;
-    bool elevenReadFailed = false;
-    for (final k in keys) {
-      final res = await _readStorageWithRetry(_storage!, k);
-      if (res.failed) {
-        if (k == kGeminiApiKey) geminiReadFailed = true;
-        if (k == kElevenLabsApiKey) elevenReadFailed = true;
-      } else if (res.value != null && res.value!.isNotEmpty) {
-        _cache[k] = res.value!;
+    final budgetSw = Stopwatch()..start();
+    const totalBudget = Duration(milliseconds: 1200);
+    const perAttemptTimeout = Duration(milliseconds: 700);
+    bool readAllFailed = false;
+    Map<String, String> allValues = const {};
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final remaining = totalBudget - budgetSw.elapsed;
+      if (remaining <= Duration.zero) {
+        readAllFailed = true;
+        break;
+      }
+      final stepTimeout =
+          remaining < perAttemptTimeout ? remaining : perAttemptTimeout;
+      try {
+        final raw = await _storage!.readAll().timeout(stepTimeout);
+        allValues = raw;
+        readAllFailed = false;
+        break;
+      } catch (e) {
+        readAllFailed = true;
+        SafeLogger.warn(
+          'SecretStore',
+          'Keystore readAll attempt ${attempt + 1} failed: ${e.runtimeType}',
+        );
+        if (attempt == 0 && budgetSw.elapsedMilliseconds < 950) {
+          await Future.delayed(const Duration(milliseconds: 80));
+        }
       }
     }
+
+    if (!readAllFailed) {
+      for (final entry in allValues.entries) {
+        final clean = entry.value.trim();
+        if (clean.isNotEmpty) {
+          _cache[entry.key] = clean;
+        }
+      }
+    } else {
+      DiagnosticLogService.instance.log(
+        'Security',
+        'Transient Keystore readAll error within budget; kept cached key state.',
+      );
+    }
+
+    final geminiReadFailed =
+        readAllFailed && (_cache[kGeminiApiKey] ?? '').trim().isEmpty;
+    final elevenReadFailed =
+        readAllFailed && (_cache[kElevenLabsApiKey] ?? '').trim().isEmpty;
     await importBakedDevKeysIfEmpty(
       geminiReadFailed: geminiReadFailed,
       elevenReadFailed: elevenReadFailed,
@@ -401,6 +425,10 @@ class SecretStoreService extends ChangeNotifier {
         }
       }
     } catch (_) {}
+    StartupTrace.instance.mark(
+      'secure_storage_read_all',
+      detail: 'keys=${_cache.length}, failed=$readAllFailed',
+    );
     _loaded = true;
     notifyListeners();
   }
@@ -450,16 +478,21 @@ class SecretStoreService extends ChangeNotifier {
   /// if Keystore fails to read or if an encrypted DB file already exists on disk.
   Future<String> getOrCreateDatabaseKey({bool dbFileExists = false}) async {
     final existing = (_cache[kDbEncryptionKey] ?? '').trim();
-    if (existing.isNotEmpty) return existing;
+    if (existing.isNotEmpty) {
+      StartupTrace.instance.mark('db_key_read', detail: 'source=cache');
+      return existing;
+    }
 
     bool readThrew = false;
     if (_storage != null) {
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
-          final stored = await _storage!.read(key: kDbEncryptionKey);
+          final stored =
+              await _storage!.read(key: kDbEncryptionKey).timeout(const Duration(milliseconds: 700));
           readThrew = false;
           if (stored != null && stored.trim().isNotEmpty) {
             _cache[kDbEncryptionKey] = stored.trim();
+            StartupTrace.instance.mark('db_key_read', detail: 'source=keystore');
             return stored.trim();
           }
           break;
@@ -470,7 +503,7 @@ class SecretStoreService extends ChangeNotifier {
             'DB key read attempt ${attempt + 1} failed: ${e.runtimeType}',
           );
           if (attempt < 2) {
-            await Future.delayed(Duration(milliseconds: 100 * (attempt + 1)));
+            await Future.delayed(Duration(milliseconds: 80 * (attempt + 1)));
           }
         }
       }
@@ -492,6 +525,7 @@ class SecretStoreService extends ChangeNotifier {
     final generated =
         bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     await _writeKey(kDbEncryptionKey, generated);
+    StartupTrace.instance.mark('db_key_read', detail: 'source=generated');
     return generated;
   }
 

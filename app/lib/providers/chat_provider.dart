@@ -8,6 +8,7 @@ import '../services/gemini_agent_service.dart';
 import '../services/local_db_service.dart';
 import '../services/memory_service.dart';
 import '../services/voice_service.dart';
+import '../utils/startup_trace.dart';
 import 'task_provider.dart';
 
 class ChatProvider extends ChangeNotifier {
@@ -28,6 +29,7 @@ class ChatProvider extends ChangeNotifier {
   bool _isStreaming = false;
   bool _isInitializing = true;
   String? _conversationId;
+  Future<void>? _initInFlight;
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   List<ConversationSummary> get conversations => List.unmodifiable(_conversations);
@@ -44,6 +46,7 @@ class ChatProvider extends ChangeNotifier {
     MemoryService? memoryService,
     this.getUserName,
     bool skipPlatformInit = false,
+    bool autoInit = true,
   }) : _db = db,
         _agent = agent,
         _voiceService = voiceService,
@@ -53,12 +56,23 @@ class ChatProvider extends ChangeNotifier {
     if (skipPlatformInit) {
       _isInitializing = false;
       _addWelcomeGreeting();
-    } else {
+    } else if (autoInit) {
       initialize();
     }
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize() {
+    if (_initInFlight != null) return _initInFlight!;
+    final f = _initializeImpl();
+    _initInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_initInFlight, f)) {
+        _initInFlight = null;
+      }
+    });
+  }
+
+  Future<void> _initializeImpl() async {
     _isInitializing = true;
     notifyListeners();
 
@@ -78,22 +92,34 @@ class ChatProvider extends ChangeNotifier {
         await _persistActiveId(_conversationId!);
       }
 
+      _messages.clear();
       if (_conversationId != null) {
         final history = await _db.getConversationMessages(_conversationId!);
-        _messages.clear();
         if (history.isNotEmpty) {
-          _messages.addAll(history);
+          _addMessagesDeduplicated(history);
         } else {
           _addWelcomeGreeting();
         }
       } else {
         _addWelcomeGreeting();
       }
+      StartupTrace.instance.mark('chat_init', detail: 'msgs=${_messages.length}');
     } catch (_) {
       if (_messages.isEmpty) _addWelcomeGreeting();
     } finally {
       _isInitializing = false;
       notifyListeners();
+    }
+  }
+
+  void _addMessagesDeduplicated(List<ChatMessage> history) {
+    bool seenWelcome = false;
+    for (final m in history) {
+      if (m.id == 'welcome_1') {
+        if (seenWelcome) continue;
+        seenWelcome = true;
+      }
+      _messages.add(m);
     }
   }
 
@@ -115,6 +141,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   void _addWelcomeGreeting() {
+    if (_messages.any((m) => m.id == 'welcome_1')) return;
     _messages.add(
       ChatMessage(
         id: 'welcome_1',

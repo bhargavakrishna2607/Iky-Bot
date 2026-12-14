@@ -24,6 +24,7 @@ import 'services/voice_service.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'utils/perf_probe.dart';
+import 'utils/startup_trace.dart';
 import 'widgets/iky_intro_overlay.dart';
 import 'widgets/iky_logo.dart';
 import 'widgets/pressable.dart';
@@ -33,6 +34,7 @@ final GlobalKey<ScaffoldMessengerState> ikyMessengerKey =
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  StartupTrace.instance.startProcess();
 
   final secretStore = SecretStoreService();
   final updaterService = AppUpdaterService();
@@ -79,7 +81,8 @@ void main() {
     calendar: calendarService,
     voice: voiceService,
     notifications: localNotificationService,
-    skipPlatformInit: true,
+    skipPlatformInit: false,
+    autoInit: false,
   );
 
   localNotificationService.onNotificationTap = (payload) {
@@ -124,7 +127,8 @@ void main() {
     taskProvider: taskProvider,
     memoryService: memoryService,
     getUserName: () => settingsProvider.userName,
-    skipPlatformInit: true,
+    skipPlatformInit: false,
+    autoInit: false,
   );
   memoryService.isLearnEnabled = () => settingsProvider.learnFromChats;
 
@@ -135,25 +139,54 @@ void main() {
       SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
       DiagnosticLogService.instance.initialize(),
       secretStore.initialize(),
-      updaterService.initialize(),
-      AlarmAudioService.initialize(),
-    ]);
-    await dbService.initialize();
-    await Future.wait<void>([
-      localNotificationService.initialize(requestPermissions: false),
-      BackgroundWorkerService.initializeAndSchedule(),
       settingsProvider.initialize(),
+    ]).timeout(const Duration(seconds: 6));
+
+    await dbService.initialize().timeout(const Duration(seconds: 6));
+    await Future.wait<void>([
+      settingsProvider.syncDbProfileMirror(),
       taskProvider.loadTasks(),
       chatProvider.initialize(),
-    ]);
-    unawaited(agentService.discoverFastestModel());
-    unawaited(
-      updaterService.silentAutoCheckOnStartup(
-        notificationService: localNotificationService,
-      ),
-    );
-    if (secretStore.hasGoogleAuth) {
-      unawaited(googleAuthService.restoreSessionSilently());
+    ]).timeout(const Duration(seconds: 5));
+    StartupTrace.instance.mark('provider_init');
+  }
+
+  Future<void> deferredStartup() async {
+    try {
+      await Future.wait<void>([
+        () async {
+          await AlarmAudioService.initialize();
+        }(),
+        () async {
+          await localNotificationService.initialize(requestPermissions: false);
+          StartupTrace.instance.mark('notification_init');
+        }(),
+        () async {
+          await calendarService.initialize();
+        }(),
+        () async {
+          await BackgroundWorkerService.initializeAndSchedule();
+          StartupTrace.instance.mark('workmanager_init');
+        }(),
+        () async {
+          await updaterService.initialize();
+          StartupTrace.instance.mark('updater_check', detail: 'init');
+          unawaited(
+            updaterService.silentAutoCheckOnStartup(
+              notificationService: localNotificationService,
+            ),
+          );
+        }(),
+      ]);
+      unawaited(agentService.discoverFastestModel());
+      if (secretStore.hasGoogleAuth) {
+        unawaited(googleAuthService.restoreSessionSilently());
+      }
+    } catch (e) {
+      DiagnosticLogService.instance.log(
+        'Startup',
+        'Deferred init warning (${e.runtimeType})',
+      );
     }
   }
 
@@ -175,18 +208,23 @@ void main() {
         ChangeNotifierProvider.value(value: taskProvider),
         ChangeNotifierProvider.value(value: chatProvider),
       ],
-      child: IkyBotApp(bootstrap: bootstrapApp),
+      child: IkyBotApp(
+        bootstrap: bootstrapApp,
+        deferredBootstrap: deferredStartup,
+      ),
     ),
   );
 }
 
 class IkyBotApp extends StatefulWidget {
   final Future<void> Function()? bootstrap;
+  final Future<void> Function()? deferredBootstrap;
   final bool skipIntro;
 
   const IkyBotApp({
     super.key,
     this.bootstrap,
+    this.deferredBootstrap,
     this.skipIntro = false,
   });
 
@@ -198,6 +236,9 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
   bool _obscureInBackground = false;
   late bool _bootstrapReady;
   late bool _introCompleted;
+  String? _bootstrapError;
+  bool _deferredScheduled = false;
+  bool _interactiveFrameRecorded = false;
 
   @override
   void initState() {
@@ -206,20 +247,53 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
     _introCompleted = widget.skipIntro;
     WidgetsBinding.instance.addObserver(this);
     PerfProbe.instance.start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      StartupTrace.instance.mark('first_flutter_frame');
+    });
     if (widget.bootstrap != null) {
       _runBootstrap();
     }
   }
 
   Future<void> _runBootstrap() async {
+    if (mounted && _bootstrapError != null) {
+      setState(() {
+        _bootstrapError = null;
+        _bootstrapReady = false;
+      });
+    }
     try {
       await widget.bootstrap!.call();
-    } catch (_) {
-      // Proceed cleanly even if an optional initialization throws.
+      if (mounted) {
+        final sErr = context.read<SettingsProvider>().initError;
+        if (sErr != null) {
+          _bootstrapError = sErr;
+        }
+      }
+    } catch (e) {
+      _bootstrapError = 'Could not finish loading (${e.runtimeType}).';
+      DiagnosticLogService.instance.log(
+        'Startup',
+        'Bootstrap error: ${e.runtimeType}',
+      );
     }
     if (mounted) {
       setState(() => _bootstrapReady = true);
     }
+  }
+
+  void _scheduleDeferredOnce() {
+    if (_deferredScheduled || _bootstrapError != null) return;
+    _deferredScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_interactiveFrameRecorded) {
+        _interactiveFrameRecorded = true;
+        StartupTrace.instance.mark('first_interactive_frame');
+      }
+      if (widget.deferredBootstrap != null) {
+        unawaited(widget.deferredBootstrap!.call());
+      }
+    });
   }
 
   @override
@@ -253,13 +327,20 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
         context.select<SettingsProvider, ThemeMode>((s) => s.themeMode);
     final prefsLoaded =
         context.select<SettingsProvider, bool>((s) => s.prefsLoaded);
+    final initErr =
+        context.select<SettingsProvider, String?>((s) => s.initError);
     final isAppLocked =
         context.select<SettingsProvider, bool>((s) => s.isAppLocked);
     final onboardingDone =
         context.select<SettingsProvider, bool>((s) => s.onboardingDone);
     final hideRecents =
         context.select<SettingsProvider, bool>((s) => s.hideRecentsPreview);
-    final ready = _bootstrapReady && prefsLoaded;
+    final effectiveError = _bootstrapError ?? initErr;
+    final ready = _bootstrapReady && (prefsLoaded || effectiveError != null);
+
+    if (ready && effectiveError == null) {
+      _scheduleDeferredOnce();
+    }
 
     return MaterialApp(
       title: 'Iky',
@@ -332,11 +413,70 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
               )
             : !ready
                 ? const _SplashLoader(key: ValueKey('loading'))
-                : isAppLocked
-                    ? const _BiometricLockScreen(key: ValueKey('locked'))
-                    : onboardingDone
-                        ? const MainNavigation(key: ValueKey('main_nav'))
-                        : const OnboardingScreen(key: ValueKey('onboarding')),
+                : effectiveError != null
+                    ? _StartupRecoveryScreen(
+                        key: const ValueKey('startup_recovery'),
+                        reason: effectiveError,
+                        onRetry: _runBootstrap,
+                      )
+                    : isAppLocked
+                        ? const _BiometricLockScreen(key: ValueKey('locked'))
+                        : onboardingDone
+                            ? const MainNavigation(key: ValueKey('main_nav'))
+                            : const OnboardingScreen(
+                                key: ValueKey('onboarding'),
+                              ),
+      ),
+    );
+  }
+}
+
+class _StartupRecoveryScreen extends StatelessWidget {
+  final String reason;
+  final VoidCallback onRetry;
+
+  const _StartupRecoveryScreen({
+    super.key,
+    required this.reason,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = IkyPalette.of(context);
+    return Scaffold(
+      backgroundColor: pal.bg,
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const IkyLogo(size: 84),
+              const SizedBox(height: 22),
+              Text(
+                'Starting Iky...',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: pal.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                reason,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.5, color: pal.textSecondary),
+              ),
+              const SizedBox(height: 22),
+              ElevatedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

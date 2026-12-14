@@ -155,7 +155,8 @@ class AppUpdaterService extends ChangeNotifier {
   final Future<bool> Function(String path)? _installApkOverride;
 
   String _currentVersion = '2.0.7';
-  String _buildNumber = '208';
+  String _buildNumber = '209';
+  int _rawInstalledBuild = 209;
   UpdateCheckStatus _status = UpdateCheckStatus.idle;
   ReleaseInfo? _latestRelease;
   String? _dismissedVersion;
@@ -170,6 +171,13 @@ class AppUpdaterService extends ChangeNotifier {
   String? _downloadedAssetName;
   String? _downloadError;
   bool _shouldShowWhatsNew = false;
+
+  /// Normalizes Flutter ABI-split Android versionCodes (e.g. `2208 -> 208`,
+  /// `1209 -> 209`) while keeping already-normalized build numbers intact.
+  static int normalizeBuildNumber(int raw) {
+    if (raw >= 1000) return raw % 1000;
+    return raw;
+  }
 
   AppUpdaterService({
     bool skipPlatformInit = false,
@@ -202,11 +210,13 @@ class AppUpdaterService extends ChangeNotifier {
       final parsed = parseVersionAndBuild(versionOverride);
       _currentVersion = parsed.version;
       if (parsed.buildNumber != null) {
-        _buildNumber = parsed.buildNumber.toString();
+        _rawInstalledBuild = parsed.buildNumber!;
+        _buildNumber = normalizeBuildNumber(parsed.buildNumber!).toString();
       }
     }
     if (buildNumberOverride != null) {
-      _buildNumber = buildNumberOverride.toString();
+      _rawInstalledBuild = buildNumberOverride;
+      _buildNumber = normalizeBuildNumber(buildNumberOverride).toString();
     }
   }
 
@@ -291,7 +301,13 @@ class AppUpdaterService extends ChangeNotifier {
             _currentVersion = normalizeVersion(info.version);
           }
           if (_buildNumberOverride == null && info.buildNumber.isNotEmpty) {
-            _buildNumber = info.buildNumber;
+            final parsedRaw = int.tryParse(info.buildNumber.trim());
+            if (parsedRaw != null) {
+              _rawInstalledBuild = parsedRaw;
+              _buildNumber = normalizeBuildNumber(parsedRaw).toString();
+            } else {
+              _buildNumber = info.buildNumber;
+            }
           }
         } catch (_) {}
       }
@@ -407,7 +423,7 @@ class AppUpdaterService extends ChangeNotifier {
     return 0;
   }
 
-  /// Compares semantic version first, then optional build number if versions match.
+  /// Compares semantic version first, then normalized build numbers if versions match.
   static int? compareVersionAndBuild(
     String currentVer,
     int currentBuild,
@@ -418,8 +434,10 @@ class AppUpdaterService extends ChangeNotifier {
     final semCmp = compareSemver(currentVer, parsed.version);
     if (semCmp == null) return null;
     if (semCmp != 0) return semCmp;
-    if (parsed.buildNumber != null && currentBuild > 0) {
-      return currentBuild.compareTo(parsed.buildNumber!);
+    final normCurrent = normalizeBuildNumber(currentBuild);
+    if (parsed.buildNumber != null && normCurrent > 0) {
+      final normTarget = normalizeBuildNumber(parsed.buildNumber!);
+      return normCurrent.compareTo(normTarget);
     }
     return 0;
   }
@@ -488,8 +506,9 @@ class AppUpdaterService extends ChangeNotifier {
     return null;
   }
 
-  /// Picks the matching `.apk` asset for the device ABI, falling back to the
-  /// single `.apk` asset if present, or `null` to open the release page.
+  /// Picks the matching `.apk` asset for the device ABI, falling back to a
+  /// universal `.apk` if present, and NEVER offering `armeabi-v7a` over an
+  /// `arm64` install/device.
   static ReleaseAsset? selectApkAsset(
     List<ReleaseAsset> assets,
     List<String> supportedAbis,
@@ -499,21 +518,35 @@ class AppUpdaterService extends ChangeNotifier {
         .toList();
     if (apks.isEmpty) return null;
 
-    for (final rawAbi in supportedAbis) {
-      final abi = rawAbi.toLowerCase().trim();
+    final lowerAbis =
+        supportedAbis.map((a) => a.toLowerCase().trim()).toList();
+    final prefersArm64 = lowerAbis.any((a) => a.contains('arm64'));
+
+    for (final abi in lowerAbis) {
+      if (prefersArm64 &&
+          (abi.startsWith('armeabi') || abi.contains('v7a'))) {
+        continue;
+      }
       for (final asset in apks) {
         final name = asset.name.toLowerCase();
         if (name.contains(abi)) return asset;
         if (abi.startsWith('arm64') && name.contains('arm64-v8a')) {
           return asset;
         }
-        if (abi.startsWith('armeabi') && name.contains('armeabi-v7a')) {
+        if (!prefersArm64 &&
+            abi.startsWith('armeabi') &&
+            name.contains('armeabi-v7a')) {
           return asset;
         }
       }
     }
 
     if (apks.length == 1) {
+      final onlyName = apks.first.name.toLowerCase();
+      if (prefersArm64 &&
+          (onlyName.contains('armeabi') || onlyName.contains('v7a'))) {
+        return null;
+      }
       return apks.first;
     }
     return null;
@@ -524,12 +557,23 @@ class AppUpdaterService extends ChangeNotifier {
     if (_skipPlatformInit || kIsWeb || !Platform.isAndroid) {
       return const ['arm64-v8a', 'armeabi-v7a'];
     }
+    // If installed binary came from an arm64 split APK (versionCode 2000..2999),
+    // restrict selection to arm64-v8a only.
+    final installedIsArm64Split =
+        _rawInstalledBuild >= 2000 && _rawInstalledBuild < 3000;
     try {
       final androidInfo = await DeviceInfoPlugin().androidInfo;
       if (androidInfo.supportedAbis.isNotEmpty) {
+        if (installedIsArm64Split) {
+          final arm64Only = androidInfo.supportedAbis
+              .where((a) => a.toLowerCase().contains('arm64'))
+              .toList();
+          if (arm64Only.isNotEmpty) return arm64Only;
+        }
         return androidInfo.supportedAbis;
       }
     } catch (_) {}
+    if (installedIsArm64Split) return const ['arm64-v8a'];
     return const ['arm64-v8a', 'armeabi-v7a'];
   }
 

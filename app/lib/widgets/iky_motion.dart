@@ -347,7 +347,7 @@ SliverAppBar ikyLargeSliverAppBar({
   Widget? leading,
   bool pinned = true,
 }) {
-  return SliverAppBar.large(
+  return SliverAppBar(
     backgroundColor: pal.bg,
     surfaceTintColor: Colors.transparent,
     foregroundColor: pal.textPrimary,
@@ -356,12 +356,27 @@ SliverAppBar ikyLargeSliverAppBar({
     pinned: pinned,
     leading: leading,
     actions: actions,
-    title: Text(
-      title,
-      style: TextStyle(
-        fontWeight: FontWeight.w700,
-        color: pal.textPrimary,
-        letterSpacing: -0.5,
+    toolbarHeight: 62,
+    collapsedHeight: 62,
+    expandedHeight: 118,
+    flexibleSpace: FlexibleSpaceBar(
+      titlePadding: const EdgeInsetsDirectional.only(
+        start: 20,
+        bottom: 14,
+        end: 20,
+      ),
+      expandedTitleScale: 1.38,
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 20,
+          height: 1.18,
+          fontWeight: FontWeight.w700,
+          color: pal.textPrimary,
+          letterSpacing: -0.4,
+        ),
       ),
     ),
   );

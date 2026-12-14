@@ -44,7 +44,9 @@ import 'package:iky_bot/services/memory_service.dart';
 import 'package:iky_bot/services/safe_logger.dart';
 import 'package:iky_bot/services/secret_store_service.dart';
 import 'package:iky_bot/services/voice_service.dart';
+import 'package:iky_bot/main.dart' show IkyBotApp;
 import 'package:iky_bot/theme/app_theme.dart';
+import 'package:iky_bot/utils/startup_trace.dart';
 import 'package:iky_bot/utils/time_formatter.dart';
 import 'package:iky_bot/widgets/chat_bubble.dart';
 import 'package:iky_bot/widgets/email_setup_card.dart';
@@ -103,6 +105,7 @@ class _TestHarness {
     updater = AppUpdaterService(
       skipPlatformInit: true,
       versionOverride: '2.0.4',
+      buildNumberOverride: 208,
       httpClient: httpClient,
       launchUrlOverride: launchUrlOverride,
     );
@@ -3746,6 +3749,316 @@ void main() {
       expect(cleaned, isNot(contains('###')));
     });
   });
+
+  group('v2.0.7 build 209 - Cold Start, Durable Profile, DB .bak & Small Bugs', () {
+    testWidgets(
+      'Prefs read failure/timeout shows Starting Iky retry screen and never resets to onboarding',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final tempDir = Directory.systemTemp.createTempSync('iky_prof_fail_');
+        addTearDown(() => tempDir.deleteSync(recursive: true));
+
+        final h = _TestHarness();
+        final sp = SettingsProvider(
+          secrets: h.secrets,
+          db: h.db,
+          email: h.email,
+          calendar: h.calendar,
+          voice: h.voice,
+          skipPlatformInit: false,
+          autoInit: false,
+        );
+        sp.profileDirOverride = () async => tempDir;
+        sp.prefsOverride = () async => throw StateError('prefs disk failure');
+        await tester.runAsync(() => sp.initialize());
+
+        expect(sp.initError, isNotNull);
+        expect(sp.onboardingDone, isFalse);
+        expect(sp.prefsLoaded, isFalse);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<SecretStoreService>.value(value: h.secrets),
+              ChangeNotifierProvider<AppUpdaterService>.value(value: h.updater),
+              Provider<GeminiAgentService>.value(value: h.agent),
+              Provider<LocalDbService>.value(value: h.db),
+              Provider<GoogleAuthService>.value(value: h.googleAuth),
+              Provider<EmailService>.value(value: h.email),
+              Provider<CalendarService>.value(value: h.calendar),
+              Provider<BriefingService>.value(value: h.briefing),
+              Provider<MemoryService>.value(value: h.memory),
+              ChangeNotifierProvider<VoiceService>.value(value: h.voice),
+              ChangeNotifierProvider<LocalNotificationService>.value(
+                  value: h.notifications),
+              ChangeNotifierProvider<SettingsProvider>.value(value: sp),
+              ChangeNotifierProvider<TaskProvider>.value(value: h.tasks),
+              ChangeNotifierProvider<ChatProvider>.value(value: h.chat),
+            ],
+            child: const IkyBotApp(skipIntro: true),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Starting Iky...'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(find.text('Meet Iky'), findsNothing);
+      },
+    );
+
+    test('Profile survives simulated restart, Prefs wipe via atomic JSON, and DB mirror, while fresh install triggers onboarding',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('iky_prof_restart_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final h = _TestHarness();
+
+      // Clean fresh state with no marker -> onboardingDone == false
+      final fresh = SettingsProvider(
+        secrets: h.secrets,
+        db: h.db,
+        email: h.email,
+        calendar: h.calendar,
+        voice: h.voice,
+        skipPlatformInit: false,
+        autoInit: false,
+      );
+      fresh.profileDirOverride = () async => tempDir;
+      await fresh.initialize();
+      await fresh.syncDbProfileMirror();
+      expect(fresh.prefsLoaded, isTrue);
+      expect(fresh.initError, isNull);
+      expect(fresh.onboardingDone, isFalse);
+
+      // Complete onboarding & simulate process restart with recreated SettingsProvider
+      await fresh.completeOnboarding(name: 'SAMANTHA', pronunciation: 'Sah-man-tha');
+      expect(fresh.userName, 'Samantha');
+      expect(fresh.onboardingDone, isTrue);
+
+      final restarted = SettingsProvider(
+        secrets: h.secrets,
+        db: h.db,
+        email: h.email,
+        calendar: h.calendar,
+        voice: h.voice,
+        skipPlatformInit: false,
+        autoInit: false,
+      );
+      restarted.profileDirOverride = () async => tempDir;
+      await restarted.initialize();
+      expect(restarted.onboardingDone, isTrue);
+      expect(restarted.userName, 'Samantha');
+      expect(restarted.userPronunciation, 'Sah-man-tha');
+
+      // Wipe SharedPreferences -> recovers from atomic JSON backup
+      SharedPreferences.setMockInitialValues({});
+      final fromJson = SettingsProvider(
+        secrets: h.secrets,
+        db: h.db,
+        email: h.email,
+        calendar: h.calendar,
+        voice: h.voice,
+        skipPlatformInit: false,
+        autoInit: false,
+      );
+      fromJson.profileDirOverride = () async => tempDir;
+      await fromJson.initialize();
+      expect(fromJson.onboardingDone, isTrue);
+      expect(fromJson.userName, 'Samantha');
+
+      // Delete JSON + Prefs -> recovers from encrypted DB mirror
+      SharedPreferences.setMockInitialValues({});
+      final bakFile = File('${tempDir.path}${Platform.pathSeparator}iky_profile_backup.json');
+      if (bakFile.existsSync()) bakFile.deleteSync();
+      final fromDb = SettingsProvider(
+        secrets: h.secrets,
+        db: h.db,
+        email: h.email,
+        calendar: h.calendar,
+        voice: h.voice,
+        skipPlatformInit: false,
+        autoInit: false,
+      );
+      fromDb.profileDirOverride = () async => tempDir;
+      await fromDb.initialize();
+      expect(fromDb.onboardingDone, isFalse);
+      await fromDb.syncDbProfileMirror();
+      expect(fromDb.onboardingDone, isTrue);
+      expect(fromDb.userName, 'Samantha');
+    });
+
+    test('DB open failure preserves unreadable DB as .corrupt.<ts> and restores from .bak', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = await Directory.systemTemp.createTemp('iky_db_bak_');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final dbPath = '${tempDir.path}${Platform.pathSeparator}iky_bot_encrypted.db';
+      final bakPath = '$dbPath.bak';
+      await File(dbPath).writeAsString('corrupt-db-bytes');
+      await File(bakPath).writeAsString('good-bak-bytes');
+
+      final bakFileData = _FakeSqlDbFile('test-key', version: 8);
+      bakFileData.tables['tasks'] = [
+        {
+          'id': 't_keep',
+          'title': 'Persisted From Bak',
+          'description': '',
+          'trigger_type': 'time',
+          'schedule_type': 'daily',
+          'time_of_day': '09:00',
+          'is_active': 1,
+          'is_completed': 0,
+          'task_type': 'custom',
+          'created_at': '2026-12-10T09:00:00.000',
+        }
+      ];
+
+      final secrets = SecretStoreService(
+        storageOverride: _ThrowingReadSecureStorage(
+          initial: {SecretStoreService.kDbEncryptionKey: 'test-key'},
+        ),
+      );
+      await secrets.initialize();
+      final db = LocalDbService(secrets: secrets);
+      db.dbDirOverride = () async => tempDir.path;
+      // Avoid overwriting .bak before open so .bak stays 'good-bak-bytes'
+      bool restoredBakCopiedToDb = false;
+      db.copyFileOverride = (from, to) async {
+        if (from == bakPath && to == dbPath) {
+          await File(to).writeAsString(await File(from).readAsString());
+          restoredBakCopiedToDb = true;
+        }
+      };
+      db.openDatabaseOverride = (
+        path, {
+        password,
+        version,
+        onConfigure,
+        onCreate,
+        onUpgrade,
+        onOpen,
+        bool readOnly = false,
+      }) async {
+        if (!restoredBakCopiedToDb) {
+          throw StateError('Simulated SQLCipher corruption');
+        }
+        return _FakeSqlDatabase(bakFileData);
+      };
+
+      await db.initialize();
+      final tasks = await db.listTasks();
+      expect(tasks.map((t) => t.title), ['Persisted From Bak']);
+      final corruptFiles = tempDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.contains('.corrupt.'))
+          .toList();
+      expect(corruptFiles.length, 1);
+      expect(await corruptFiles.first.readAsString(), 'corrupt-db-bytes');
+    });
+
+    test('Double/concurrent ChatProvider initialize creates only one welcome greeting', () async {
+      SharedPreferences.setMockInitialValues({});
+      final h = _TestHarness();
+      final cp = ChatProvider(
+        db: h.db,
+        agent: h.agent,
+        voiceService: h.voice,
+        taskProvider: h.tasks,
+        skipPlatformInit: false,
+        autoInit: false,
+      );
+      await Future.wait([cp.initialize(), cp.initialize()]);
+      await cp.initialize();
+      expect(cp.messages.where((m) => m.id == 'welcome_1').length, 1);
+      expect(cp.messages.length, 1);
+    });
+
+    test('AppUpdaterService normalizes ABI-split builds (2208->208) and rejects armeabi-v7a on arm64', () {
+      expect(AppUpdaterService.normalizeBuildNumber(2208), 208);
+      expect(AppUpdaterService.normalizeBuildNumber(1209), 209);
+      expect(AppUpdaterService.normalizeBuildNumber(209), 209);
+
+      final updater = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.7',
+        buildNumberOverride: 2208,
+      );
+      expect(updater.buildNumber, '208');
+      expect(
+        AppUpdaterService.compareVersionAndBuild('2.0.7', 2208, 'v2.0.7+208'),
+        0,
+      );
+      expect(
+        AppUpdaterService.compareVersionAndBuild('2.0.7', 2208, 'v2.0.7+209'),
+        lessThan(0),
+      );
+
+      final v7Only = [
+        const ReleaseAsset(
+          name: 'IkyBot-2.0.8-armeabi-v7a.apk',
+          downloadUrl: 'https://example.com/v7.apk',
+        ),
+      ];
+      expect(
+        AppUpdaterService.selectApkAsset(v7Only, ['arm64-v8a', 'armeabi-v7a']),
+        isNull,
+      );
+      expect(
+        AppUpdaterService.selectApkAsset(v7Only, ['armeabi-v7a']),
+        isNotNull,
+      );
+    });
+
+    testWidgets('IkyIntroOverlay holds visibly until appReady instead of showing a blank screen', (tester) async {
+      bool done = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: IkyIntroOverlay(
+            appReady: false,
+            duration: const Duration(milliseconds: 200),
+            onFinished: () => done = true,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(done, isFalse);
+      final opacityWidget = tester.widget<Opacity>(find.byType(Opacity).first);
+      expect(opacityWidget.opacity, greaterThan(0.95));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: IkyIntroOverlay(
+            appReady: true,
+            duration: const Duration(milliseconds: 200),
+            onFinished: () => done = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(done, isTrue);
+    });
+
+    testWidgets('SettingsScreen renders large Settings title & 2-line subtitles cleanly at 1.3x', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      StartupTrace.instance.startProcess();
+      StartupTrace.instance.mark('first_interactive_frame');
+
+      final h = _TestHarness();
+      await tester.pumpWidget(h.wrap(const SettingsScreen(), textScale: 1.3));
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Updates & About'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Updates & About'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 http.StreamedResponse _streamModelsJson() {
@@ -3826,6 +4139,27 @@ class _ThrowingReadSecureStorage extends FlutterSecureStorage {
       throw PlatformException(code: 'KEYSTORE_BUSY', message: 'Transient read error');
     }
     return backing[key];
+  }
+
+  @override
+  Future<Map<String, String>> readAll({
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (throwOnRead) {
+      throw PlatformException(
+          code: 'KEYSTORE_LOCKED', message: 'Keystore unavailable');
+    }
+    if (transientFailuresRemaining > 0) {
+      transientFailuresRemaining--;
+      throw PlatformException(
+          code: 'KEYSTORE_BUSY', message: 'Transient read error');
+    }
+    return Map<String, String>.from(backing);
   }
 
   @override

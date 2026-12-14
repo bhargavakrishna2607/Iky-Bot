@@ -84,6 +84,13 @@ class MainActivity : FlutterFragmentActivity() {
                         val flags = window.attributes.flags
                         result.success((flags and WindowManager.LayoutParams.FLAG_SECURE) != 0)
                     }
+                    "logStartupStage" -> {
+                        val msg = call.argument<String>("message") ?: ""
+                        if (msg.isNotEmpty()) {
+                            android.util.Log.i("IKY_STARTUP", msg)
+                        }
+                        result.success(null)
+                    }
                     "canRequestPackageInstalls" -> {
                         val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             packageManager.canRequestPackageInstalls()

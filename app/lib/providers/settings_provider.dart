@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/alarm_audio_service.dart';
 import '../services/background_worker.dart';
@@ -13,6 +17,7 @@ import '../services/local_notification_service.dart';
 import '../services/safe_logger.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
+import '../utils/startup_trace.dart';
 import '../utils/time_formatter.dart';
 
 class SettingsProvider extends ChangeNotifier {
@@ -60,11 +65,20 @@ class SettingsProvider extends ChangeNotifier {
 
   static const MethodChannel _systemChannel = MethodChannel('iky/system');
   static const Duration appLockBackgroundTimeout = Duration(seconds: 30);
+  static const String _backupFileName = 'iky_profile_backup.json';
+  static const String _prefFirstRunMarker = 'iky_setup_marker_v1';
+
+  @visibleForTesting
+  Future<Directory> Function()? profileDirOverride;
+  @visibleForTesting
+  Future<SharedPreferences> Function()? prefsOverride;
 
   String _userName = '';
   String _userPronunciation = '';
   bool _onboardingDone = false;
+  bool _hasSetupMarker = false;
   bool _prefsLoaded = false;
+  String? _initError;
   ThemeMode _themeMode = ThemeMode.system;
   bool _appLockEnabled = false;
   bool _hideRecentsPreview = false;
@@ -85,6 +99,7 @@ class SettingsProvider extends ChangeNotifier {
     required VoiceService voice,
     LocalNotificationService? notifications,
     bool skipPlatformInit = false,
+    bool autoInit = true,
   })  : _secrets = secrets,
         _db = db,
         _email = email,
@@ -97,7 +112,8 @@ class SettingsProvider extends ChangeNotifier {
     if (skipPlatformInit) {
       _prefsLoaded = true;
       _onboardingDone = true;
-    } else {
+      _hasSetupMarker = true;
+    } else if (autoInit) {
       _init();
     }
   }
@@ -108,7 +124,9 @@ class SettingsProvider extends ChangeNotifier {
       ? _userPronunciation.trim()
       : _userName.trim();
   bool get onboardingDone => _onboardingDone;
+  bool get hasSetupMarker => _hasSetupMarker;
   bool get prefsLoaded => _prefsLoaded;
+  String? get initError => _initError;
   ThemeMode get themeMode => _themeMode;
   bool get appLockEnabled => _appLockEnabled;
   bool get hideRecentsToggle => _hideRecentsPreview;
@@ -135,36 +153,316 @@ class SettingsProvider extends ChangeNotifier {
   DeviceCalendarInfo? get selectedWritableCalendar =>
       _calendar.selectedWritableCalendar;
 
+  Future<SharedPreferences> _getPrefs() {
+    if (prefsOverride != null) return prefsOverride!();
+    return SharedPreferences.getInstance();
+  }
+
+  Future<File?> _backupJsonFile() async {
+    if (_skipPlatformInit && profileDirOverride == null) return null;
+    try {
+      final dir = profileDirOverride != null
+          ? await profileDirOverride!()
+          : await getApplicationSupportDirectory();
+      return File(p.join(dir.path, _backupFileName));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> _toProfileSnapshot() {
+    final themeVal = _themeMode == ThemeMode.light
+        ? 'light'
+        : (_themeMode == ThemeMode.dark ? 'dark' : 'system');
+    return {
+      'version': 1,
+      'onboarding_done': _onboardingDone || _hasSetupMarker,
+      'setup_marker': _hasSetupMarker || _onboardingDone,
+      'user_name': _userName,
+      'user_pronunciation': _userPronunciation,
+      'theme_mode': themeVal,
+      'app_lock': _appLockEnabled,
+      'hide_recents': _hideRecentsPreview,
+      'use_24h': _use24HourFormat,
+      'learn_from_chats': _learnFromChats,
+      'briefing_hour': _briefingTime.hour,
+      'briefing_minute': _briefingTime.minute,
+      'todo_reminder_hour': _defaultTodoReminderTime.hour,
+      'todo_reminder_minute': _defaultTodoReminderTime.minute,
+    };
+  }
+
+  void _applyProfileSnapshot(Map<String, dynamic> m) {
+    final name = normalizeDisplayName((m['user_name'] ?? '').toString());
+    if (name.isNotEmpty) {
+      _userName = name;
+      SafeLogger.registerSensitiveName(_userName);
+    }
+    final pron = (m['user_pronunciation'] ?? '').toString().trim();
+    if (pron.isNotEmpty) _userPronunciation = pron;
+    final done = m['onboarding_done'] == true || m['setup_marker'] == true;
+    if (done) {
+      _onboardingDone = true;
+      _hasSetupMarker = true;
+    }
+    if (m['theme_mode'] != null) {
+      _themeMode = _parseThemeMode(m['theme_mode'].toString());
+    }
+    if (m['app_lock'] is bool) _appLockEnabled = m['app_lock'] as bool;
+    if (m['hide_recents'] is bool) {
+      _hideRecentsPreview = m['hide_recents'] as bool;
+    }
+    if (m['use_24h'] is bool) {
+      _use24HourFormat = m['use_24h'] as bool;
+      TimeFormatter.defaultUse24Hour = _use24HourFormat;
+    }
+    if (m['learn_from_chats'] is bool) {
+      _learnFromChats = m['learn_from_chats'] as bool;
+    }
+    final bh = (m['briefing_hour'] as num?)?.toInt();
+    final bm = (m['briefing_minute'] as num?)?.toInt();
+    if (bh != null && bm != null) {
+      _briefingTime = TimeOfDay(hour: bh, minute: bm);
+    }
+    final th = (m['todo_reminder_hour'] as num?)?.toInt();
+    final tm = (m['todo_reminder_minute'] as num?)?.toInt();
+    if (th != null && tm != null) {
+      _defaultTodoReminderTime = TimeOfDay(hour: th, minute: tm);
+    }
+    _isAppLocked = _appLockEnabled && _onboardingDone;
+  }
+
+  Future<Map<String, dynamic>?> _readAtomicBackupJson() async {
+    try {
+      final f = await _backupJsonFile();
+      if (f == null || !f.existsSync()) return null;
+      final raw = f.readAsStringSync();
+      if (raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (e) {
+      DiagnosticLogService.instance.log(
+        'Profile',
+        'Profile backup JSON read error (${e.runtimeType})',
+      );
+    }
+    return null;
+  }
+
+  Future<void> _persistDurableProfile({bool mirrorDb = true}) async {
+    if (_skipPlatformInit &&
+        prefsOverride == null &&
+        profileDirOverride == null) {
+      return;
+    }
+    final snap = _toProfileSnapshot();
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setBool('iky_onboarding_done', _onboardingDone);
+      await prefs.setBool(_prefFirstRunMarker, _hasSetupMarker || _onboardingDone);
+      await prefs.setString('iky_user_name', _userName);
+      if (_userPronunciation.isEmpty) {
+        await prefs.remove('iky_user_pronunciation');
+      } else {
+        await prefs.setString('iky_user_pronunciation', _userPronunciation);
+      }
+      await prefs.setString('iky_theme_mode', snap['theme_mode'] as String);
+      await prefs.setBool('iky_app_lock', _appLockEnabled);
+      await prefs.setBool('iky_hide_recents', _hideRecentsPreview);
+      await prefs.setBool('iky_use_24h', _use24HourFormat);
+      await prefs.setBool('iky_learn_from_chats', _learnFromChats);
+      await prefs.setInt('iky_briefing_hour', _briefingTime.hour);
+      await prefs.setInt('iky_briefing_minute', _briefingTime.minute);
+      await prefs.setInt('iky_todo_reminder_hour', _defaultTodoReminderTime.hour);
+      await prefs.setInt('iky_todo_reminder_minute', _defaultTodoReminderTime.minute);
+    } catch (e) {
+      DiagnosticLogService.instance.log(
+        'Profile',
+        'SharedPreferences save error (${e.runtimeType})',
+      );
+    }
+
+    try {
+      final f = await _backupJsonFile();
+      if (f != null) {
+        if (!await f.parent.exists()) {
+          await f.parent.create(recursive: true);
+        }
+        final tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(jsonEncode(snap), flush: true);
+        await tmp.rename(f.path);
+      }
+    } catch (e) {
+      DiagnosticLogService.instance.log(
+        'Profile',
+        'Atomic backup JSON write failed (${e.runtimeType})',
+      );
+    }
+
+    if (mirrorDb) {
+      await _db.saveProfileSnapshot(snap);
+    }
+  }
+
   Future<void> initialize() => _init();
 
   Future<void> _init() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      _userName = normalizeDisplayName(prefs.getString('iky_user_name') ?? '');
+    _initError = null;
+    bool prefsOk = false;
+    String prefsFailReason = '';
+    SharedPreferences? prefs;
+    Map<String, dynamic>? backupJson;
+
+    await Future.wait([
+      () async {
+        try {
+          prefs = await _getPrefs().timeout(const Duration(milliseconds: 1500));
+          prefsOk = true;
+        } catch (e) {
+          prefsFailReason = e.runtimeType.toString();
+          DiagnosticLogService.instance.log(
+            'Profile',
+            'SharedPreferences load failed ($prefsFailReason)',
+          );
+        }
+      }(),
+      () async {
+        backupJson = await _readAtomicBackupJson();
+      }(),
+    ]);
+
+    String source = 'fresh';
+    if (prefsOk && prefs != null) {
+      _userName =
+          normalizeDisplayName(prefs!.getString('iky_user_name') ?? '');
       _userPronunciation =
-          (prefs.getString('iky_user_pronunciation') ?? '').trim();
-      _onboardingDone = prefs.getBool('iky_onboarding_done') ?? false;
-      final themeStr = prefs.getString('iky_theme_mode') ?? 'system';
+          (prefs!.getString('iky_user_pronunciation') ?? '').trim();
+      final donePref = prefs!.getBool('iky_onboarding_done') ?? false;
+      final markerPref = prefs!.getBool(_prefFirstRunMarker) ?? false;
+      _onboardingDone = donePref || markerPref;
+      _hasSetupMarker = markerPref || donePref;
+      final themeStr = prefs!.getString('iky_theme_mode') ?? 'system';
       _themeMode = _parseThemeMode(themeStr);
-      _appLockEnabled = prefs.getBool('iky_app_lock') ?? false;
-      _hideRecentsPreview = prefs.getBool('iky_hide_recents') ?? false;
+      _appLockEnabled = prefs!.getBool('iky_app_lock') ?? false;
+      _hideRecentsPreview = prefs!.getBool('iky_hide_recents') ?? false;
       _isAppLocked = _appLockEnabled && _onboardingDone;
       SafeLogger.registerSensitiveName(_userName);
-      _use24HourFormat = prefs.getBool('iky_use_24h') ?? false;
+      _use24HourFormat = prefs!.getBool('iky_use_24h') ?? false;
       TimeFormatter.defaultUse24Hour = _use24HourFormat;
-      _learnFromChats = prefs.getBool('iky_learn_from_chats') ?? true;
+      _learnFromChats = prefs!.getBool('iky_learn_from_chats') ?? true;
 
-      final bh = prefs.getInt('iky_briefing_hour') ?? 8;
-      final bm = prefs.getInt('iky_briefing_minute') ?? 30;
+      final bh = prefs!.getInt('iky_briefing_hour') ?? 8;
+      final bm = prefs!.getInt('iky_briefing_minute') ?? 30;
       _briefingTime = TimeOfDay(hour: bh, minute: bm);
-      final th = prefs.getInt('iky_todo_reminder_hour') ?? 9;
-      final tm = prefs.getInt('iky_todo_reminder_minute') ?? 0;
+      final th = prefs!.getInt('iky_todo_reminder_hour') ?? 9;
+      final tm = prefs!.getInt('iky_todo_reminder_minute') ?? 0;
       _defaultTodoReminderTime = TimeOfDay(hour: th, minute: tm);
-    } catch (_) {}
-    await _calendar.initialize();
+      if (_onboardingDone) source = 'prefs';
+    }
+
+    // Recover from atomic JSON backup if Prefs failed or came up missing onboarding/name
+    if (backupJson != null &&
+        (!_onboardingDone || _userName.trim().isEmpty)) {
+      final bDone = backupJson!['onboarding_done'] == true ||
+          backupJson!['setup_marker'] == true;
+      final bName = (backupJson!['user_name'] ?? '').toString().trim();
+      if (bDone || bName.isNotEmpty) {
+        _applyProfileSnapshot(backupJson!);
+        source = 'atomic_json';
+        DiagnosticLogService.instance.log(
+          'Profile',
+          'Recovered profile/onboarding state from atomic backup JSON (prefsOk=$prefsOk).',
+        );
+        if (prefsOk) {
+          await _persistDurableProfile(mirrorDb: false);
+        }
+      }
+    }
+
+    // Never treat a storage read failure as "fresh install" unless another
+    // durable backup succeeded.
+    if (!prefsOk && !_onboardingDone) {
+      // Wait for DB mirror check during syncDbProfileMirror if DB can recover,
+      // or surface recovery UI if DB also has no snapshot.
+      _initError = 'Could not read saved settings ($prefsFailReason).';
+      _prefsLoaded = false;
+      StartupTrace.instance.mark(
+        'settings_profile_load',
+        detail: 'failed=$prefsFailReason',
+      );
+      notifyListeners();
+      return;
+    }
+
+    // Ensure atomic backup exists when already onboarded on older upgrades
+    if (_onboardingDone && backupJson == null) {
+      await _persistDurableProfile(mirrorDb: false);
+    }
+
+    StartupTrace.instance.mark(
+      'settings_profile_load',
+      detail: 'source=$source, done=$_onboardingDone',
+    );
     await _syncWindowSecurityFlag();
     _prefsLoaded = true;
     notifyListeners();
+  }
+
+  /// Syncs profile state against SQLCipher `meta_flags` after DB opens.
+  /// Recovers onboarding/profile if Prefs & JSON backup were missing while DB
+  /// holds saved profile or user records, and mirrors updates back into DB.
+  Future<void> syncDbProfileMirror() async {
+    try {
+      final dbSnap = await _db.loadProfileSnapshot();
+      if (!_onboardingDone) {
+        final dbDone = dbSnap != null &&
+            (dbSnap['onboarding_done'] == true || dbSnap['setup_marker'] == true);
+        if (dbDone) {
+          _applyProfileSnapshot(dbSnap);
+          _initError = null;
+          _prefsLoaded = true;
+          DiagnosticLogService.instance.log(
+            'Profile',
+            'Restored profile/onboarding from encrypted DB mirror.',
+          );
+          await _persistDurableProfile(mirrorDb: false);
+          notifyListeners();
+          return;
+        }
+        final hasUserData = await _db.hasSavedUserContent();
+        if (hasUserData || _secrets.hasGemini) {
+          // Only promote to onboarded if we ALSO have existing DB content, or if
+          // prefs failed with error while keys already existed (avoid falsely
+          // skipping real fresh dev builds that have baked keys unless data exists
+          // or prefs failed).
+          if (hasUserData || _initError != null) {
+            _onboardingDone = true;
+            _hasSetupMarker = true;
+            if (dbSnap != null) _applyProfileSnapshot(dbSnap);
+            _initError = null;
+            _prefsLoaded = true;
+            DiagnosticLogService.instance.log(
+              'Profile',
+              'Detected existing user data in DB ($hasUserData); restored setup marker.',
+            );
+            await _persistDurableProfile(mirrorDb: true);
+            notifyListeners();
+            return;
+          }
+        }
+      } else if (dbSnap == null) {
+        await _db.saveProfileSnapshot(_toProfileSnapshot());
+      }
+    } catch (e) {
+      DiagnosticLogService.instance.log(
+        'Profile',
+        'DB profile mirror sync error (${e.runtimeType})',
+      );
+    }
+    if (_initError != null && !_onboardingDone) {
+      // Allow retry UI to remain visible when storage genuinely failed
+      notifyListeners();
+    }
   }
 
   Future<void> _syncWindowSecurityFlag() async {
@@ -191,14 +489,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
     notifyListeners();
-    if (_skipPlatformInit) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final val = mode == ThemeMode.light
-          ? 'light'
-          : (mode == ThemeMode.dark ? 'dark' : 'system');
-      await prefs.setString('iky_theme_mode', val);
-    } catch (_) {}
+    await _persistDurableProfile();
   }
 
   Future<void> setUse24HourFormat(bool value) async {
@@ -211,21 +502,13 @@ class SettingsProvider extends ChangeNotifier {
       voiceService: _voice,
       spokenName: spokenName,
     );
-    if (_skipPlatformInit) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('iky_use_24h', value);
-    } catch (_) {}
+    await _persistDurableProfile();
   }
 
   Future<void> setLearnFromChats(bool value) async {
     _learnFromChats = value;
     notifyListeners();
-    if (_skipPlatformInit) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('iky_learn_from_chats', value);
-    } catch (_) {}
+    await _persistDurableProfile();
   }
 
   /// Updates the user's saved name & optional spoken pronunciation, clears stale
@@ -243,17 +526,7 @@ class SettingsProvider extends ChangeNotifier {
     SafeLogger.registerSensitiveName(cleanName);
     notifyListeners();
 
-    if (!_skipPlatformInit) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('iky_user_name', cleanName);
-        if (cleanPron.isEmpty) {
-          await prefs.remove('iky_user_pronunciation');
-        } else {
-          await prefs.setString('iky_user_pronunciation', cleanPron);
-        }
-      } catch (_) {}
-    }
+    await _persistDurableProfile();
 
     if (changed) {
       await _voice.invalidateAllCache();
@@ -283,20 +556,12 @@ class SettingsProvider extends ChangeNotifier {
       SafeLogger.registerSensitiveName(incomingName);
     }
     _onboardingDone = true;
+    _hasSetupMarker = true;
+    _initError = null;
+    _prefsLoaded = true;
     _isAppLocked = false;
     notifyListeners();
-    if (!_skipPlatformInit) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('iky_onboarding_done', true);
-        await prefs.setString('iky_user_name', _userName);
-        if (_userPronunciation.isEmpty) {
-          await prefs.remove('iky_user_pronunciation');
-        } else {
-          await prefs.setString('iky_user_pronunciation', _userPronunciation);
-        }
-      } catch (_) {}
-    }
+    await _persistDurableProfile();
     if (changed) {
       await _voice.invalidateAllCache();
       final tasks = await _db.listTasks();
@@ -333,26 +598,13 @@ class SettingsProvider extends ChangeNotifier {
       spokenName: spokenName,
     );
     notifyListeners();
-
-    if (!_skipPlatformInit) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('iky_briefing_hour', time.hour);
-        await prefs.setInt('iky_briefing_minute', time.minute);
-      } catch (_) {}
-    }
+    await _persistDurableProfile();
   }
 
   Future<void> setDefaultTodoReminderTime(TimeOfDay time) async {
     _defaultTodoReminderTime = time;
     notifyListeners();
-    if (!_skipPlatformInit) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('iky_todo_reminder_hour', time.hour);
-        await prefs.setInt('iky_todo_reminder_minute', time.minute);
-      } catch (_) {}
-    }
+    await _persistDurableProfile();
   }
 
   Future<GoogleAuthResult> connectWithGoogle() async {
@@ -463,8 +715,7 @@ class SettingsProvider extends ChangeNotifier {
         if (!ok) return false;
       }
       _appLockEnabled = enable;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('iky_app_lock', enable);
+      await _persistDurableProfile();
       await _syncWindowSecurityFlag();
       notifyListeners();
       return true;
@@ -476,13 +727,8 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> toggleHideRecentsPreview(bool enable) async {
     _hideRecentsPreview = enable;
     notifyListeners();
-    if (!_skipPlatformInit) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('iky_hide_recents', enable);
-      } catch (_) {}
-      await _syncWindowSecurityFlag();
-    }
+    await _persistDurableProfile();
+    await _syncWindowSecurityFlag();
   }
 
   void markAppBackgrounded({DateTime? nowOverride}) {
@@ -514,11 +760,17 @@ class SettingsProvider extends ChangeNotifier {
     }
     await _secrets.clearAllSecrets();
     await _db.wipeAllData();
-    if (!_skipPlatformInit) {
+    if (!_skipPlatformInit || prefsOverride != null || profileDirOverride != null) {
       await DiagnosticLogService.instance.clear();
       try {
-        final prefs = await SharedPreferences.getInstance();
+        final prefs = await _getPrefs();
         await prefs.clear();
+      } catch (_) {}
+      try {
+        final f = await _backupJsonFile();
+        if (f != null && await f.exists()) {
+          await f.delete();
+        }
       } catch (_) {}
     } else {
       await DiagnosticLogService.instance.clearInMemoryOnly();
@@ -532,6 +784,9 @@ class SettingsProvider extends ChangeNotifier {
     _isAppLocked = false;
     _backgroundedAt = null;
     _onboardingDone = false;
+    _hasSetupMarker = false;
+    _initError = null;
+    _prefsLoaded = true;
     _themeMode = ThemeMode.system;
     _use24HourFormat = false;
     TimeFormatter.defaultUse24Hour = false;

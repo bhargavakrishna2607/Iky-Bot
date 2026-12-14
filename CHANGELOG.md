@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed (2.0.7 build 209)
+- **Fast Cold Start & Visible Intro**: Switched `SecretStoreService` from 14 sequential Keystore reads to a single `readAll()` with a time budget, skipped redundant per-launch DB migrations once verified, ran parallel startup initialization, deferred notification/calendar/WorkManager/updater/model setup until after the first interactive frame, fixed `IkyIntroOverlay` holding visibly until init finishes (never fading to a black screen), and added `StartupTrace` (`IKY_STARTUP` logcat + **Startup report** diagnostic tab).
+- **Onboarding Reset & Profile Persistence**: Fixed `SettingsProvider` in `main.dart` skipping disk writes (`skipPlatformInit: true`), added triple-redundant persistence (`SharedPreferences`, atomic `iky_profile_backup.json`, and SQLCipher `meta_flags` mirror) with retry recovery instead of treating read failures as a fresh install, and backed up the encrypted DB to `.bak` before migrations / preserved unreadable DBs as `.corrupt.<ts>` while restoring from `.bak`.
+- **Chat, Updater & Settings Fixes**: Fixed duplicate Chat welcome greeting on double/concurrent `initialize()`, normalized ABI-split build numbers (`2209 -> 209`) in About and updater comparisons while blocking `armeabi-v7a` offers on `arm64`, and fixed Settings hub subtitle truncation and large `Settings` header clipping.
+
 ## [2.0.7] - 2026-12-13
 
 ### Added

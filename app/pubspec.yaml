@@ -1,7 +1,7 @@
 name: iky_bot
 description: "Iky - Personal AI Assistant on Android."
 publish_to: 'none'
-version: 2.0.7+208
+version: 2.0.7+209
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

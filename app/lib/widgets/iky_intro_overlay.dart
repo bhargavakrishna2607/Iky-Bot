@@ -24,21 +24,35 @@ class IkyIntroOverlay extends StatefulWidget {
 
 class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     with SingleTickerProviderStateMixin {
+  static const double _holdTarget = 0.80;
   late final AnimationController _ctrl;
   bool _minPhaseDone = false;
   bool _exited = false;
   bool _started = false;
+  bool _reduceMotion = false;
 
   @override
   void initState() {
     super.initState();
     _ctrl = AnimationController(vsync: this, duration: widget.duration);
+    _ctrl.addListener(_handleProgress);
     _ctrl.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
-        _minPhaseDone = true;
-        _tryFinish();
+        _finish();
       }
     });
+  }
+
+  void _handleProgress() {
+    if (_exited) return;
+    if (!_minPhaseDone && _ctrl.value >= _holdTarget) {
+      _minPhaseDone = true;
+      // Hold visibly at the branded mark if initialization isn't ready yet so we
+      // NEVER fade to a blank screen while waiting for startup.
+      if (!widget.appReady && _ctrl.isAnimating) {
+        _ctrl.stop();
+      }
+    }
   }
 
   @override
@@ -46,13 +60,19 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    final disable = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (disable) {
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion) {
       _minPhaseDone = true;
       _ctrl.value = 0.78;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _tryFinish());
+      if (widget.appReady) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
+      }
     } else {
-      _ctrl.forward();
+      if (widget.appReady) {
+        _ctrl.forward();
+      } else {
+        _ctrl.animateTo(_holdTarget);
+      }
     }
   }
 
@@ -60,14 +80,20 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
   void didUpdateWidget(covariant IkyIntroOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.appReady && widget.appReady) {
-      _tryFinish();
+      if (_reduceMotion) {
+        _finish();
+      } else if (_minPhaseDone && !_ctrl.isAnimating) {
+        _ctrl.forward();
+      } else if (!_ctrl.isAnimating) {
+        _ctrl.forward();
+      }
     }
   }
 
   void _skipOnTap() {
     _minPhaseDone = true;
     if (widget.appReady) {
-      _tryFinish();
+      _finish();
     } else {
       setState(() {
         _ctrl.value = 0.78;
@@ -75,8 +101,8 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     }
   }
 
-  void _tryFinish() {
-    if (_exited || !_minPhaseDone || !widget.appReady) return;
+  void _finish() {
+    if (_exited || !widget.appReady) return;
     _exited = true;
     if (mounted) widget.onFinished();
   }

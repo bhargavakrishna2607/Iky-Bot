@@ -11,6 +11,7 @@ import '../models/memory_item.dart';
 import '../models/scheduled_task.dart';
 import '../models/todo_item.dart';
 
+import '../utils/startup_trace.dart';
 import 'diagnostic_log_service.dart';
 import 'secret_store_service.dart';
 
@@ -19,6 +20,8 @@ class LocalDbService {
   static const String _dbName = 'iky_bot_encrypted.db';
   static const int _dbVersion = 8;
   static const String _flagLegacyPurged = 'legacy_defaults_purged_v2';
+  static const String _flagSchemaVerified = 'schema_verified_v';
+  static const String _flagProfileSnapshot = 'profile_snapshot_v1';
 
   static const List<String> legacyDefaultTaskIds = [
     'task_briefing_daily',
@@ -62,6 +65,12 @@ class LocalDbService {
   Future<void> Function(String path)? deleteDatabaseOverride;
   @visibleForTesting
   Future<bool> Function(String path)? fileExistsOverride;
+  @visibleForTesting
+  Future<void> Function(String fromPath, String toPath)? copyFileOverride;
+  @visibleForTesting
+  Future<void> Function(String fromPath, String toPath)? renameFileOverride;
+  @visibleForTesting
+  Map<String, dynamic>? memProfileSnapshotOverride;
 
   // In-memory store fallback used for unit/widget tests without platform sqflite
   final List<ScheduledTask> _memTasks = [];
@@ -156,17 +165,76 @@ class LocalDbService {
     }
   }
 
-  Future<Database> _openDatabaseSynchronized() async {
-    final dbDir = dbDirOverride != null
-        ? await dbDirOverride!()
-        : await getDatabasesPath();
-    final dbPath = p.join(dbDir, _dbName);
-    final legacyPath = p.join(dbDir, _legacyDbName);
-    final encryptedExisted = await _pathExists(dbPath);
-    final legacyExists = await _pathExists(legacyPath);
-    final dbKey = await _resolveDbKey(dbFileExists: encryptedExisted);
+  Future<void> _copyFile(String fromPath, String toPath) async {
+    if (copyFileOverride != null) {
+      await copyFileOverride!(fromPath, toPath);
+      return;
+    }
+    final src = File(fromPath);
+    if (!await src.exists()) return;
+    final tmp = '$toPath.tmp';
+    await src.copy(tmp);
+    await File(tmp).rename(toPath);
+  }
 
-    final opened = await _openDbImpl(
+  Future<void> _renameFile(String fromPath, String toPath) async {
+    if (renameFileOverride != null) {
+      await renameFileOverride!(fromPath, toPath);
+      return;
+    }
+    final src = File(fromPath);
+    if (await src.exists()) {
+      await src.rename(toPath);
+    }
+  }
+
+  Future<File?> _acquireCrossIsolateLock(String dbDir) async {
+    if (openDatabaseOverride != null) return null;
+    final lockFile = File(p.join(dbDir, 'iky_db_open.lock'));
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (true) {
+      try {
+        if (!await lockFile.parent.exists()) {
+          await lockFile.parent.create(recursive: true);
+        }
+        await lockFile.create(exclusive: true);
+        await lockFile.writeAsString('${DateTime.now().millisecondsSinceEpoch}');
+        return lockFile;
+      } catch (_) {
+        // Recover stale lock left behind by an OS process kill
+        try {
+          if (await lockFile.exists()) {
+            final stat = await lockFile.stat();
+            if (DateTime.now().difference(stat.modified) >
+                const Duration(seconds: 10)) {
+              await lockFile.delete();
+              continue;
+            }
+          }
+        } catch (_) {}
+        if (DateTime.now().isAfter(deadline)) {
+          DiagnosticLogService.instance.log(
+            'TASK_DB',
+            'Cross-isolate DB lock wait timed out; proceeding with SQLite busy_timeout.',
+          );
+          return null;
+        }
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  }
+
+  Future<void> _releaseCrossIsolateLock(File? lockFile) async {
+    if (lockFile == null) return;
+    try {
+      if (await lockFile.exists()) {
+        await lockFile.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<Database> _openConfiguredDb(String dbPath, String dbKey) {
+    return _openDbImpl(
       dbPath,
       password: dbKey,
       version: _dbVersion,
@@ -297,13 +365,17 @@ class LocalDbService {
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
-        // Fresh v2 installs have zero defaults and are already marked clean.
         await db.insert('meta_flags', {
           'key': _flagLegacyPurged,
           'value': '1',
         });
+        await db.insert('meta_flags', {
+          'key': _flagSchemaVerified,
+          'value': '$_dbVersion',
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
+        final migSw = Stopwatch()..start();
         if (oldVersion < 2) {
           await _runLegacyCleanupMigration(db);
         }
@@ -325,10 +397,34 @@ class LocalDbService {
         if (oldVersion < 8) {
           await _runV8ExchangeAndIndexMigration(db);
         }
+        await db.insert(
+          'meta_flags',
+          {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        StartupTrace.instance.mark(
+          'db_migrations',
+          detail: 'v$oldVersion->v$newVersion (${migSw.elapsedMilliseconds}ms)',
+        );
       },
       onOpen: (db) async {
-        // Safety guard: ensure legacy defaults from v1 are cleaned once if missed,
-        // and v3/v4/v5/v6/v7/v8 schema is always present without losing tasks.
+        // Fast path: skip full schema & backfill sweep once v8 has been verified.
+        bool alreadyVerified = false;
+        try {
+          final rows = await db.query(
+            'meta_flags',
+            where: 'key = ?',
+            whereArgs: [_flagSchemaVerified],
+            limit: 1,
+          );
+          if (rows.isNotEmpty &&
+              rows.first['value']?.toString() == '$_dbVersion') {
+            alreadyVerified = true;
+          }
+        } catch (_) {}
+        if (alreadyVerified) return;
+
+        final migSw = Stopwatch()..start();
         await _runLegacyCleanupMigration(db);
         await _runV3TaskAuditMigration(db);
         await _runV4EmailPrivacyMigration(db);
@@ -336,14 +432,113 @@ class LocalDbService {
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
+        await db.insert(
+          'meta_flags',
+          {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        StartupTrace.instance.mark(
+          'db_migrations',
+          detail: 'verified_on_open (${migSw.elapsedMilliseconds}ms)',
+        );
       },
     );
+  }
 
-    if (legacyExists) {
-      await _migrateUnencryptedLegacyDb(opened, legacyPath);
+  Future<Database> _openDatabaseSynchronized() async {
+    final dbDir = dbDirOverride != null
+        ? await dbDirOverride!()
+        : await getDatabasesPath();
+    final dbPath = p.join(dbDir, _dbName);
+    final bakPath = '$dbPath.bak';
+    final legacyPath = p.join(dbDir, _legacyDbName);
+
+    final lockFile = await _acquireCrossIsolateLock(dbDir);
+    try {
+      final encryptedExisted = await _pathExists(dbPath);
+      final legacyExists = await _pathExists(legacyPath);
+      final dbKey = await _resolveDbKey(dbFileExists: encryptedExisted);
+
+      // Copy existing encrypted DB to .bak before opening / running migrations.
+      if (encryptedExisted) {
+        try {
+          await _copyFile(dbPath, bakPath);
+        } catch (e) {
+          DiagnosticLogService.instance.log(
+            'TASK_DB',
+            'Pre-open .bak copy skipped (${e.runtimeType})',
+          );
+        }
+      }
+
+      Database? opened;
+      Object? lastErr;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        try {
+          opened = await _openConfiguredDb(dbPath, dbKey);
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt == 0) {
+            await Future.delayed(const Duration(milliseconds: 120));
+          }
+        }
+      }
+
+      if (opened == null) {
+        final bakExists = await _pathExists(bakPath);
+        if (bakExists) {
+          final ts = DateTime.now().millisecondsSinceEpoch;
+          try {
+            if (encryptedExisted) {
+              await _renameFile(dbPath, '$dbPath.corrupt.$ts');
+            }
+            await _copyFile(bakPath, dbPath);
+            opened = await _openConfiguredDb(dbPath, dbKey);
+            try {
+              await opened.rawQuery('PRAGMA integrity_check;');
+            } catch (_) {}
+            DiagnosticLogService.instance.log(
+              'TASK_DB',
+              'DB open failed (${lastErr.runtimeType}); restored from .bak cleanly (old kept as .corrupt.$ts).',
+            );
+          } catch (restoreErr) {
+            opened = null;
+            DiagnosticLogService.instance.log(
+              'TASK_DB',
+              'DB restore from .bak failed (${restoreErr.runtimeType}).',
+            );
+          }
+        }
+      }
+
+      if (opened == null) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        if (await _pathExists(dbPath)) {
+          await _renameFile(dbPath, '$dbPath.corrupt.$ts');
+        }
+        DiagnosticLogService.instance.log(
+          'TASK_DB',
+          'DB open recovery created fresh DB after preserving unreadable file (.corrupt.$ts; err=${lastErr?.runtimeType}).',
+        );
+        opened = await _openConfiguredDb(dbPath, dbKey);
+      }
+
+      if (!encryptedExisted) {
+        try {
+          await _copyFile(dbPath, bakPath);
+        } catch (_) {}
+      }
+
+      if (legacyExists) {
+        await _migrateUnencryptedLegacyDb(opened, legacyPath);
+      }
+
+      StartupTrace.instance.mark('sqlcipher_open');
+      return opened;
+    } finally {
+      await _releaseCrossIsolateLock(lockFile);
     }
-
-    return opened;
   }
 
   Future<void> _migrateUnencryptedLegacyDb(
@@ -623,11 +818,13 @@ class LocalDbService {
     } catch (_) {}
     _db = null;
     try {
-      final dbDir = await getDatabasesPath();
+      final dbDir = dbDirOverride != null
+          ? await dbDirOverride!()
+          : await getDatabasesPath();
       for (final name in [_dbName, _legacyDbName]) {
         final full = p.join(dbDir, name);
         await deleteDatabase(full);
-        for (final suffix in ['-wal', '-shm']) {
+        for (final suffix in ['-wal', '-shm', '.bak']) {
           final f = File('$full$suffix');
           if (await f.exists()) {
             await f.delete();
@@ -635,6 +832,7 @@ class LocalDbService {
         }
       }
     } catch (_) {}
+    memProfileSnapshotOverride = null;
   }
 
   Future<void> _runV3TaskAuditMigration(Database db) async {
@@ -2401,5 +2599,71 @@ class LocalDbService {
       reason: reason ?? 'deleted',
     );
     return (await getTodo(id)) == null;
+  }
+
+  /// Mirrors non-secret profile + onboarding state inside SQLCipher `meta_flags`.
+  Future<void> saveProfileSnapshot(Map<String, dynamic> profile) async {
+    final encoded = jsonEncode(profile);
+    if (inMemoryOnly) {
+      memProfileSnapshotOverride = Map<String, dynamic>.from(profile);
+      return;
+    }
+    try {
+      final db = await _database();
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS meta_flags (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      ''');
+      await db.insert(
+        'meta_flags',
+        {'key': _flagProfileSnapshot, 'value': encoded},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> loadProfileSnapshot() async {
+    if (inMemoryOnly) {
+      return memProfileSnapshotOverride != null
+          ? Map<String, dynamic>.from(memProfileSnapshotOverride!)
+          : null;
+    }
+    try {
+      final db = await _database();
+      final rows = await db.query(
+        'meta_flags',
+        where: 'key = ?',
+        whereArgs: [_flagProfileSnapshot],
+        limit: 1,
+      );
+      if (rows.isEmpty) return null;
+      final raw = (rows.first['value'] ?? '').toString();
+      if (raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return null;
+  }
+
+  /// Returns true if the encrypted DB already holds user-created records
+  /// (tasks, todos, memories, or conversations), indicating a non-fresh install.
+  Future<bool> hasSavedUserContent() async {
+    if (inMemoryOnly) {
+      return _memTasks.isNotEmpty ||
+          _memTodos.isNotEmpty ||
+          _memMemories.isNotEmpty ||
+          _memConversations.isNotEmpty ||
+          memProfileSnapshotOverride != null;
+    }
+    try {
+      final db = await _database();
+      for (final tbl in const ['tasks', 'todos', 'memories', 'conversations']) {
+        final rows = await db.query(tbl, limit: 1);
+        if (rows.isNotEmpty) return true;
+      }
+    } catch (_) {}
+    return false;
   }
 }

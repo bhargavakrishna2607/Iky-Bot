@@ -14,6 +14,7 @@ import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/startup_trace.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/api_key_setup_cards.dart';
 import '../widgets/email_setup_card.dart';
@@ -60,7 +61,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) => DefaultTabController(
-      length: 2,
+      length: 3,
       child: SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.72,
         child: Column(
@@ -100,6 +101,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
               tabs: const [
                 Tab(text: 'Diagnostics'),
                 Tab(text: 'Task History'),
+                Tab(text: 'Startup report'),
               ],
             ),
             Divider(height: 1, color: pal.border),
@@ -175,6 +177,36 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                             ),
                           );
                         },
+                      );
+                    },
+                  ),
+                  AnimatedBuilder(
+                    animation: StartupTrace.instance,
+                    builder: (_, __) {
+                      final lines = StartupTrace.instance.reportLines;
+                      if (lines.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'No startup trace captured yet.',
+                            style: TextStyle(color: pal.textSecondary),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: lines.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 10,
+                          color: pal.border.withValues(alpha: 0.6),
+                        ),
+                        itemBuilder: (_, i) => SelectableText(
+                          lines[i],
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.35,
+                            color: pal.textPrimary,
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -2518,7 +2550,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.0.7 (208)';
+        : 'v2.0.7 (209)';
 
     return Scaffold(
       backgroundColor: pal.bg,
