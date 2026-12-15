@@ -511,6 +511,13 @@ class SettingsProvider extends ChangeNotifier {
     await _persistDurableProfile();
   }
 
+  bool get spokenShortSummary => _voice.shortSummaryMode;
+
+  Future<void> setSpokenShortSummary(bool value) async {
+    await _voice.setShortSummaryMode(value);
+    notifyListeners();
+  }
+
   /// Updates the user's saved name & optional spoken pronunciation, clears stale
   /// cached TTS audio, and re-caches all scheduled reminders with the new name.
   Future<void> setProfileName({
@@ -655,6 +662,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> disconnectEmail() async {
     await _googleAuth?.signOut();
     await _secrets.clearGmail();
+    await _email.invalidateCacheAndClosePool();
     notifyListeners();
   }
 
@@ -750,6 +758,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> deleteAllUserData({VoidCallback? onAfterReset}) async {
     await _voice.stopSpeaking();
     await _voice.invalidateAllCache();
+    await _email.invalidateCacheAndClosePool();
     await _notifications?.cancelAllNotifications();
     if (!_skipPlatformInit) {
       await AlarmAudioService.cancelAllScheduledAlarms();

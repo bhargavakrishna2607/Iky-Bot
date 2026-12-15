@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../utils/latency_tracker.dart';
 import '../utils/time_formatter.dart';
 import 'diagnostic_log_service.dart';
 import 'secret_store_service.dart';
@@ -32,6 +33,7 @@ class VoiceService extends ChangeNotifier {
   static const String modelId = 'eleven_turbo_v2_5';
   static const String outputFormat = 'mp3_44100_128';
   static const int maxSpeechChars = 420;
+  static const int shortSpeechMaxChars = 320;
   static const MethodChannel _systemChannel = MethodChannel('iky/system');
 
   static const String aliceVoiceId = SecretStoreService.aliceElevenLabsVoiceId;
@@ -61,10 +63,13 @@ class VoiceService extends ChangeNotifier {
   final stt.SpeechToText? _speech;
   final bool _skipPlatformInit;
   final http.Client? _httpClient;
+  http.Client? _pooledHttpClient;
+  DateTime? _lastTlsWarmAt;
 
   bool _isSpeaking = false;
   bool _isListening = false;
   bool _readUpdatesAloud = true;
+  bool _shortSummaryMode = true;
   String _lastWords = '';
   String _selectedVoiceId = aliceVoiceId;
   int? _lastHttpStatus;
@@ -87,6 +92,7 @@ class VoiceService extends ChangeNotifier {
   bool get isSpeaking => _isSpeaking;
   bool get isListening => _isListening;
   bool get readUpdatesAloud => _readUpdatesAloud;
+  bool get shortSummaryMode => _shortSummaryMode;
   String get lastWords => _lastWords;
   String get selectedVoiceId => _selectedVoiceId;
   VoiceProfile get selectedVoiceProfile => curatedVoices.firstWhere(
@@ -252,6 +258,7 @@ class VoiceService extends ChangeNotifier {
       } catch (_) {}
       final prefs = await SharedPreferences.getInstance();
       _readUpdatesAloud = prefs.getBool('iky_read_updates_aloud') ?? true;
+      _shortSummaryMode = prefs.getBool('iky_spoken_short_summary') ?? true;
       await prefs.remove('iky_custom_voice_locked');
       await prefs.remove('iky_custom_voice_notice_shown');
       final savedId = prefs.getString('iky_selected_voice_id');
@@ -317,6 +324,60 @@ class VoiceService extends ChangeNotifier {
         _currentPlayCompleter = null;
       }
     });
+  }
+
+  static bool isLongForSpeech(String raw) {
+    final fullClean = prepareForSpeech(raw, maxChars: 12000);
+    if (fullClean.isEmpty) return false;
+    return fullClean.length > shortSpeechMaxChars;
+  }
+
+  /// Condenses a long markdown response into a natural ~20-25s spoken summary.
+  static String buildSpokenSummary(
+    String raw, {
+    int maxChars = shortSpeechMaxChars,
+  }) {
+    final fullClean = prepareForSpeech(raw, maxChars: 2400);
+    if (fullClean.isEmpty || fullClean.length <= maxChars) return fullClean;
+    final sentences = splitSentences(fullClean);
+    final buf = StringBuffer();
+    for (final s in sentences) {
+      if (buf.isNotEmpty && buf.length + s.length + 1 > maxChars) break;
+      if (buf.isNotEmpty) buf.write(' ');
+      buf.write(s);
+    }
+    final built = buf.toString().trim();
+    if (built.isNotEmpty && built.length <= maxChars) return built;
+    final cut = fullClean.substring(0, maxChars - 3).trim();
+    final lastSpace = cut.lastIndexOf(' ');
+    if (lastSpace > maxChars ~/ 2) {
+      return '${cut.substring(0, lastSpace).trim()}...';
+    }
+    return '$cut...';
+  }
+
+  http.Client _client() {
+    if (_httpClient != null) return _httpClient!;
+    return _pooledHttpClient ??= http.Client();
+  }
+
+  /// Warms TLS connection to ElevenLabs in the background when voice is enabled.
+  Future<void> prewarmTls() async {
+    if (_skipPlatformInit || !_readUpdatesAloud) return;
+    final now = DateTime.now();
+    if (_lastTlsWarmAt != null &&
+        now.difference(_lastTlsWarmAt!) < const Duration(minutes: 4)) {
+      return;
+    }
+    final key = await _secrets.readSecret(SecretKeyType.elevenLabsApiKey);
+    if (!_secrets.hasProxy && key.isEmpty) return;
+    _lastTlsWarmAt = now;
+    try {
+      final uri = _secrets.hasProxy
+          ? Uri.parse(_secrets.proxyUrl)
+          : Uri.parse('https://api.elevenlabs.io/v1/models');
+      await _client().head(uri).timeout(const Duration(seconds: 4));
+    } catch (_) {}
   }
 
   static String prepareForSpeech(String raw, {int maxChars = maxSpeechChars}) {
@@ -599,7 +660,7 @@ class VoiceService extends ChangeNotifier {
     _inFlightFetches[cacheKey] = completer.future;
 
     int statusCode = 0;
-    final client = _httpClient ?? http.Client();
+    final client = _client();
     try {
       final uri = useProxy
           ? Uri.parse('${_secrets.proxyUrl}/tts')
@@ -672,13 +733,17 @@ class VoiceService extends ChangeNotifier {
       return (file: null, statusCode: -1);
     } finally {
       _inFlightFetches.remove(cacheKey);
-      if (_httpClient == null) client.close();
     }
   }
 
   /// Pre-caches & speaks text sentence-by-sentence via ElevenLabs.
   /// When no voice key is configured, returns quietly for text-only operation.
-  Future<void> speak(String text, {bool isPreview = false}) async {
+  Future<void> speak(
+    String text, {
+    bool isPreview = false,
+    bool forceFull = false,
+    LatencyTrace? trace,
+  }) async {
     if (!_readUpdatesAloud && !isPreview) return;
     final key = await _secrets.readSecret(SecretKeyType.elevenLabsApiKey);
     if (!_secrets.hasProxy && key.isEmpty) {
@@ -689,7 +754,10 @@ class VoiceService extends ChangeNotifier {
       }
       return;
     }
-    final cleaned = prepareForSpeech(text);
+    final useShort = !isPreview && !forceFull && _shortSummaryMode;
+    final cleaned = useShort
+        ? buildSpokenSummary(text)
+        : prepareForSpeech(text, maxChars: forceFull ? 2400 : maxSpeechChars);
     if (cleaned.isEmpty) return;
 
     unawaited(checkMediaVolumeMutedOrLow(notifyUser: true));
@@ -697,12 +765,19 @@ class VoiceService extends ChangeNotifier {
     final sentences = splitSentences(cleaned);
     if (sentences.isEmpty) return;
 
-    await enqueueSentences(sentences, resetQueue: true);
+    await enqueueSentences(
+      sentences,
+      resetQueue: true,
+      maxTotalChars: forceFull ? 2400 : (useShort ? shortSpeechMaxChars : maxSpeechChars),
+      trace: trace,
+    );
   }
 
   Future<void> enqueueSentences(
     List<String> newSentences, {
     bool resetQueue = false,
+    int maxTotalChars = maxSpeechChars,
+    LatencyTrace? trace,
   }) async {
     if (resetQueue) {
       _sessionCounter++;
@@ -710,18 +785,21 @@ class VoiceService extends ChangeNotifier {
       unawaited(checkMediaVolumeMutedOrLow(notifyUser: true));
     }
     final cleanedList = newSentences
-        .map((s) => prepareForSpeech(s, maxChars: maxSpeechChars))
+        .map((s) => prepareForSpeech(s, maxChars: maxTotalChars))
         .where((s) => s.isNotEmpty)
         .toList();
     if (cleanedList.isEmpty) return;
 
     _sentenceQueue.addAll(cleanedList);
     if (!_processingQueue) {
-      unawaited(_drainSentenceQueue(_sessionCounter));
+      unawaited(_drainSentenceQueue(_sessionCounter, trace: trace));
     }
   }
 
-  Future<void> _drainSentenceQueue(int sessionId) async {
+  Future<void> _drainSentenceQueue(
+    int sessionId, {
+    LatencyTrace? trace,
+  }) async {
     _processingQueue = true;
     final sw = Stopwatch()..start();
     bool firstAudioMeasured = false;
@@ -753,6 +831,7 @@ class VoiceService extends ChangeNotifier {
         if (!firstAudioMeasured) {
           firstAudioMeasured = true;
           _lastAudioTimeMs = sw.elapsedMilliseconds;
+          trace?.mark('first_audio_byte');
         }
 
         if (!_skipPlatformInit && _audioPlayer != null && file != null) {
@@ -763,6 +842,9 @@ class VoiceService extends ChangeNotifier {
             onTimeout: () {},
           );
         }
+      }
+      if (firstAudioMeasured && sessionId == _sessionCounter) {
+        trace?.mark('audio_end');
       }
     } catch (_) {
       if (!notifiedFailure) {
@@ -800,6 +882,16 @@ class VoiceService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('iky_read_updates_aloud', value);
+    } catch (_) {}
+  }
+
+  Future<void> setShortSummaryMode(bool value) async {
+    _shortSummaryMode = value;
+    notifyListeners();
+    if (_skipPlatformInit) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('iky_spoken_short_summary', value);
     } catch (_) {}
   }
 

@@ -318,7 +318,10 @@ class _ChatScreenState extends State<ChatScreen> {
                               (chatProvider.isLoading ? 1 : 0),
                           itemBuilder: (context, index) {
                             if (index >= chatProvider.messages.length) {
-                              return const TypingDots();
+                              return TypingDots(
+                                label: chatProvider.statusText ??
+                                    'Iky is replying...',
+                              );
                             }
                             final message = chatProvider.messages[index];
                             return RepaintBoundary(
@@ -393,6 +396,16 @@ class _ChatScreenState extends State<ChatScreen> {
                                     voiceService.stopSpeaking();
                                   } else {
                                     voiceService.speak(message.text);
+                                  }
+                                },
+                                onSpeakFull: () {
+                                  if (voiceService.isSpeaking) {
+                                    voiceService.stopSpeaking();
+                                  } else {
+                                    voiceService.speak(
+                                      message.text,
+                                      forceFull: true,
+                                    );
                                   }
                                 },
                               ),

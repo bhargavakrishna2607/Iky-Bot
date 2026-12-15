@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:enough_mail/enough_mail.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'diagnostic_log_service.dart';
 import 'google_auth_service.dart';
 import 'secret_store_service.dart';
@@ -46,6 +48,23 @@ class EmailService {
     required String username,
     required String password,
   })? _imapProbeOverride;
+  final Future<List<Map<String, dynamic>>> Function(
+    String criteria,
+    int maxResults,
+    bool includeBody,
+  )? _imapSearchOverride;
+
+  static const String _prefHeaderCacheKey = 'iky_email_headers_cache_v1';
+  static const Duration _unreadCacheTtl = Duration(seconds: 90);
+  static const Duration _unreadStaleRefreshAfter = Duration(seconds: 25);
+
+  ImapClient? _pooledImapClient;
+  String? _pooledImapKey;
+  Future<void> _imapQueue = Future<void>.value();
+  List<Map<String, dynamic>>? _unreadHeaderCache;
+  DateTime? _unreadHeaderCacheAt;
+  bool _unreadRefreshInFlight = false;
+  bool lastReadUsedCache = false;
 
   EmailService(
     this._secrets, {
@@ -58,9 +77,15 @@ class EmailService {
       required String username,
       required String password,
     })? imapProbeOverride,
+    Future<List<Map<String, dynamic>>> Function(
+      String criteria,
+      int maxResults,
+      bool includeBody,
+    )? imapSearchOverride,
   })  : _googleAuth = googleAuth,
         _httpClient = httpClient,
-        _imapProbeOverride = imapProbeOverride;
+        _imapProbeOverride = imapProbeOverride,
+        _imapSearchOverride = imapSearchOverride;
 
   bool get isConfigured => _secrets.hasGmail;
 
@@ -137,17 +162,180 @@ class EmailService {
     }
   }
 
-  Future<List<Map<String, dynamic>>> readUnreadEmails({int maxResults = 5}) async {
-    if (!isConfigured) return [];
-    if (_secrets.hasGoogleAuth) {
-      return _restListMessages(query: 'is:unread', maxResults: maxResults);
+  /// Prewarms inbox header cache at startup / resume without fetching full email bodies.
+  Future<void> prewarmCache({int maxResults = 8}) async {
+    if (!isConfigured) return;
+    try {
+      await _loadPersistedHeaderCache();
+      await readUnreadEmails(
+        maxResults: maxResults,
+        forceRefresh: true,
+        includeBody: false,
+      );
+    } catch (_) {}
+  }
+
+  /// Drops cached email headers and closes any pooled IMAP connection cleanly.
+  Future<void> invalidateCacheAndClosePool() async {
+    _unreadHeaderCache = null;
+    _unreadHeaderCacheAt = null;
+    lastReadUsedCache = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefHeaderCacheKey);
+    } catch (_) {}
+    await _closePooledImap();
+  }
+
+  Future<void> _loadPersistedHeaderCache() async {
+    if (_unreadHeaderCache != null || _imapSearchOverride != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefHeaderCacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      final tsMs = (decoded['ts'] as num?)?.toInt() ?? 0;
+      final list = decoded['items'] as List<dynamic>? ?? [];
+      if (tsMs <= 0 || list.isEmpty) return;
+      final cachedAt = DateTime.fromMillisecondsSinceEpoch(tsMs);
+      if (DateTime.now().difference(cachedAt) > const Duration(minutes: 10)) {
+        return;
+      }
+      _unreadHeaderCache = list
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      _unreadHeaderCacheAt = cachedAt;
+    } catch (_) {}
+  }
+
+  Future<void> _persistHeaderCache(List<Map<String, dynamic>> items) async {
+    if (_imapSearchOverride != null) return;
+    try {
+      // Security guarantee: store metadata headers ONLY — never email bodies at rest.
+      final slim = items.take(15).map((m) {
+        return {
+          'id': (m['id'] ?? '').toString(),
+          'sender': (m['sender'] ?? '').toString(),
+          'subject': (m['subject'] ?? '').toString(),
+          'date': (m['date'] ?? '').toString(),
+        };
+      }).toList();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefHeaderCacheKey,
+        jsonEncode({
+          'ts': DateTime.now().millisecondsSinceEpoch,
+          'items': slim,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _closePooledImap() async {
+    final c = _pooledImapClient;
+    _pooledImapClient = null;
+    _pooledImapKey = null;
+    if (c != null) {
+      try {
+        await c.logout().timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
-    return _searchImap('UNSEEN', maxResults: maxResults);
+  }
+
+  Future<T> _runImapQueued<T>(Future<T> Function() op) {
+    final next = _imapQueue.then((_) => op());
+    _imapQueue = next.then((_) {}, onError: (_) {});
+    return next;
+  }
+
+  Future<ImapClient> _ensureImapConnected() async {
+    final addr = _secrets.gmailAddress;
+    final pwd = _secrets.gmailAppPassword;
+    final host = _secrets.imapHost;
+    final port = _secrets.imapPort;
+    final ssl = _secrets.imapUseSsl;
+    final key = '$addr|$host|$port|$ssl';
+
+    if (_pooledImapClient != null && _pooledImapKey == key) {
+      try {
+        if (_pooledImapClient!.isLoggedIn) {
+          await _pooledImapClient!.noop().timeout(const Duration(seconds: 4));
+          return _pooledImapClient!;
+        }
+      } catch (_) {
+        await _closePooledImap();
+      }
+    } else if (_pooledImapClient != null) {
+      await _closePooledImap();
+    }
+
+    final client = ImapClient(isLogEnabled: false);
+    await client
+        .connectToServer(host, port, isSecure: ssl)
+        .timeout(const Duration(seconds: 12));
+    await client.login(addr, pwd).timeout(const Duration(seconds: 10));
+    await client.selectInbox().timeout(const Duration(seconds: 10));
+    _pooledImapClient = client;
+    _pooledImapKey = key;
+    return client;
+  }
+
+  void _scheduleUnreadRefresh(int maxResults) {
+    if (_unreadRefreshInFlight) return;
+    _unreadRefreshInFlight = true;
+    unawaited(
+      readUnreadEmails(
+        maxResults: maxResults,
+        forceRefresh: true,
+        includeBody: false,
+      ).catchError((_) => <Map<String, dynamic>>[]).whenComplete(() {
+        _unreadRefreshInFlight = false;
+      }),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> readUnreadEmails({
+    int maxResults = 5,
+    bool forceRefresh = false,
+    bool includeBody = false,
+  }) async {
+    lastReadUsedCache = false;
+    if (!isConfigured) return [];
+    if (!forceRefresh && !includeBody) {
+      await _loadPersistedHeaderCache();
+      final cached = _unreadHeaderCache;
+      final cachedAt = _unreadHeaderCacheAt;
+      if (cached != null && cachedAt != null) {
+        final age = DateTime.now().difference(cachedAt);
+        if (age <= _unreadCacheTtl) {
+          lastReadUsedCache = true;
+          if (age >= _unreadStaleRefreshAfter) {
+            _scheduleUnreadRefresh(maxResults < 8 ? 8 : maxResults);
+          }
+          return cached.take(maxResults).toList();
+        }
+      }
+    }
+
+    final List<Map<String, dynamic>> fresh = _secrets.hasGoogleAuth
+        ? await _restListMessages(query: 'is:unread', maxResults: maxResults)
+        : await _searchImap(
+            'UNSEEN',
+            maxResults: maxResults,
+            includeBody: includeBody,
+          );
+    _unreadHeaderCache = fresh;
+    _unreadHeaderCacheAt = DateTime.now();
+    await _persistHeaderCache(fresh);
+    return fresh;
   }
 
   Future<List<Map<String, dynamic>>> searchEmails(
     String query, {
     int maxResults = 5,
+    bool includeBody = false,
   }) async {
     if (!isConfigured) return [];
     if (_secrets.hasGoogleAuth) {
@@ -155,9 +343,32 @@ class EmailService {
     }
     final sanitized = query.replaceAll('"', '').trim();
     if (sanitized.isEmpty) {
-      return _searchImap('ALL', maxResults: maxResults);
+      return _searchImap(
+        'ALL',
+        maxResults: maxResults,
+        includeBody: includeBody,
+      );
     }
-    return _searchImap('TEXT "$sanitized"', maxResults: maxResults);
+    // Check header cache first for fast sender/subject searches before hitting IMAP body/text.
+    if (!includeBody && _unreadHeaderCache != null && _unreadHeaderCacheAt != null) {
+      if (DateTime.now().difference(_unreadHeaderCacheAt!) <= _unreadCacheTtl) {
+        final qLow = sanitized.toLowerCase();
+        final cachedHits = _unreadHeaderCache!.where((m) {
+          final sender = (m['sender'] ?? '').toString().toLowerCase();
+          final subj = (m['subject'] ?? '').toString().toLowerCase();
+          return sender.contains(qLow) || subj.contains(qLow);
+        }).take(maxResults).toList();
+        if (cachedHits.isNotEmpty) {
+          lastReadUsedCache = true;
+          return cachedHits;
+        }
+      }
+    }
+    return _searchImap(
+      'TEXT "$sanitized"',
+      maxResults: maxResults,
+      includeBody: includeBody,
+    );
   }
 
   Future<List<Map<String, dynamic>>> _restListMessages({
@@ -177,13 +388,16 @@ class EmailService {
     final rawMsgs = (data['messages'] as List<dynamic>? ?? []);
     if (rawMsgs.isEmpty) return [];
 
-    final results = <Map<String, dynamic>>[];
-    for (final item in rawMsgs.take(maxResults)) {
-      final id = (item['id'] ?? '').toString();
-      if (id.isEmpty) continue;
+    // Fetch metadata for all messages in parallel rather than sequentially.
+    final ids = rawMsgs
+        .take(maxResults)
+        .map((item) => (item['id'] ?? '').toString())
+        .where((id) => id.isNotEmpty)
+        .toList();
+    final fetched = await Future.wait(ids.map((id) async {
       final detailResp = await _gmailGet('/messages/$id?format=metadata'
           '&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date');
-      if (detailResp.statusCode != 200) continue;
+      if (detailResp.statusCode != 200) return null;
       final d = jsonDecode(detailResp.body) as Map<String, dynamic>;
       final payload = d['payload'] as Map<String, dynamic>? ?? {};
       final headers = (payload['headers'] as List<dynamic>? ?? []);
@@ -196,80 +410,101 @@ class EmailService {
         return '';
       }
 
-      results.add({
+      return <String, dynamic>{
         'id': id,
         'sender': headerVal('From').isNotEmpty ? headerVal('From') : 'Unknown sender',
         'subject': headerVal('Subject').isNotEmpty ? headerVal('Subject') : '(No subject)',
         'snippet': (d['snippet'] ?? '').toString(),
         'date': headerVal('Date'),
         'body': (d['snippet'] ?? '').toString(),
-      });
-    }
-    return results;
+      };
+    }));
+    return fetched.whereType<Map<String, dynamic>>().toList();
   }
 
   Future<List<Map<String, dynamic>>> _searchImap(
     String criteria, {
     required int maxResults,
+    bool includeBody = false,
   }) async {
-    final addr = _secrets.gmailAddress;
-    final pwd = _secrets.gmailAppPassword;
-    final host = _secrets.imapHost;
-    final port = _secrets.imapPort;
-    final ssl = _secrets.imapUseSsl;
-    final client = ImapClient(isLogEnabled: false);
-    try {
-      await client
-          .connectToServer(host, port, isSecure: ssl)
-          .timeout(const Duration(seconds: 15));
-      await client.login(addr, pwd).timeout(const Duration(seconds: 10));
-      await client.selectInbox().timeout(const Duration(seconds: 10));
+    if (_imapSearchOverride != null) {
+      return _imapSearchOverride!(criteria, maxResults, includeBody);
+    }
+    return _runImapQueued(() async {
+      ImapClient client = await _ensureImapConnected();
+      try {
+        return await _executeImapFetch(
+          client,
+          criteria: criteria,
+          maxResults: maxResults,
+          includeBody: includeBody,
+        );
+      } catch (_) {
+        // Reconnect once if pooled socket went stale.
+        await _closePooledImap();
+        client = await _ensureImapConnected();
+        return await _executeImapFetch(
+          client,
+          criteria: criteria,
+          maxResults: maxResults,
+          includeBody: includeBody,
+        );
+      }
+    });
+  }
 
-      final searchRes = await client
-          .uidSearchMessages(searchCriteria: criteria)
-          .timeout(const Duration(seconds: 12));
-      final seq = searchRes.matchingSequence;
-      if (seq == null || seq.isEmpty) return [];
+  Future<List<Map<String, dynamic>>> _executeImapFetch(
+    ImapClient client, {
+    required String criteria,
+    required int maxResults,
+    required bool includeBody,
+  }) async {
+    final searchRes = await client
+        .uidSearchMessages(searchCriteria: criteria)
+        .timeout(const Duration(seconds: 12));
+    final seq = searchRes.matchingSequence;
+    if (seq == null || seq.isEmpty) return [];
 
-      final allIds = seq.toList();
-      final recentIds = allIds.reversed.take(maxResults).toList();
-      final fetchSeq = MessageSequence.fromIds(recentIds, isUid: true);
+    final allIds = seq.toList();
+    final recentIds = allIds.reversed.take(maxResults).toList();
+    final fetchSeq = MessageSequence.fromIds(recentIds, isUid: true);
 
-      final fetchRes = await client
-          .uidFetchMessages(fetchSeq, 'BODY.PEEK[]')
-          .timeout(const Duration(seconds: 15));
+    final fetchCriterion = includeBody ? 'BODY.PEEK[]' : 'BODY.PEEK[HEADER]';
+    final fetchRes = await client
+        .uidFetchMessages(fetchSeq, fetchCriterion)
+        .timeout(const Duration(seconds: 15));
 
-      final results = <Map<String, dynamic>>[];
-      for (final msg in fetchRes.messages.reversed) {
-        final msgId = (msg.getHeaderValue('message-id') ?? '').trim();
-        final sender = msg.fromEmail ?? msg.decodeSender().join(', ');
-        final subject = msg.decodeSubject() ?? '(No subject)';
-        final dt = msg.decodeDate()?.toLocal().toString() ?? '';
+    final results = <Map<String, dynamic>>[];
+    for (final msg in fetchRes.messages.reversed) {
+      final msgId = (msg.getHeaderValue('message-id') ?? '').trim();
+      final sender = msg.fromEmail ?? msg.decodeSender().join(', ');
+      final subject = msg.decodeSubject() ?? '(No subject)';
+      final dt = msg.decodeDate()?.toLocal().toString() ?? '';
+      String cleanBody = '';
+      String snippet = '';
+      if (includeBody) {
         var body = msg.decodeTextPlainPart() ?? '';
         if (body.trim().isEmpty) {
           final htmlPart = msg.decodeTextHtmlPart() ?? '';
           body = htmlPart.replaceAll(RegExp(r'<[^>]+>'), ' ');
         }
-        final cleanBody = body.trim();
+        cleanBody = body.trim();
         final compact = cleanBody.replaceAll(RegExp(r'\s+'), ' ');
-        final snippet =
+        snippet =
             compact.length > 180 ? '${compact.substring(0, 177)}...' : compact;
-
-        results.add({
-          'id': msgId.isNotEmpty ? msgId : 'imap_uid_${msg.uid ?? msg.sequenceId}',
-          'sender': sender.isNotEmpty ? sender : 'Unknown sender',
-          'subject': subject,
-          'snippet': snippet,
-          'date': dt,
-          'body': cleanBody.isNotEmpty ? cleanBody : snippet,
-        });
       }
-      return results;
-    } finally {
-      try {
-        await client.logout().timeout(const Duration(seconds: 3));
-      } catch (_) {}
+
+      results.add({
+        'id': msgId.isNotEmpty ? msgId : 'imap_uid_${msg.uid ?? msg.sequenceId}',
+        'uid': msg.uid,
+        'sender': sender.isNotEmpty ? sender : 'Unknown sender',
+        'subject': subject,
+        'snippet': snippet,
+        'date': dt,
+        if (cleanBody.isNotEmpty) 'body': cleanBody,
+      });
     }
+    return results;
   }
 
   String _encodeRawMime({

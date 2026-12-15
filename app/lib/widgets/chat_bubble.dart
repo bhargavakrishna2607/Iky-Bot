@@ -5,6 +5,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:provider/provider.dart';
 import '../models/chat_message.dart';
 import '../providers/settings_provider.dart';
+import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/time_formatter.dart';
 import 'confirmation_card.dart';
@@ -17,6 +18,7 @@ class ChatBubble extends StatelessWidget {
   final Function(String actionId, bool confirm)? onConfirmAction;
   final void Function(String actionType, ChatMessage message)? onActionLink;
   final VoidCallback? onSpeak;
+  final VoidCallback? onSpeakFull;
 
   const ChatBubble({
     super.key,
@@ -24,6 +26,7 @@ class ChatBubble extends StatelessWidget {
     this.onConfirmAction,
     this.onActionLink,
     this.onSpeak,
+    this.onSpeakFull,
   });
 
   @override
@@ -237,6 +240,42 @@ class ChatBubble extends StatelessWidget {
                                   const SizedBox(width: 4),
                                   Text(
                                     'Speak',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: pal.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        if (!isUser &&
+                            !message.isStreaming &&
+                            onSpeakFull != null &&
+                            VoiceService.isLongForSpeech(message.text))
+                          Pressable(
+                            onTap: onSpeakFull,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pal.cardSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: pal.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.record_voice_over_rounded,
+                                    size: 13,
+                                    color: pal.textSecondary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Read full answer',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,

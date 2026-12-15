@@ -16,6 +16,7 @@ import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/latency_tracker.dart';
 import '../utils/startup_trace.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/api_key_setup_cards.dart';
@@ -64,7 +65,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) => DefaultTabController(
-      length: 5,
+      length: 6,
       child: SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.72,
         child: Column(
@@ -108,6 +109,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                 Tab(text: 'Startup report'),
                 Tab(text: 'Scheduled alarms'),
                 Tab(text: 'Fire log'),
+                Tab(text: 'Latency report'),
               ],
             ),
             Divider(height: 1, color: pal.border),
@@ -349,6 +351,39 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                               : '';
                           return SelectableText(
                             '[$ts] id=${r['id']} src=${r['source']} trigger=${r['trigger']} — ${r['outcome']}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.35,
+                              color: pal.textPrimary,
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  AnimatedBuilder(
+                    animation: LatencyTracker.instance,
+                    builder: (_, __) {
+                      final traces = LatencyTracker.instance.traces;
+                      if (traces.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'No reply latency traces recorded yet.',
+                            style: TextStyle(color: pal.textSecondary),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: traces.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 10,
+                          color: pal.border.withValues(alpha: 0.6),
+                        ),
+                        itemBuilder: (_, i) {
+                          final t = traces[i];
+                          return SelectableText(
+                            '[${t.startedAt.toLocal().toIso8601String()}] ${t.toLogSummary()}',
                             style: TextStyle(
                               fontSize: 11.5,
                               height: 1.35,
@@ -738,6 +773,46 @@ class VoiceSettingsScreen extends StatelessWidget {
                           onChanged: voice.toggleReadUpdatesAloud,
                         ),
                       ),
+                      if (voice.readUpdatesAloud) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Spoken reply length',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment<bool>(
+                              value: true,
+                              label: Text('Short summary'),
+                            ),
+                            ButtonSegment<bool>(
+                              value: false,
+                              label: Text('Full reply'),
+                            ),
+                          ],
+                          selected: {voice.shortSummaryMode},
+                          onSelectionChanged: (sel) {
+                            if (sel.isNotEmpty) {
+                              voice.setShortSummaryMode(sel.first);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          voice.shortSummaryMode
+                              ? 'Long replies play a ~20s summary; tap "Read full answer" on any bubble for everything.'
+                              : 'Reads the full text aloud automatically.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: pal.textSecondary,
+                          ),
+                        ),
+                      ],
                       Divider(color: pal.border, height: 22),
                       Wrap(
                         spacing: 8,

@@ -8,6 +8,7 @@ import '../services/gemini_agent_service.dart';
 import '../services/local_db_service.dart';
 import '../services/memory_service.dart';
 import '../services/voice_service.dart';
+import '../utils/latency_tracker.dart';
 import '../utils/startup_trace.dart';
 import 'task_provider.dart';
 
@@ -27,6 +28,10 @@ class ChatProvider extends ChangeNotifier {
   List<ConversationSummary> _conversations = [];
   bool _isLoading = false;
   bool _isStreaming = false;
+  String? _statusText;
+  int _activeTurnId = 0;
+  CancellationToken? _activeCancelToken;
+  LatencyTrace? _activeTrace;
   bool _isInitializing = true;
   String? _conversationId;
   Future<void>? _initInFlight;
@@ -35,6 +40,26 @@ class ChatProvider extends ChangeNotifier {
   List<ConversationSummary> get conversations => List.unmodifiable(_conversations);
   bool get isLoading => _isLoading;
   bool get isStreaming => _isStreaming;
+  bool get canStop => _isLoading || _isStreaming;
+  String? get statusText => _statusText;
+
+  /// Immediately aborts any in-flight Gemini stream and stops TTS playback.
+  void cancelActiveRequest() {
+    if (_activeCancelToken == null && !_isLoading && !_isStreaming) return;
+    _activeTurnId++;
+    _activeCancelToken?.cancel();
+    _activeCancelToken = null;
+    if (_activeTrace != null) {
+      _activeTrace!.cancelled = true;
+      LatencyTracker.instance.finishTrace(_activeTrace!);
+      _activeTrace = null;
+    }
+    unawaited(_voiceService.stopSpeaking());
+    _isLoading = false;
+    _isStreaming = false;
+    _statusText = null;
+    notifyListeners();
+  }
   bool get isInitializing => _isInitializing;
   String? get conversationId => _conversationId;
 
@@ -195,6 +220,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> selectConversation(String convId) async {
+    cancelActiveRequest();
     _conversationId = convId;
     _isLoading = true;
     notifyListeners();
@@ -272,6 +298,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> clearAllChats() async {
+    cancelActiveRequest();
     // Extract durable facts from active chat / rolling summary before clearing messages.
     await _extractFromMessages(_conversationId, List<ChatMessage>.from(_messages));
     final ids = _conversations.map((c) => c.id).toList();
@@ -292,10 +319,12 @@ class ChatProvider extends ChangeNotifier {
   }
 
   void resetAfterDataWipe() {
+    cancelActiveRequest();
     _conversations = [];
     _conversationId = null;
     _isLoading = false;
     _isStreaming = false;
+    _statusText = null;
     _messages.clear();
     _addWelcomeGreeting();
     notifyListeners();
@@ -304,6 +333,15 @@ class ChatProvider extends ChangeNotifier {
   Future<void> sendMessage(String text, {bool isVoice = false}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+
+    // Abort any older in-flight turn or speech before starting a new request.
+    if (_activeCancelToken != null || _isLoading || _isStreaming) {
+      cancelActiveRequest();
+    }
+
+    final turnId = ++_activeTurnId;
+    final cancelToken = CancellationToken();
+    _activeCancelToken = cancelToken;
 
     final userMsg = ChatMessage(
       id: _uuid.v4(),
@@ -316,16 +354,21 @@ class ChatProvider extends ChangeNotifier {
     _messages.add(userMsg);
     _isLoading = true;
     _isStreaming = false;
+    _statusText = 'Iky is replying...';
     notifyListeners();
 
     final botId = _uuid.v4();
+    final trace = LatencyTracker.instance.startTrace(botId);
+    _activeTrace = trace;
     int? botIndex;
     final tokenBuf = StringBuffer();
     int spokenCursor = 0;
+    int spokenCharsEnqueued = 0;
     final shouldSpeak = _voiceService.readUpdatesAloud || isVoice;
 
     try {
       final convId = await _db.ensureConversation(_conversationId);
+      if (cancelToken.isCancelled || turnId != _activeTurnId) return;
       if (_conversationId != convId) {
         _conversationId = convId;
         await _persistActiveId(convId);
@@ -336,6 +379,7 @@ class ChatProvider extends ChangeNotifier {
           .toList();
 
       await _db.addMessage(conversationId: convId, message: userMsg);
+      if (cancelToken.isCancelled || turnId != _activeTurnId) return;
 
       AgentResponse? finalResponse;
       bool resetVoiceQueue = true;
@@ -344,17 +388,27 @@ class ChatProvider extends ChangeNotifier {
         userMessage: trimmed,
         history: priorHistory,
         conversationId: convId,
+        cancelToken: cancelToken,
+        trace: trace,
       )) {
+        if (cancelToken.isCancelled || turnId != _activeTurnId) return;
+
+        if (ev.statusText != null && ev.statusText!.isNotEmpty) {
+          _statusText = ev.statusText;
+          notifyListeners();
+        }
         if (ev.tokenDelta != null && ev.tokenDelta!.isNotEmpty) {
           tokenBuf.write(ev.tokenDelta);
           _isLoading = false;
           _isStreaming = true;
+          _statusText = null;
 
           final streamingMsg = ChatMessage(
             id: botId,
             text: tokenBuf.toString(),
             isUser: false,
             timestamp: DateTime.now(),
+            isStreaming: true,
           );
           if (botIndex == null) {
             _messages.add(streamingMsg);
@@ -365,7 +419,9 @@ class ChatProvider extends ChangeNotifier {
           notifyListeners();
 
           // Stream finished sentences straight into ElevenLabs audio playback!
-          if (shouldSpeak) {
+          if (shouldSpeak &&
+              (!_voiceService.shortSummaryMode ||
+                  spokenCharsEnqueued < VoiceService.shortSpeechMaxChars)) {
             final soFar = tokenBuf.toString();
             final remaining = soFar.substring(spokenCursor);
             final endMatch = RegExp(r'[.!?](?:\s|$)').firstMatch(remaining);
@@ -373,9 +429,11 @@ class ChatProvider extends ChangeNotifier {
               final sentence = remaining.substring(0, endMatch.end).trim();
               spokenCursor += endMatch.end;
               if (sentence.isNotEmpty) {
+                spokenCharsEnqueued += sentence.length;
                 unawaited(_voiceService.enqueueSentences(
                   [sentence],
                   resetQueue: resetVoiceQueue,
+                  trace: trace,
                 ));
                 resetVoiceQueue = false;
               }
@@ -386,6 +444,8 @@ class ChatProvider extends ChangeNotifier {
           finalResponse = ev.finalResponse;
         }
       }
+
+      if (cancelToken.isCancelled || turnId != _activeTurnId) return;
 
       final n = _safeName();
       final who = n.isNotEmpty ? ', $n' : '';
@@ -423,20 +483,24 @@ class ChatProvider extends ChangeNotifier {
       }
       await refreshConversations();
 
-      if (shouldSpeak && botMsg.text.isNotEmpty) {
+      if (shouldSpeak && botMsg.text.isNotEmpty && !cancelToken.isCancelled) {
         final leftover = botMsg.text.length > spokenCursor
             ? botMsg.text.substring(spokenCursor).trim()
             : '';
         if (resetVoiceQueue) {
-          unawaited(_voiceService.speak(botMsg.text));
-        } else if (leftover.isNotEmpty) {
+          unawaited(_voiceService.speak(botMsg.text, trace: trace));
+        } else if (leftover.isNotEmpty &&
+            (!_voiceService.shortSummaryMode ||
+                spokenCharsEnqueued < VoiceService.shortSpeechMaxChars)) {
           unawaited(_voiceService.enqueueSentences(
             VoiceService.splitSentences(VoiceService.prepareForSpeech(leftover)),
             resetQueue: false,
+            trace: trace,
           ));
         }
       }
     } catch (_) {
+      if (cancelToken.isCancelled || turnId != _activeTurnId) return;
       final n = _safeName();
       final who = n.isNotEmpty ? ', $n' : '';
       final errMsg = ChatMessage(
@@ -451,9 +515,17 @@ class ChatProvider extends ChangeNotifier {
         _messages[botIndex] = errMsg;
       }
     } finally {
-      _isLoading = false;
-      _isStreaming = false;
-      notifyListeners();
+      if (turnId == _activeTurnId) {
+        _activeCancelToken = null;
+        _isLoading = false;
+        _isStreaming = false;
+        _statusText = null;
+        if (_activeTrace?.turnId == trace.turnId) {
+          LatencyTracker.instance.finishTrace(trace);
+          _activeTrace = null;
+        }
+        notifyListeners();
+      }
     }
   }
 

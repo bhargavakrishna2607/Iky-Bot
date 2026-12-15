@@ -185,6 +185,9 @@ void main() {
         }(),
       ]);
       unawaited(agentService.discoverFastestModel());
+      unawaited(agentService.prewarmTls());
+      unawaited(voiceService.prewarmTls());
+      unawaited(emailService.prewarmCache());
       if (secretStore.hasGoogleAuth) {
         unawaited(googleAuthService.restoreSessionSilently());
       }

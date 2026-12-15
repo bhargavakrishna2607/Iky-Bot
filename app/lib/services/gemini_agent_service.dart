@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../models/chat_message.dart';
 import '../models/memory_item.dart';
 import '../models/todo_item.dart';
+import '../utils/latency_tracker.dart';
 import '../utils/time_formatter.dart';
 import 'briefing_service.dart';
 import 'calendar_service.dart';
@@ -47,10 +48,18 @@ class AgentResponse {
 
 class AgentStreamEvent {
   final String? tokenDelta;
+  final String? statusText;
   final AgentResponse? finalResponse;
 
-  AgentStreamEvent.token(this.tokenDelta) : finalResponse = null;
-  AgentStreamEvent.done(this.finalResponse) : tokenDelta = null;
+  AgentStreamEvent.token(this.tokenDelta)
+      : statusText = null,
+        finalResponse = null;
+  AgentStreamEvent.status(this.statusText)
+      : tokenDelta = null,
+        finalResponse = null;
+  AgentStreamEvent.done(this.finalResponse)
+      : tokenDelta = null,
+        statusText = null;
 }
 
 class GeminiAgentService {
@@ -102,6 +111,9 @@ Rules:
   String Function()? getUserName;
   String Function()? getSpokenName;
   String Function()? getDefaultTodoReminderHhMm;
+  Future<AgentResponse?> Function()? onLockScreenIntent;
+  http.Client? _pooledHttpClient;
+  DateTime? _lastTlsWarmAt;
   ({String type, Map<String, dynamic> args, String summary})? _pendingProposal;
 
   String _safeDefaultTodoTime() {
@@ -290,6 +302,45 @@ Rules:
     } finally {
       if (_httpClient == null) client.close();
     }
+  }
+
+  /// Warms TLS connection to Gemini so the first chat turn avoids cold handshake latency.
+  Future<void> prewarmTls() async {
+    final now = DateTime.now();
+    if (_lastTlsWarmAt != null &&
+        now.difference(_lastTlsWarmAt!) < const Duration(minutes: 4)) {
+      return;
+    }
+    final key = await _secrets.readSecret(SecretKeyType.geminiApiKey);
+    if (!_secrets.hasProxy && key.isEmpty) return;
+    _lastTlsWarmAt = now;
+    try {
+      final client = _httpClient ?? (_pooledHttpClient ??= http.Client());
+      final uri = _secrets.hasProxy
+          ? Uri.parse(_secrets.proxyUrl)
+          : Uri.parse('https://generativelanguage.googleapis.com/');
+      await client.head(uri).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+  }
+
+  static String _statusLabelForTools(List<Map<String, dynamic>> fnCalls) {
+    final names = fnCalls.map((fc) => (fc['name'] ?? '').toString()).toSet();
+    if (names.any((n) => n.contains('email'))) {
+      return 'Checking your inbox...';
+    }
+    if (names.any((n) => n.contains('calendar') || n.contains('agenda'))) {
+      return 'Reading your calendar...';
+    }
+    if (names.any((n) => n.contains('todo') || n.contains('task') || n.contains('reminder'))) {
+      return 'Checking your tasks...';
+    }
+    if (names.any((n) => n.contains('memory') || n.contains('remember') || n.contains('preferences'))) {
+      return 'Checking memories...';
+    }
+    if (names.any((n) => n.contains('search_web'))) {
+      return 'Searching the web...';
+    }
+    return 'Working on that...';
   }
 
   /// Calls Gemini ListModels ONCE per session (or on refresh) to pick the fastest
@@ -1966,13 +2017,25 @@ Rules:
     required String userMessage,
     List<ChatMessage> history = const [],
     String? conversationId,
+    CancellationToken? cancelToken,
+    LatencyTrace? trace,
   }) async* {
     final totalSw = Stopwatch()..start();
+    if (cancelToken?.isCancelled == true) {
+      trace?.cancelled = true;
+      return;
+    }
 
     // 1. Instant local intents (zero LLM call, <15ms!)
     final instant = await _tryInstantLocalIntent(userMessage, history: history);
+    if (cancelToken?.isCancelled == true) {
+      trace?.cancelled = true;
+      return;
+    }
     if (instant != null) {
       lastFirstTokenMs = totalSw.elapsedMilliseconds;
+      trace?.intent = 'local_instant';
+      trace?.mark('first_token');
       yield AgentStreamEvent.done(AgentResponse(
         reply: instant.reply,
         toolCalls: instant.toolCalls,
@@ -2127,11 +2190,19 @@ Rules:
             },
           };
 
+          trace?.model = model;
+          trace?.mark('request_start');
           await for (final ev in _streamGeminiSse(
             apiKey: key,
             model: model,
             payload: payload,
+            cancelToken: cancelToken,
+            trace: trace,
           )) {
+            if (cancelToken?.isCancelled == true) {
+              trace?.cancelled = true;
+              return;
+            }
             if (ev.error != null) {
               if (ev.error!.code == 400 && allowThinkingCfg) {
                 allowThinkingCfg = false;
@@ -2159,6 +2230,7 @@ Rules:
               if (ttftMs == null) {
                 ttftMs = totalSw.elapsedMilliseconds;
                 lastFirstTokenMs = ttftMs;
+                trace?.mark('first_token');
               }
               replyBuffer.write(ev.textDelta);
               if (ev.rawPart == null) {
@@ -2166,6 +2238,10 @@ Rules:
               }
               yield AgentStreamEvent.token(ev.textDelta);
             }
+          }
+          if (cancelToken?.isCancelled == true) {
+            trace?.cancelled = true;
+            return;
           }
         } while (retryWithoutThinking);
 
@@ -2291,6 +2367,9 @@ Rules:
 
         contents.add({'role': 'model', 'parts': modelParts});
 
+        yield AgentStreamEvent.status(_statusLabelForTools(fnCalls));
+        trace?.mark('tool_start');
+
         // Run all requested tool calls concurrently!
         final toolResults = await Future.wait(fnCalls.map((fc) async {
           final fnName = (fc['name'] ?? '').toString();
@@ -2298,12 +2377,19 @@ Rules:
               ? Map<String, dynamic>.from(fc['args'] as Map)
               : <String, dynamic>{};
           executedTools.add(fnName);
+          trace?.tools.add(fnName);
           final result = await _executeTool(
             fnName,
             fnArgs,
             pendingConfirmations,
             () => tasksModified = true,
           );
+          if ((fnName == 'read_unread_emails' ||
+                  fnName == 'summarize_emails' ||
+                  fnName == 'search_emails') &&
+              _email.lastReadUsedCache) {
+            trace?.cacheHit = true;
+          }
           if (result['status'] == 'not_configured' &&
               (fnName.contains('email') || fnName == 'draft_email')) {
             emailSetupNeeded = true;
@@ -2357,6 +2443,12 @@ Rules:
           }
           return {'functionResponse': respPart};
         }));
+        trace?.mark('tool_end');
+        if (cancelToken?.isCancelled == true) {
+          trace?.cancelled = true;
+          return;
+        }
+        yield AgentStreamEvent.status('Iky is replying...');
 
         if (pendingConfirmations.isNotEmpty) {
           _lastWorkingModel = model;
@@ -2508,6 +2600,8 @@ Rules:
     required String apiKey,
     required String model,
     required Map<String, dynamic> payload,
+    CancellationToken? cancelToken,
+    LatencyTrace? trace,
   }) async* {
     final useProxy = _secrets.hasProxy;
     final uri = useProxy
@@ -2529,20 +2623,35 @@ Rules:
     final reqBody = useProxy
         ? jsonEncode({'model': model, 'stream': true, 'payload': payload})
         : jsonEncode(payload);
-    final client = _httpClient ?? http.Client();
+    final ownsDedicatedClient = _httpClient == null && cancelToken != null;
+    final client = _httpClient ??
+        (ownsDedicatedClient
+            ? http.Client()
+            : (_pooledHttpClient ??= http.Client()));
+    if (_httpClient == null && cancelToken != null) {
+      cancelToken.onCancel(() {
+        try {
+          client.close();
+        } catch (_) {}
+      });
+    }
     try {
       for (int attempt = 0; attempt < 2; attempt++) {
+        if (cancelToken?.isCancelled == true) return;
         try {
           final req = http.Request('POST', uri)
             ..headers.addAll(reqHeaders)
             ..body = reqBody;
 
           final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+          if (cancelToken?.isCancelled == true) return;
           if (streamed.statusCode == 200) {
+            trace?.mark('first_gemini_byte');
             final lineStream = streamed.stream
                 .transform(utf8.decoder)
                 .transform(const LineSplitter());
             await for (final line in lineStream.timeout(const Duration(seconds: 20))) {
+              if (cancelToken?.isCancelled == true) return;
               if (!line.startsWith('data:')) continue;
               final rawJson = line.substring(5).trim();
               if (rawJson.isEmpty || rawJson == '[DONE]') continue;
@@ -2654,7 +2763,11 @@ Rules:
         }
       }
     } finally {
-      if (_httpClient == null) client.close();
+      if (ownsDedicatedClient) {
+        try {
+          client.close();
+        } catch (_) {}
+      }
     }
   }
 
@@ -2818,23 +2931,81 @@ Rules:
     }
 
     if (RegExp(
+      r'^(?:lock(?: the)? (?:screen|phone)|lock my phone|sleep screen)$',
+      caseSensitive: false,
+    ).hasMatch(low)) {
+      if (onLockScreenIntent != null) {
+        final lockRes = await onLockScreenIntent!();
+        if (lockRes != null) return lockRes;
+      }
+      return AgentResponse(
+        reply: 'Screen lock is not enabled in Settings yet.',
+        toolCalls: ['lock_screen'],
+      );
+    }
+
+    if (RegExp(
+      r"^(?:what(?:'s| is) the time|what time is it|current time|time right now|what(?:'s| is) today'?s date|today'?s date|what day is it(?: today)?)\??$",
+      caseSensitive: false,
+    ).hasMatch(low)) {
+      final now = DateTime.now();
+      final timeStr = TimeFormatter.formatDateTimeTime(now);
+      final dateStr = DateFormat('EEEE, MMMM d, y').format(now);
+      return AgentResponse(
+        reply: "It's **$timeStr** — $dateStr.",
+      );
+    }
+
+    if (RegExp(
       r'^(?:list(?: my)? tasks|what are my tasks|what are my tasks or plans(?: today)?|my tasks|show(?: my)? tasks|my routines|what reminders do i have|list(?: my)? to-?dos|what are my to-?dos|show(?: my)? to-?dos)\??$',
       caseSensitive: false,
     ).hasMatch(low)) {
       return _buildLiveTasksOverviewReply();
     }
 
-    if (!_email.isConfigured &&
-        RegExp(
-          r'\b(email|emails|inbox|unread|gmail|mail)\b',
-          caseSensitive: false,
-        ).hasMatch(low)) {
-      return AgentResponse(
-        reply:
-            "Email isn't connected yet. Connect it anytime to summarize unread mail, search your inbox, or draft and send replies.",
-        actionType: 'open_email_setup',
-        actionLabel: 'Connect Email',
-      );
+    if (RegExp(
+      r"^(?:tomorrow'?s schedule|tomorrow'?s plan|what'?s on my calendar tomorrow|my agenda tomorrow)\??$",
+      caseSensitive: false,
+    ).hasMatch(low)) {
+      final now = DateTime.now();
+      final tom = now.add(const Duration(days: 1));
+      final start = DateTime(tom.year, tom.month, tom.day, 0, 0, 0);
+      final end = DateTime(tom.year, tom.month, tom.day, 23, 59, 59);
+      final tomYmd = DateFormat('yyyy-MM-dd').format(tom);
+      final events = _calendar.isConfigured
+          ? await _calendar.listEventsWindow(start: start, end: end)
+          : <Map<String, dynamic>>[];
+      final todos = (await _db.listTodos(done: false))
+          .where((t) => t.dueDate == tomYmd)
+          .toList();
+
+      final name = _safeUserName();
+      final lines = <String>[
+        name.isNotEmpty
+            ? "Here's tomorrow's plan, $name:"
+            : "Here's tomorrow's plan:",
+      ];
+      if (!_calendar.isConfigured) {
+        lines.add('\n_Calendar access is off — turn it on in Settings anytime._');
+      } else if (events.isEmpty) {
+        lines.add('\n**Calendar**: Nothing scheduled tomorrow.');
+      } else {
+        lines.add('\n**Calendar**');
+        for (final e in events) {
+          final st = TimeFormatter.formatEmbeddedTimes((e['start_time'] ?? '').toString());
+          lines.add("- **${e['title']}** ($st)");
+        }
+      }
+      if (todos.isNotEmpty) {
+        lines.add('\n**To-dos due tomorrow**');
+        for (final td in todos) {
+          final tPart = td.dueTime != null
+              ? ' at ${TimeFormatter.formatHhMm(td.dueTime!)}'
+              : '';
+          lines.add('- **${td.title}**$tPart');
+        }
+      }
+      return AgentResponse(reply: lines.join('\n'), toolCalls: ['list_calendar_events']);
     }
 
     if (RegExp(
