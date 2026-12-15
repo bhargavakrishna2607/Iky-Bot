@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -14,6 +15,57 @@ import '../models/todo_item.dart';
 import '../utils/startup_trace.dart';
 import 'diagnostic_log_service.dart';
 import 'secret_store_service.dart';
+
+class DataCountsSnapshot {
+  final int todos;
+  final int routines;
+  final int reminders;
+  final int memories;
+  final int conversations;
+  final int messages;
+
+  const DataCountsSnapshot({
+    this.todos = 0,
+    this.routines = 0,
+    this.reminders = 0,
+    this.memories = 0,
+    this.conversations = 0,
+    this.messages = 0,
+  });
+
+  int get totalItems =>
+      todos + routines + reminders + memories + conversations + messages;
+
+  String toSummaryLine() =>
+      'To-dos: $todos · Routines: $routines · Reminders: $reminders · Memories: $memories · Chats: $conversations ($messages msgs)';
+
+  Map<String, int> toMap() => {
+        'todos': todos,
+        'routines': routines,
+        'reminders': reminders,
+        'memories': memories,
+        'conversations': conversations,
+        'messages': messages,
+      };
+}
+
+class UpgradeCheckResult {
+  final bool preserved;
+  final bool restoredOldSchema;
+  final String summaryLine;
+  final String details;
+  final DataCountsSnapshot? before;
+  final DataCountsSnapshot after;
+
+  const UpgradeCheckResult({
+    required this.preserved,
+    this.restoredOldSchema = false,
+    required this.summaryLine,
+    required this.details,
+    this.before,
+    required this.after,
+  });
+}
 
 class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
@@ -70,7 +122,21 @@ class LocalDbService {
   @visibleForTesting
   Future<void> Function(String fromPath, String toPath)? renameFileOverride;
   @visibleForTesting
+  Future<Directory> Function()? backupDirOverride;
+  @visibleForTesting
+  Future<File?> Function()? profileBackupFileOverride;
+  @visibleForTesting
+  int? dbVersionOverride;
+  @visibleForTesting
   Map<String, dynamic>? memProfileSnapshotOverride;
+
+  DataCountsSnapshot? _lastDataCounts;
+  UpgradeCheckResult? _lastUpgradeCheck;
+  bool _openedOnOldSchema = false;
+
+  DataCountsSnapshot? get lastDataCounts => _lastDataCounts;
+  UpgradeCheckResult? get lastUpgradeCheck => _lastUpgradeCheck;
+  bool get openedOnOldSchema => _openedOnOldSchema;
 
   // In-memory store fallback used for unit/widget tests without platform sqflite
   final List<ScheduledTask> _memTasks = [];
@@ -233,11 +299,17 @@ class LocalDbService {
     } catch (_) {}
   }
 
-  Future<Database> _openConfiguredDb(String dbPath, String dbKey) {
+  Future<Database> _openConfiguredDb(
+    String dbPath,
+    String dbKey, {
+    int? targetVersion,
+    void Function(int oldVer, DataCountsSnapshot counts)? onPreUpgradeCounts,
+  }) {
+    final effVersion = targetVersion ?? dbVersionOverride ?? _dbVersion;
     return _openDbImpl(
       dbPath,
       password: dbKey,
-      version: _dbVersion,
+      version: effVersion,
       onConfigure: (db) async {
         // Use WAL mode + busy timeout so concurrent reads from background alarm
         // isolates and main isolate never corrupt or lock out saved tasks.
@@ -376,6 +448,8 @@ class LocalDbService {
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         final migSw = Stopwatch()..start();
+        final preCounts = await _countRowsInDb(db);
+        onPreUpgradeCounts?.call(oldVersion, preCounts);
         if (oldVersion < 2) {
           await _runLegacyCleanupMigration(db);
         }
@@ -459,14 +533,18 @@ class LocalDbService {
       final legacyExists = await _pathExists(legacyPath);
       final dbKey = await _resolveDbKey(dbFileExists: encryptedExisted);
 
-      // Copy existing encrypted DB to .bak before opening / running migrations.
+      // Copy existing encrypted DB to .bak and app-private backups/ folder (keep 2 latest).
+      DataCountsSnapshot? preUpgradeCounts;
+      int? preUpgradeSchemaVer;
+      Directory? snapshotFolder;
       if (encryptedExisted) {
         try {
           await _copyFile(dbPath, bakPath);
+          snapshotFolder = await _savePreMigrationBackupPair(dbPath);
         } catch (e) {
           DiagnosticLogService.instance.log(
             'TASK_DB',
-            'Pre-open .bak copy skipped (${e.runtimeType})',
+            'Pre-open backup copy skipped (${e.runtimeType})',
           );
         }
       }
@@ -475,13 +553,55 @@ class LocalDbService {
       Object? lastErr;
       for (int attempt = 0; attempt < 2; attempt++) {
         try {
-          opened = await _openConfiguredDb(dbPath, dbKey);
+          opened = await _openConfiguredDb(
+            dbPath,
+            dbKey,
+            onPreUpgradeCounts: (oldVer, counts) {
+              preUpgradeSchemaVer = oldVer;
+              preUpgradeCounts = counts;
+            },
+          );
           break;
         } catch (e) {
           lastErr = e;
           if (attempt == 0) {
             await Future.delayed(const Duration(milliseconds: 120));
           }
+        }
+      }
+
+      // If migration failed on an existing DB, restore pre-migration backup and continue on old schema.
+      if (opened == null &&
+          encryptedExisted &&
+          preUpgradeSchemaVer != null &&
+          snapshotFolder != null) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        try {
+          final snapDb = File(p.join(snapshotFolder.path, 'iky_bot_encrypted.db'));
+          if (await _pathExists(snapDb.path) || await _pathExists(bakPath)) {
+            await _renameFile(dbPath, '$dbPath.failed.$ts');
+            await _copyFile(
+              (await _pathExists(snapDb.path)) ? snapDb.path : bakPath,
+              dbPath,
+            );
+            await _restoreProfileBackupFrom(snapshotFolder);
+            opened = await _openConfiguredDb(
+              dbPath,
+              dbKey,
+              targetVersion: preUpgradeSchemaVer,
+            );
+            _openedOnOldSchema = true;
+            DiagnosticLogService.instance.log(
+              'UpgradeCheck',
+              'Migration to v${dbVersionOverride ?? _dbVersion} failed (${lastErr.runtimeType}); restored pre-migration backup on v$preUpgradeSchemaVer (old kept as .failed.$ts).',
+            );
+          }
+        } catch (migRestoreErr) {
+          opened = null;
+          DiagnosticLogService.instance.log(
+            'TASK_DB',
+            'Pre-migration fallback restore failed (${migRestoreErr.runtimeType}).',
+          );
         }
       }
 
@@ -533,6 +653,14 @@ class LocalDbService {
       if (legacyExists) {
         await _migrateUnencryptedLegacyDb(opened, legacyPath);
       }
+
+      final afterCounts = await _countRowsInDb(opened);
+      _lastDataCounts = afterCounts;
+      await _recordUpgradeSelfCheck(
+        preUpgradeCounts,
+        afterCounts,
+        restoredOldSchema: _openedOnOldSchema,
+      );
 
       StartupTrace.instance.mark('sqlcipher_open');
       return opened;
@@ -2665,5 +2793,185 @@ class LocalDbService {
       }
     } catch (_) {}
     return false;
+  }
+
+  Future<Directory?> _resolveBackupsRoot(String dbPath) async {
+    try {
+      if (backupDirOverride != null) {
+        final d = await backupDirOverride!();
+        if (!await d.exists()) await d.create(recursive: true);
+        return d;
+      }
+      if (openDatabaseOverride != null) {
+        final d = Directory(p.join(p.dirname(dbPath), 'backups'));
+        if (!await d.exists()) await d.create(recursive: true);
+        return d;
+      }
+      final support = await getApplicationSupportDirectory();
+      final d = Directory(p.join(support.path, 'backups'));
+      if (!await d.exists()) await d.create(recursive: true);
+      return d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<File?> _resolveProfileBackupFile() async {
+    try {
+      if (profileBackupFileOverride != null) {
+        return await profileBackupFileOverride!();
+      }
+      if (openDatabaseOverride != null) return null;
+      final support = await getApplicationSupportDirectory();
+      final f = File(p.join(support.path, 'iky_profile_backup.json'));
+      return await f.exists() ? f : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Directory?> _savePreMigrationBackupPair(String dbPath) async {
+    final root = await _resolveBackupsRoot(dbPath);
+    if (root == null) return null;
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final snapDir = Directory(p.join(root.path, 'mig_$stamp'));
+    await snapDir.create(recursive: true);
+
+    await _copyFile(dbPath, p.join(snapDir.path, 'iky_bot_encrypted.db'));
+    final profileFile = await _resolveProfileBackupFile();
+    if (profileFile != null && await _pathExists(profileFile.path)) {
+      await _copyFile(
+        profileFile.path,
+        p.join(snapDir.path, 'iky_profile_backup.json'),
+      );
+    }
+
+    // Prune older snapshots, retaining only the 2 latest folders.
+    try {
+      final dirs = root
+          .listSync()
+          .whereType<Directory>()
+          .toList()
+        ..sort((a, b) => p.basename(b.path).compareTo(p.basename(a.path)));
+      for (int i = 2; i < dirs.length; i++) {
+        await dirs[i].delete(recursive: true);
+      }
+    } catch (_) {}
+    return snapDir;
+  }
+
+  Future<void> _restoreProfileBackupFrom(Directory snapDir) async {
+    final snapProfile = File(p.join(snapDir.path, 'iky_profile_backup.json'));
+    if (!await _pathExists(snapProfile.path)) return;
+    final target = await _resolveProfileBackupFile();
+    if (target != null) {
+      await _copyFile(snapProfile.path, target.path);
+    }
+  }
+
+  Future<int> _safeTableCount(Database db, String table) async {
+    try {
+      final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM $table');
+      if (rows.isEmpty) return 0;
+      return ((rows.first['c'] as num?) ?? 0).toInt();
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<DataCountsSnapshot> _countRowsInDb(Database db) async {
+    // Support mock test databases that may not implement rawQuery COUNT(*).
+    Future<int> countTable(String tbl) async {
+      try {
+        final raw = await _safeTableCount(db, tbl);
+        if (raw > 0) return raw;
+        final rows = await db.query(tbl);
+        return rows.length;
+      } catch (_) {
+        try {
+          final rows = await db.query(tbl);
+          return rows.length;
+        } catch (_) {
+          return 0;
+        }
+      }
+    }
+
+    return DataCountsSnapshot(
+      todos: await countTable('todos'),
+      routines: await countTable('tasks'),
+      reminders: await countTable('reminders'),
+      memories: await countTable('memories'),
+      conversations: await countTable('conversations'),
+      messages: await countTable('messages'),
+    );
+  }
+
+  Future<DataCountsSnapshot> readDataSummaryCounts() async {
+    if (inMemoryOnly) {
+      final snap = DataCountsSnapshot(
+        todos: _memTodos.length,
+        routines: _memTasks.length,
+        reminders: _memReminders.length,
+        memories: _memMemories.length,
+        conversations: _memConversations.length,
+        messages: _memMessages.length,
+      );
+      _lastDataCounts = snap;
+      return snap;
+    }
+    try {
+      final db = await _database();
+      final snap = await _countRowsInDb(db);
+      _lastDataCounts = snap;
+      return snap;
+    } catch (_) {
+      return _lastDataCounts ?? const DataCountsSnapshot();
+    }
+  }
+
+  Future<void> _recordUpgradeSelfCheck(
+    DataCountsSnapshot? before,
+    DataCountsSnapshot after, {
+    required bool restoredOldSchema,
+  }) async {
+    if (before == null) {
+      _lastUpgradeCheck = UpgradeCheckResult(
+        preserved: true,
+        restoredOldSchema: restoredOldSchema,
+        summaryLine: 'Upgrade check: all data preserved',
+        details: 'Current data — ${after.toSummaryLine()}',
+        after: after,
+      );
+      return;
+    }
+
+    final diffs = <String>[];
+    void check(String label, int b, int a) {
+      if (a < b) diffs.add('$label: $b -> $a');
+    }
+
+    check('To-dos', before.todos, after.todos);
+    check('Routines', before.routines, after.routines);
+    check('Reminders', before.reminders, after.reminders);
+    check('Memories', before.memories, after.memories);
+    check('Conversations', before.conversations, after.conversations);
+    check('Messages', before.messages, after.messages);
+
+    final preserved = diffs.isEmpty;
+    final summary = preserved
+        ? 'Upgrade check: all data preserved'
+        : 'Upgrade check: difference found (${diffs.join(', ')})';
+    final detail =
+        'Before: [${before.toSummaryLine()}] | After: [${after.toSummaryLine()}]';
+    _lastUpgradeCheck = UpgradeCheckResult(
+      preserved: preserved,
+      restoredOldSchema: restoredOldSchema,
+      summaryLine: summary,
+      details: detail,
+      before: before,
+      after: after,
+    );
+    DiagnosticLogService.instance.log('UpgradeCheck', '$summary — $detail');
   }
 }

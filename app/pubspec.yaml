@@ -1,7 +1,7 @@
 name: iky_bot
 description: "Iky - Personal AI Assistant on Android."
 publish_to: 'none'
-version: 2.0.8+211
+version: 2.0.9+212
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -48,6 +48,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/whats_new.json
     - assets/icon/iky_badge.png
     - assets/icon/iky_logo.png
   fonts:

@@ -129,13 +129,14 @@ class AppUpdaterService extends ChangeNotifier {
   static const String _prefRemindUntilMs = 'iky_updater_remind_until_ms';
   static const String _prefNotifiedVersion = 'iky_updater_notified_version';
   static const String _prefLastSeenVersion = 'iky_last_seen_app_version';
+  static const String _prefWhatsNewShownPrefix = 'iky_whats_new_shown_';
 
-  static const String default207ReleaseNotes =
-      '• Smoother scrolling & instant tab switching with paused off-screen animations\n'
-      '• Grouped Settings sub-screens with collapsing titles\n'
-      '• Automated 12h/6h update alerts, SHA-256 verified in-app APK updater & install flow\n'
-      '• Animated Iky intro that runs alongside startup without slowing launch\n'
-      '• Consistent paired Recent Activity summaries & improved Calendar picker';
+  static const String default209ReleaseNotes =
+      '• Iky Live full-screen voice mode with live waveform & tap-to-interrupt\n'
+      '• Edit, copy & regenerate messages in Chat with compact markdown\n'
+      '• Dedicated Reminders tab so deleted reminders never come back\n'
+      '• Faster replies & shorter spoken summaries\n'
+      '• Lock screen voice action, optional Hey Iky wake word & smarter mic';
 
   static const String downloadInstallHint =
       'When the download finishes, open it and tap Install. Android may ask you to allow installs from this source.';
@@ -154,9 +155,9 @@ class AppUpdaterService extends ChangeNotifier {
   final Future<bool> Function()? _openInstallSettingsOverride;
   final Future<bool> Function(String path)? _installApkOverride;
 
-  String _currentVersion = '2.0.7';
-  String _buildNumber = '209';
-  int _rawInstalledBuild = 209;
+  String _currentVersion = '2.0.9';
+  String _buildNumber = '212';
+  int _rawInstalledBuild = 212;
   UpdateCheckStatus _status = UpdateCheckStatus.idle;
   ReleaseInfo? _latestRelease;
   String? _dismissedVersion;
@@ -243,7 +244,7 @@ class AppUpdaterService extends ChangeNotifier {
         _latestRelease!.releaseNotes.trim().isNotEmpty) {
       return _latestRelease!.releaseNotes;
     }
-    return default207ReleaseNotes;
+    return default209ReleaseNotes;
   }
 
   bool get hasAvailableUpdate =>
@@ -319,15 +320,18 @@ class AppUpdaterService extends ChangeNotifier {
 
         final lastSeen = prefs.getString(_prefLastSeenVersion);
         final onboardingDone = prefs.getBool('iky_onboarding_done') ?? false;
-        if (lastSeen != null &&
-            lastSeen.isNotEmpty &&
-            lastSeen != _currentVersion) {
+        final shownThisVer =
+            prefs.getBool('$_prefWhatsNewShownPrefix$_currentVersion') ?? false;
+        if (!shownThisVer &&
+            onboardingDone &&
+            ((lastSeen != null &&
+                    lastSeen.isNotEmpty &&
+                    lastSeen != _currentVersion) ||
+                lastSeen == null)) {
           _shouldShowWhatsNew = true;
-        } else if (lastSeen == null && onboardingDone) {
-          // Upgraded from an earlier build before _prefLastSeenVersion existed.
-          _shouldShowWhatsNew = true;
-        } else if (lastSeen == null) {
+        } else if (lastSeen == null && !onboardingDone) {
           await prefs.setString(_prefLastSeenVersion, _currentVersion);
+          await prefs.setBool('$_prefWhatsNewShownPrefix$_currentVersion', true);
         }
 
         final cachedJson = prefs.getString(_prefCacheJson);
@@ -352,6 +356,7 @@ class AppUpdaterService extends ChangeNotifier {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_prefLastSeenVersion, _currentVersion);
+        await prefs.setBool('$_prefWhatsNewShownPrefix$_currentVersion', true);
       } catch (_) {}
     }
   }

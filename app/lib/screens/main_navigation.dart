@@ -19,6 +19,7 @@ import '../theme/app_colors.dart';
 import '../utils/perf_probe.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
+import '../widgets/whats_new_sheet.dart';
 import 'chat_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
@@ -156,75 +157,41 @@ class _MainNavigationState extends State<MainNavigation>
 
   Future<void> _maybeShowWhatsNewSheet() async {
     final updater = context.read<AppUpdaterService?>();
-    if (updater == null || !updater.shouldShowWhatsNew || !mounted) return;
+    final settings = context.read<SettingsProvider?>();
+    if (updater == null ||
+        !updater.shouldShowWhatsNew ||
+        settings?.onboardingDone != true ||
+        !mounted) {
+      return;
+    }
     await updater.markWhatsNewSeen();
     if (!mounted) return;
-    final pal = IkyPalette.of(context);
-    final notes = updater.whatsNewNotes;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: pal.bg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(22, 22, 22, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: pal.tealTint,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      "What's new in ${updater.currentVersion}",
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: pal.textPrimary,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                notes,
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.5,
-                  color: pal.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Got it'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    await showWhatsNewFullScreenSheet(
+      context,
+      onTryItAction: _handleWhatsNewAction,
     );
+  }
+
+  void _handleWhatsNewAction(String action) {
+    if (!mounted) return;
+    switch (action) {
+      case 'open_chat':
+      case 'open_live':
+        _onTabSelected(1);
+        break;
+      case 'open_reminders':
+        _onTabSelected(2);
+        break;
+      case 'open_voice_settings':
+        Navigator.of(context).push(
+          IkyRoute.push(context, const VoiceSettingsScreen()),
+        );
+        break;
+      case 'open_device_actions':
+      case 'open_wake_word':
+        _onTabSelected(3);
+        break;
+    }
   }
 
   void _openChatFromNotification() {

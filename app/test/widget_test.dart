@@ -54,6 +54,7 @@ import 'package:iky_bot/widgets/iky_intro_overlay.dart';
 import 'package:iky_bot/widgets/pressable.dart';
 import 'package:iky_bot/widgets/task_card.dart';
 import 'package:iky_bot/widgets/voice_orb_widget.dart';
+import 'package:iky_bot/widgets/whats_new_sheet.dart';
 
 class _TestHarness {
   late final SecretStoreService secrets;
@@ -4428,6 +4429,208 @@ void main() {
         await publicStore.readSecret(SecretKeyType.elevenLabsApiKey),
         'test-eleven-dev-key-1234',
       );
+    });
+  });
+
+  group('v2.0.9 Part 1 - Safety Net, Upgrade Self-Check & What\'s New', () {
+    test('Migrating 2.0.8 (v8) fixture creates max-2 app-private backups, preserves all data, and auto-restores old schema on migration failure', () async {
+      final rootDir = Directory.systemTemp.createTempSync('iky_p1_mig_');
+      addTearDown(() => rootDir.deleteSync(recursive: true));
+      final backupsDir = Directory('${rootDir.path}/backups')..createSync();
+      final profileFile = File('${rootDir.path}/iky_profile_backup.json')
+        ..writeAsStringSync('{"user_name":"Alex","onboarding_done":true}');
+
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({
+        SecretStoreService.kDbEncryptionKey: 'test-key',
+      });
+
+      final dbDir = '${rootDir.path}/databases';
+      Directory(dbDir).createSync(recursive: true);
+      final dbPath = '$dbDir/iky_bot_encrypted.db'.replaceAll('\\', '/');
+
+      // Create a 2.0.8 (build 211) v8 fixture DB containing every table type
+      final fileMap = <String, _FakeSqlDbFile>{};
+      final v8 = _FakeSqlDbFile('test-key', version: 8);
+      v8.tables['todos'] = [
+        {'id': 'td_208', 'title': 'Buy filters', 'done': 0, 'created_at': '2026-12-14T10:00:00', 'reminder_enabled': 1},
+      ];
+      v8.tables['tasks'] = [
+        {'id': 'tk_208', 'title': 'Standup', 'description': '', 'trigger_type': 'time', 'schedule_type': 'daily', 'time_of_day': '09:30', 'is_active': 1, 'is_completed': 0, 'task_type': 'automation', 'created_at': '2026-12-14T08:00:00'},
+      ];
+      v8.tables['reminders'] = [
+        {'id': 'rem_208', 'title': 'CDA Lab follow-up', 'due_date': '2026-12-15', 'is_completed': 0, 'created_at': '2026-12-14T08:00:00'},
+      ];
+      v8.tables['memories'] = [
+        {'key': 'coffee', 'id': 'coffee', 'value': 'Black coffee', 'text': 'Likes black coffee', 'category': 'preference', 'created_at': '2026-12-14T08:00:00', 'last_used_at': '2026-12-14T08:00:00', 'updated_at': '2026-12-14T08:00:00', 'source': 'explicit', 'pinned': 1},
+      ];
+      v8.tables['conversations'] = [
+        {'id': 'c_208', 'title': 'Morning chat', 'last_message': 'Hi', 'message_count': 2, 'created_at': '2026-12-14T08:00:00', 'updated_at': '2026-12-14T08:01:00'},
+      ];
+      v8.tables['messages'] = [
+        {'id': 'm_1', 'conversation_id': 'c_208', 'is_user': 1, 'text': 'Hi', 'timestamp': '2026-12-14T08:00:00'},
+        {'id': 'm_2', 'conversation_id': 'c_208', 'is_user': 0, 'text': 'Hello!', 'timestamp': '2026-12-14T08:01:00'},
+      ];
+      fileMap[dbPath] = v8;
+      File(dbPath).writeAsStringSync('encrypted-v8');
+
+      bool throwOnUpgrade = false;
+      final db = LocalDbService(secrets: SecretStoreService());
+      db.dbDirOverride = () async => dbDir;
+      db.backupDirOverride = () async => backupsDir;
+      db.profileBackupFileOverride = () async => profileFile;
+      db.dbVersionOverride = 9;
+      db.fileExistsOverride = (p) async =>
+          p.replaceAll('\\', '/') == dbPath.replaceAll('\\', '/') ||
+          File(p).existsSync();
+      db.copyFileOverride = (from, to) async {
+        final fKey = from.replaceAll('\\', '/');
+        final tKey = to.replaceAll('\\', '/');
+        if (fileMap.containsKey(fKey)) {
+          final src = fileMap[fKey]!;
+          final cloned = _FakeSqlDbFile(src.password, version: src.version);
+          src.tables.forEach((k, rows) {
+            cloned.tables[k] = rows.map((r) => Map<String, dynamic>.from(r)).toList();
+          });
+          fileMap[tKey] = cloned;
+        }
+        if (File(from).existsSync()) {
+          File(to).parent.createSync(recursive: true);
+          File(from).copySync(to);
+        }
+      };
+      db.renameFileOverride = (from, to) async {
+        final fKey = from.replaceAll('\\', '/');
+        final tKey = to.replaceAll('\\', '/');
+        if (fileMap.containsKey(fKey)) {
+          fileMap[tKey] = fileMap.remove(fKey)!;
+        }
+        if (File(from).existsSync()) {
+          File(from).renameSync(to);
+        }
+      };
+      db.openDatabaseOverride = (
+        path, {
+        password,
+        version,
+        readOnly = false,
+        onConfigure,
+        onCreate,
+        onUpgrade,
+        onOpen,
+      }) async {
+        final norm = path.replaceAll('\\', '/');
+        final f = fileMap.putIfAbsent(norm, () => _FakeSqlDbFile(password, version: 8));
+        final handle = _FakeSqlDatabase(f);
+        if (f.version < (version ?? 8) && onUpgrade != null) {
+          await onUpgrade(handle, f.version, version ?? 8);
+          if (throwOnUpgrade) {
+            throw StateError('Simulated migration failure');
+          }
+          f.version = version ?? f.version;
+        }
+        if (onOpen != null) await onOpen(handle);
+        return handle;
+      };
+
+      // Simulate failing migration first: old file renamed .failed.<ts>, backup restored on v8 with zero data loss!
+      throwOnUpgrade = true;
+      await db.initialize();
+      expect(db.openedOnOldSchema, isTrue);
+      expect(db.lastUpgradeCheck?.preserved, isTrue);
+      expect(db.lastUpgradeCheck?.summaryLine, 'Upgrade check: all data preserved');
+      final countsAfterFallback = await db.readDataSummaryCounts();
+      expect(countsAfterFallback.todos, 1);
+      expect(countsAfterFallback.routines, 1);
+      expect(countsAfterFallback.reminders, 1);
+      expect(countsAfterFallback.memories, 1);
+      expect(countsAfterFallback.conversations, 1);
+      expect(countsAfterFallback.messages, 2);
+      expect(
+        Directory(dbDir).listSync().any((e) => e.path.contains('.failed.')),
+        isTrue,
+      );
+
+      // Now run clean upgrade 3 times and verify backups folder retains at most 2 snapshots
+      await db.close();
+      throwOnUpgrade = false;
+      for (int i = 0; i < 3; i++) {
+        await Future.delayed(const Duration(milliseconds: 5));
+        v8.version = 8;
+        fileMap[dbPath.replaceAll('\\', '/')] = v8;
+        await db.initialize();
+        await db.close();
+      }
+      final backupFolders = backupsDir.listSync().whereType<Directory>().toList();
+      expect(backupFolders.length, lessThanOrEqualTo(2));
+      expect(
+        File('${backupFolders.first.path}/iky_profile_backup.json').existsSync(),
+        isTrue,
+      );
+    });
+
+    testWidgets('What\'s new in 2.0.9 shows once ONLY after update, supports swipe/Try it/Skip, and reopens from Updates & About', (tester) async {
+      // 1. Fresh install must NEVER show What's new
+      SharedPreferences.setMockInitialValues({'iky_onboarding_done': false});
+      final freshUpdater = AppUpdaterService(versionOverride: '2.0.9', buildNumberOverride: 212);
+      await freshUpdater.initialize();
+      expect(freshUpdater.shouldShowWhatsNew, isFalse);
+
+      // 2. Update from 2.0.8 -> 2.0.9 triggers What's new once, then remembers it
+      SharedPreferences.setMockInitialValues({
+        'iky_onboarding_done': true,
+        'iky_last_seen_app_version': '2.0.8',
+      });
+      final upgradedUpdater = AppUpdaterService(versionOverride: '2.0.9', buildNumberOverride: 212);
+      await upgradedUpdater.initialize();
+      expect(upgradedUpdater.shouldShowWhatsNew, isTrue);
+      await upgradedUpdater.markWhatsNewSeen();
+
+      final secondLaunchUpdater = AppUpdaterService(versionOverride: '2.0.9', buildNumberOverride: 212);
+      await secondLaunchUpdater.initialize();
+      expect(secondLaunchUpdater.shouldShowWhatsNew, isFalse);
+
+      // 3. Swipeable full-screen WhatsNewScreen with Try it + Skip + Got it
+      final manifest = WhatsNewManifest.parseJson('''
+        {
+          "version": "2.0.9",
+          "title": "What's new in 2.0.9",
+          "highlights": [
+            {"id": "live", "icon": "mic", "title": "Iky Live", "description": "Talk hands-free.", "tryItLabel": "Open Iky Live", "tryItAction": "open_live"},
+            {"id": "rem", "icon": "notifications", "title": "Reminders that stay deleted", "description": "No ghosts.", "tryItAction": null}
+          ]
+        }
+      ''');
+      String? triedAction;
+      final h = _TestHarness();
+      await tester.pumpWidget(
+        h.wrap(
+          WhatsNewScreen(
+            manifest: manifest,
+            onTryItAction: (act) => triedAction = act,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text("What's new in 2.0.9"), findsOneWidget);
+      expect(find.text('Iky Live'), findsOneWidget);
+      expect(find.text('Skip'), findsOneWidget);
+      expect(find.text('Got it'), findsOneWidget);
+
+      await tester.tap(find.text('Open Iky Live'));
+      await tester.pumpAndSettle();
+      expect(triedAction, 'open_live');
+
+      // 4. Re-openable from Updates & About
+      await tester.pumpWidget(h.wrap(const UpdatesAboutScreen()));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text("What's new"),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text("What's new"), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

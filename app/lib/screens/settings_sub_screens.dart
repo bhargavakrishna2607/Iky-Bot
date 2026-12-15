@@ -23,6 +23,7 @@ import '../widgets/email_setup_card.dart';
 import '../widgets/iky_logo.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
+import '../widgets/whats_new_sheet.dart';
 
 Widget settingsSectionTitle(IkyPalette pal, String text) {
   return Padding(
@@ -182,33 +183,92 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                       );
                     },
                   ),
-                  AnimatedBuilder(
-                    animation: StartupTrace.instance,
-                    builder: (_, __) {
-                      final lines = StartupTrace.instance.reportLines;
-                      if (lines.isEmpty) {
-                        return Center(
-                          child: Text(
-                            'No startup trace captured yet.',
-                            style: TextStyle(color: pal.textSecondary),
-                          ),
-                        );
-                      }
-                      return ListView.separated(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: lines.length,
-                        separatorBuilder: (_, __) => Divider(
-                          height: 10,
-                          color: pal.border.withValues(alpha: 0.6),
-                        ),
-                        itemBuilder: (_, i) => SelectableText(
-                          lines[i],
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            height: 1.35,
-                            color: pal.textPrimary,
-                          ),
-                        ),
+                  FutureBuilder<DataCountsSnapshot>(
+                    future: db?.readDataSummaryCounts() ??
+                        Future.value(const DataCountsSnapshot()),
+                    builder: (_, snap) {
+                      final upgradeCheck = db?.lastUpgradeCheck;
+                      final summaryText = snap.hasData
+                          ? snap.data!.toSummaryLine()
+                          : 'Loading data summary...';
+                      return AnimatedBuilder(
+                        animation: StartupTrace.instance,
+                        builder: (_, __) {
+                          final lines = StartupTrace.instance.reportLines;
+                          return ListView(
+                            padding: const EdgeInsets.all(16),
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: pal.cardSubtle,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: pal.border),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SelectableText(
+                                      upgradeCheck?.summaryLine ??
+                                          'Upgrade check: all data preserved',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: (upgradeCheck?.preserved ?? true)
+                                            ? AppColors.statusActive
+                                            : AppColors.statusPaused,
+                                      ),
+                                    ),
+                                    if (upgradeCheck != null &&
+                                        upgradeCheck.details.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      SelectableText(
+                                        upgradeCheck.details,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: pal.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 6),
+                                    SelectableText(
+                                      'Data summary: $summaryText',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: pal.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              if (lines.isEmpty)
+                                Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Text(
+                                      'No startup trace captured yet.',
+                                      style: TextStyle(color: pal.textSecondary),
+                                    ),
+                                  ),
+                                )
+                              else
+                                ...lines.map((line) => Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 4),
+                                      child: SelectableText(
+                                        line,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          height: 1.35,
+                                          color: pal.textPrimary,
+                                        ),
+                                      ),
+                                    )),
+                            ],
+                          );
+                        },
                       );
                     },
                   ),
@@ -2884,7 +2944,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.0.7 (209)';
+        : 'v2.0.9 (212)';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -2949,6 +3009,15 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                         ],
                       ),
                       const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => showWhatsNewFullScreenSheet(context),
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                          label: const Text("What's new"),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
