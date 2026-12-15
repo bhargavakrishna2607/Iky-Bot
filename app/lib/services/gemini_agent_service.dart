@@ -11,6 +11,7 @@ import '../utils/latency_tracker.dart';
 import '../utils/time_formatter.dart';
 import 'briefing_service.dart';
 import 'calendar_service.dart';
+import 'device_action_service.dart';
 import 'diagnostic_log_service.dart';
 import 'email_service.dart';
 import 'local_db_service.dart';
@@ -107,6 +108,8 @@ Rules:
   final LocalNotificationService? _notifications;
   final VoiceService? _voice;
   final BriefingService? _briefing;
+  final DeviceActionService? _deviceActions;
+  final Duration _lockDelay;
   final http.Client? _httpClient;
   String Function()? getUserName;
   String Function()? getSpokenName;
@@ -410,6 +413,8 @@ Rules:
     LocalNotificationService? notifications,
     VoiceService? voice,
     BriefingService? briefing,
+    DeviceActionService? deviceActions,
+    Duration lockDelay = const Duration(milliseconds: 600),
     http.Client? httpClient,
     this.getUserName,
     this.getSpokenName,
@@ -420,6 +425,8 @@ Rules:
         _notifications = notifications,
         _voice = voice,
         _briefing = briefing,
+        _deviceActions = deviceActions,
+        _lockDelay = lockDelay,
         _httpClient = httpClient;
 
   // Prune tool schemas per user intent to slash token count & first-token latency
@@ -510,6 +517,9 @@ Rules:
         low.contains('who is') ||
         low.contains('news') ||
         low.contains('weather');
+    final includeDevice = low.contains('lock') ||
+        low.contains('screen') ||
+        low.contains('sleep');
 
     Map<String, dynamic> schema(Map<String, dynamic> props,
         {List<String>? required}) {
@@ -784,6 +794,14 @@ Rules:
         'name': 'web_search',
         'description': 'Quick web lookup for factual info.',
         'parameters': schema({'query': {'type': 'STRING'}}, required: ['query']),
+      });
+    }
+
+    if (includeDevice) {
+      list.add({
+        'name': 'lock_screen',
+        'description': 'Locks the phone display immediately when asked by the user.',
+        'parameters': schema({}),
       });
     }
 
@@ -1832,6 +1850,12 @@ Rules:
             extra: res,
           );
 
+        case 'lock_screen':
+          final lockRes = await _runDeviceLockWithSpeech(
+            pendingConfirmations: pendingConfirmations,
+          );
+          return lockRes;
+
         default:
           return _toolResult(ok: false, reason: 'Unknown tool $name.');
       }
@@ -2007,9 +2031,104 @@ Rules:
           'tasks_modified': false,
         };
 
+      case 'lock_screen':
+        if (_deviceActions == null) {
+          return {
+            'ok': false,
+            'id': actionId,
+            'reason': 'Device actions are unavailable here.',
+            'message': 'Screen lock is unavailable right now.',
+          };
+        }
+        if (_voice != null && _voice!.hasVoiceKey && _voice!.readUpdatesAloud) {
+          unawaited(_voice!.speak('Locking now.', isPreview: true));
+        }
+        if (_lockDelay > Duration.zero) {
+          await Future<void>.delayed(_lockDelay);
+        }
+        final res = await _deviceActions!.lockScreen();
+        return {
+          'ok': res.ok,
+          'id': actionId,
+          'reason': res.message,
+          'message': res.message,
+        };
+
       default:
         return {'ok': true, 'id': actionId, 'reason': 'Done.', 'message': 'Done.'};
     }
+  }
+
+  Future<AgentResponse> executeLockScreenIntent() async {
+    final pendingConfirmations = <ActionConfirmation>[];
+    final res = await _runDeviceLockWithSpeech(
+      pendingConfirmations: pendingConfirmations,
+    );
+    if (pendingConfirmations.isNotEmpty) {
+      return AgentResponse(
+        reply: (res['reason'] ?? 'Tap Confirm to lock your phone screen.').toString(),
+        toolCalls: ['lock_screen'],
+        confirmation: pendingConfirmations.first,
+      );
+    }
+    return AgentResponse(
+      reply: (res['reason'] ?? 'Done.').toString(),
+      toolCalls: ['lock_screen'],
+      actionType:
+          res['needs_permission'] == true ? 'open_device_actions' : null,
+      actionLabel:
+          res['needs_permission'] == true ? 'Enable Screen Lock' : null,
+    );
+  }
+
+  Future<Map<String, dynamic>> _runDeviceLockWithSpeech({
+    required List<ActionConfirmation> pendingConfirmations,
+  }) async {
+    if (_deviceActions == null) {
+      return _toolResult(
+        ok: false,
+        reason: 'Device actions are unavailable right now.',
+      );
+    }
+    final active = await _deviceActions!.refreshStatus();
+    if (!active && !_deviceActions!.canAttemptLock) {
+      return _toolResult(
+        ok: false,
+        reason:
+            'Screen lock permission is off. Turn it on in Settings -> Device actions.',
+        extra: {'needs_permission': true},
+      );
+    }
+
+    if (_deviceActions!.askBeforeLocking) {
+      final conf = await _db.createPendingAction(
+        actionType: 'lock_screen',
+        title: 'Lock phone screen?',
+        summary: 'Locks your display right away.',
+        payload: const {},
+      );
+      pendingConfirmations.add(conf);
+      return _toolResult(
+        ok: true,
+        id: conf.actionId,
+        reason: 'Tap Confirm below to lock your screen.',
+      );
+    }
+
+    if (_voice != null && _voice!.hasVoiceKey && _voice!.readUpdatesAloud) {
+      unawaited(_voice!.speak('Locking now.', isPreview: true));
+    }
+    if (_lockDelay > Duration.zero) {
+      await Future<void>.delayed(_lockDelay);
+    }
+    final res = await _deviceActions!.lockScreen();
+    return _toolResult(
+      ok: res.ok,
+      reason: res.message,
+      extra: {
+        if (res.needsPermission) 'needs_permission': true,
+      },
+    );
   }
 
   /// Streams real SSE response tokens as they arrive from Gemini, running tools in parallel.
@@ -2155,6 +2274,7 @@ Rules:
       bool emailSetupNeeded = false;
       bool calendarPermissionNeeded = false;
       bool calendarPermanentlyDenied = false;
+      bool deviceActionSetupNeeded = false;
       bool anyWriteSucceeded = false;
       String? lastWriteFailureReason;
       Map<String, dynamic>? createdCalendarEvent;
@@ -2345,6 +2465,9 @@ Rules:
               actLabel = calendarPermanentlyDenied
                   ? 'Open Settings'
                   : 'Allow Calendar';
+            } else if (deviceActionSetupNeeded) {
+              actType = 'open_device_actions';
+              actLabel = 'Enable Screen Lock';
             }
             yield AgentStreamEvent.done(AgentResponse(
               reply: finalReply,
@@ -2399,6 +2522,9 @@ Rules:
             if (result['permanently_denied'] == true) {
               calendarPermanentlyDenied = true;
             }
+          }
+          if (fnName == 'lock_screen' && result['needs_permission'] == true) {
+            deviceActionSetupNeeded = true;
           }
           if (fnName == 'create_calendar_event' && result['ok'] == true) {
             createdCalendarEvent = Map<String, dynamic>.from(result);
@@ -2938,9 +3064,15 @@ Rules:
         final lockRes = await onLockScreenIntent!();
         if (lockRes != null) return lockRes;
       }
+      if (_deviceActions != null) {
+        return executeLockScreenIntent();
+      }
       return AgentResponse(
-        reply: 'Screen lock is not enabled in Settings yet.',
+        reply:
+            'Screen lock permission is off. Turn it on in Settings -> Device actions.',
         toolCalls: ['lock_screen'],
+        actionType: 'open_device_actions',
+        actionLabel: 'Enable Screen Lock',
       );
     }
 

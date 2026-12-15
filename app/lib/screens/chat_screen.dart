@@ -10,6 +10,7 @@ import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
 import '../services/calendar_service.dart';
 import '../services/voice_service.dart';
+import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/api_key_setup_cards.dart';
 import '../widgets/chat_bubble.dart';
@@ -21,6 +22,7 @@ import '../widgets/typing_dots.dart';
 import '../widgets/voice_orb_widget.dart';
 import 'chat_history_screen.dart';
 import 'iky_live_screen.dart';
+import 'settings_sub_screens.dart';
 
 class ChatScreen extends StatefulWidget {
   final Function(int tabIndex, {bool openCreateTask})? onNavigateTab;
@@ -673,6 +675,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                     await _handleCalendarPermissionAction(
                                       context,
                                     );
+                                  } else if (actionType ==
+                                      'open_device_actions') {
+                                    Navigator.of(context).push(
+                                      IkyRoute.push(
+                                        context,
+                                        const DeviceActionsSettingsScreen(),
+                                      ),
+                                    );
                                   }
                                 },
                                 onSpeak: () {
@@ -945,9 +955,12 @@ class _ChatScreenState extends State<ChatScreen> {
                         ? () => _sendPrompt()
                         : () async {
                             _cancelAutoSendCountdown();
+                            final wakeWord = context.read<WakeWordService?>();
                             if (voiceService.isListening) {
                               await voiceService.stopListening();
+                              unawaited(wakeWord?.resumeAfterSpeech() ?? Future<void>.value());
                             } else {
+                              await wakeWord?.pauseForActiveSpeech();
                               final perm = await voiceService.startListening(
                                 initialText: _textController.text,
                                 autoStopOnSilence: false,
@@ -964,6 +977,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                       TextSelection.collapsed(
                                     offset: spokenText.length,
                                   );
+                                  unawaited(wakeWord?.resumeAfterSpeech() ?? Future<void>.value());
                                   if (voiceService.autoSendVoiceTranscript &&
                                       spokenText.trim().isNotEmpty) {
                                     _startAutoSendCountdown(spokenText);
@@ -972,6 +986,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               );
                               if (perm != MicAccessStatus.granted &&
                                   context.mounted) {
+                                unawaited(wakeWord?.resumeAfterSpeech() ?? Future<void>.value());
                                 await _showMicPermissionDialog(
                                   context,
                                   perm,

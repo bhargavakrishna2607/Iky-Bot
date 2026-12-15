@@ -28,6 +28,7 @@ class ApiKeyVerifyResult {
 enum SecretKeyType {
   geminiApiKey,
   elevenLabsApiKey,
+  picovoiceAccessKey,
   gmailAddress,
   gmailAppPassword,
   calendarIcalUrl,
@@ -56,6 +57,7 @@ class SecretStoreService extends ChangeNotifier {
 
   static const String kGeminiApiKey = 'iky_secret_gemini_api_key';
   static const String kElevenLabsApiKey = 'iky_secret_elevenlabs_api_key';
+  static const String kPicovoiceAccessKey = 'iky_secret_picovoice_access_key';
   static const String kGmailAddress = 'iky_secret_gmail_address';
   static const String kGmailAppPassword = 'iky_secret_gmail_app_password';
   static const String kImapHost = 'iky_secret_imap_host';
@@ -161,6 +163,12 @@ class SecretStoreService extends ChangeNotifier {
       case SecretKeyType.googleAccessToken:
         return (
           storageKey: kGoogleAccessToken,
+          compileDefault: '',
+          stripSpaces: false,
+        );
+      case SecretKeyType.picovoiceAccessKey:
+        return (
+          storageKey: kPicovoiceAccessKey,
           compileDefault: '',
           stripSpaces: false,
         );
@@ -337,6 +345,9 @@ class SecretStoreService extends ChangeNotifier {
 
   bool get hasGemini => hasProxy || effectiveGeminiKey.isNotEmpty;
   bool get hasElevenLabs => hasProxy || effectiveElevenKey.isNotEmpty;
+  String get picovoiceAccessKey => _getSecure(kPicovoiceAccessKey, '');
+  bool get hasPicovoiceKey => picovoiceAccessKey.isNotEmpty;
+  String get maskedPicovoiceKey => maskKey(picovoiceAccessKey);
   bool get hasGoogleAuth => googleEmail.isNotEmpty;
   bool get hasGoogleToken =>
       googleEmail.isNotEmpty && googleAccessToken.isNotEmpty;
@@ -594,6 +605,21 @@ class SecretStoreService extends ChangeNotifier {
   Future<void> saveElevenLabsApiKey(String key) async {
     final clean = cleanSecretInput(key);
     await _writeKey(kElevenLabsApiKey, clean);
+    notifyListeners();
+  }
+
+  Future<void> savePicovoiceAccessKey(String key) async {
+    final clean = cleanSecretInput(key);
+    await _writeKey(kPicovoiceAccessKey, clean);
+    notifyListeners();
+  }
+
+  Future<void> removePicovoiceAccessKey({String reason = 'user_confirmed'}) async {
+    await _writeKey(kPicovoiceAccessKey, '');
+    DiagnosticLogService.instance.log(
+      'Security',
+      'Removed Picovoice AccessKey (reason: $reason)',
+    );
     notifyListeners();
   }
 

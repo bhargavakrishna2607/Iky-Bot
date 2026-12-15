@@ -12,6 +12,7 @@ import 'services/app_updater_service.dart';
 import 'services/background_worker.dart';
 import 'services/briefing_service.dart';
 import 'services/calendar_service.dart';
+import 'services/device_action_service.dart';
 import 'services/diagnostic_log_service.dart';
 import 'services/email_service.dart';
 import 'services/gemini_agent_service.dart';
@@ -21,6 +22,7 @@ import 'services/local_notification_service.dart';
 import 'services/memory_service.dart';
 import 'services/secret_store_service.dart';
 import 'services/voice_service.dart';
+import 'services/wake_word_service.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'utils/perf_probe.dart';
@@ -48,6 +50,8 @@ void main() {
       BriefingService(dbService, emailService, calendarService);
   final voiceService = VoiceService(secretStore);
   final memoryService = MemoryService(db: dbService, secrets: secretStore);
+  final deviceActionService = DeviceActionService();
+  final wakeWordService = WakeWordService(secretStore);
 
   void showSnackHint(String msg) {
     ikyMessengerKey.currentState?.showSnackBar(
@@ -71,6 +75,7 @@ void main() {
     notifications: localNotificationService,
     voice: voiceService,
     briefing: briefingService,
+    deviceActions: deviceActionService,
   );
 
   final settingsProvider = SettingsProvider(
@@ -146,6 +151,7 @@ void main() {
       DiagnosticLogService.instance.initialize(),
       secretStore.initialize(),
       settingsProvider.initialize(),
+      deviceActionService.initialize(),
     ]).timeout(const Duration(seconds: 6));
 
     await dbService.initialize().timeout(const Duration(seconds: 6));
@@ -188,6 +194,7 @@ void main() {
       unawaited(agentService.prewarmTls());
       unawaited(voiceService.prewarmTls());
       unawaited(emailService.prewarmCache());
+      unawaited(wakeWordService.initialize());
       if (secretStore.hasGoogleAuth) {
         unawaited(googleAuthService.restoreSessionSilently());
       }
@@ -212,6 +219,8 @@ void main() {
         Provider.value(value: briefingService),
         Provider.value(value: memoryService),
         ChangeNotifierProvider.value(value: voiceService),
+        ChangeNotifierProvider.value(value: deviceActionService),
+        ChangeNotifierProvider.value(value: wakeWordService),
         ChangeNotifierProvider.value(value: localNotificationService),
         ChangeNotifierProvider.value(value: settingsProvider),
         ChangeNotifierProvider.value(value: taskProvider),

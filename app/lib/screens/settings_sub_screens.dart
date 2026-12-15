@@ -12,11 +12,13 @@ import '../providers/task_provider.dart';
 import '../services/alarm_audio_service.dart';
 import '../services/app_updater_service.dart';
 import '../services/calendar_service.dart';
+import '../services/device_action_service.dart';
 import '../services/diagnostic_log_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
+import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/latency_tracker.dart';
 import '../utils/startup_trace.dart';
@@ -2667,6 +2669,7 @@ class PrivacySettingsScreen extends StatelessWidget {
                 '• Short snippets of your saved memories are sent with your question so Iky answers personally; all memories stay on this phone.\n'
                 '• Reply text is sent to ElevenLabs only if you add a voice key.\n'
                 '• Email and calendar data are read on the phone and only sent to Gemini when you ask about them.\n'
+                '• Optional "Hey Iky" wake word audio stays 100% on-device; nothing is recorded or sent until you trigger it.\n'
                 '• No Iky server, no analytics, and no ads.',
                 style: TextStyle(
                   fontSize: 14,
@@ -2897,6 +2900,9 @@ class PrivacySettingsScreen extends StatelessWidget {
                               ),
                             );
                             if (confirm == true && context.mounted) {
+                              await context
+                                  .read<WakeWordService?>()
+                                  ?.wipeForDataReset();
                               await settings.deleteAllUserData();
                               if (context.mounted) {
                                 Navigator.of(context)
@@ -3331,6 +3337,497 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                           ),
                           child: const Text('View Releases on GitHub'),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. DEVICE ACTIONS SUB-SCREEN (Lock screen + uninstall guidance)
+// ---------------------------------------------------------------------------
+class DeviceActionsSettingsScreen extends StatelessWidget {
+  const DeviceActionsSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = IkyPalette.of(context);
+    final actions = context.watch<DeviceActionService>();
+
+    return Scaffold(
+      backgroundColor: pal.bg,
+      body: CustomScrollView(
+        key: const PageStorageKey<String>('settings_device_actions_scroll'),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          ikyLargeSliverAppBar(pal: pal, title: 'Device actions'),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.phonelink_lock_rounded,
+                            color: actions.deviceAdminActive
+                                ? AppColors.statusActive
+                                : pal.textSecondary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Lock phone screen',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  actions.deviceAdminActive
+                                      ? 'Active — say "lock the screen" anytime'
+                                      : 'Permission needed to lock screen',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: actions.deviceAdminActive
+                                        ? AppColors.statusActive
+                                        : pal.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (!actions.deviceAdminActive)
+                            ElevatedButton.icon(
+                              onPressed: actions.requestPermission,
+                              icon: const Icon(Icons.verified_user_outlined, size: 18),
+                              label: const Text('Enable Screen Lock'),
+                            )
+                          else ...[
+                            ElevatedButton.icon(
+                              onPressed: () async {
+                                final res = await actions.lockScreen();
+                                if (!res.ok && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(res.message)),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.lock_rounded, size: 18),
+                              label: const Text('Test Lock Now'),
+                            ),
+                            OutlinedButton(
+                              onPressed: actions.deactivatePermission,
+                              child: const Text('Turn Off Admin'),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Divider(color: pal.border, height: 18),
+                      Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Ask before locking',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Show a confirmation card instead of locking right away',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          value: actions.askBeforeLocking,
+                          onChanged: actions.setAskBeforeLocking,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'How to uninstall later',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Android requires deactivating Device Admin before uninstalling Iky. Tap "Turn Off Admin" above, or open Android Settings -> Security -> Device admin apps and turn off Iky first.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 9. WAKE WORD SUB-SCREEN ("Hey Iky" optional offline wake word)
+// ---------------------------------------------------------------------------
+class WakeWordSettingsScreen extends StatefulWidget {
+  const WakeWordSettingsScreen({super.key});
+
+  @override
+  State<WakeWordSettingsScreen> createState() => _WakeWordSettingsScreenState();
+}
+
+class _WakeWordSettingsScreenState extends State<WakeWordSettingsScreen> {
+  final TextEditingController _keyController = TextEditingController();
+  bool _obscure = true;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveKey() async {
+    final clean = _keyController.text.trim();
+    if (clean.isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      await context.read<SecretStoreService>().savePicovoiceAccessKey(clean);
+      _keyController.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Picovoice AccessKey saved')),
+        );
+      }
+      if (mounted) {
+        final wake = context.read<WakeWordService>();
+        if (wake.enabled) {
+          await wake.startListeningIfConfigured();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Color _statusColor(IkyPalette pal, WakeWordStatus status) {
+    switch (status) {
+      case WakeWordStatus.listening:
+        return AppColors.statusActive;
+      case WakeWordStatus.pausedForSpeech:
+        return AppColors.pastelPurple;
+      case WakeWordStatus.needsKey:
+      case WakeWordStatus.needsRestart:
+        return AppColors.statusPaused;
+      case WakeWordStatus.stoppedByAndroid:
+      case WakeWordStatus.error:
+        return AppColors.danger;
+      case WakeWordStatus.off:
+        return pal.textSecondary;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = IkyPalette.of(context);
+    final wake = context.watch<WakeWordService>();
+    final secrets = context.watch<SecretStoreService>();
+    final sColor = _statusColor(pal, wake.status);
+
+    return Scaffold(
+      backgroundColor: pal.bg,
+      body: CustomScrollView(
+        key: const PageStorageKey<String>('settings_wake_word_scroll'),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          ikyLargeSliverAppBar(pal: pal, title: 'Hey Iky wake word'),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Listen for "Hey Iky"',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Off by default · Opens Iky Live hands-free',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          value: wake.enabled,
+                          onChanged: (v) async {
+                            final res = await wake.setEnabled(v);
+                            if (!res.ok && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(res.message)),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: sColor.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: sColor.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          'Status: ${wake.statusLabel}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: sColor,
+                          ),
+                        ),
+                      ),
+                      if (wake.lastError != null &&
+                          wake.lastError!.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          wake.lastError!,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                      ],
+                      if (wake.status == WakeWordStatus.stoppedByAndroid ||
+                          wake.status == WakeWordStatus.needsRestart) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: wake.startListeningIfConfigured,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: const Text('Restart Wake Word'),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Text(
+                        'Audio stays on-device. Nothing is recorded or sent unless the wake word triggers Iky Live.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Setup (Picovoice)',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '1. Sign in at console.picovoice.ai and copy your free AccessKey.\n'
+                        '2. Under Porcupine Wake Word, train "Hey Iky" for Android and download the .ppn file.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () => launchUrl(
+                          Uri.parse('https://console.picovoice.ai/'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                        label: const Text('Open Picovoice Console'),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        secrets.hasPicovoiceKey
+                            ? 'AccessKey saved (${secrets.maskedPicovoiceKey})'
+                            : 'Picovoice AccessKey',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _keyController,
+                        obscureText: _obscure,
+                        decoration: InputDecoration(
+                          hintText: 'Paste Picovoice AccessKey',
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscure
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () =>
+                                setState(() => _obscure = !_obscure),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ElevatedButton(
+                            onPressed: _saving ? null : _saveKey,
+                            child: Text(_saving ? 'Saving...' : 'Save Key'),
+                          ),
+                          if (secrets.hasPicovoiceKey)
+                            OutlinedButton(
+                              onPressed: () async {
+                                await secrets.removePicovoiceAccessKey();
+                                await wake.setEnabled(false);
+                              },
+                              child: const Text('Remove Key'),
+                            ),
+                        ],
+                      ),
+                      Divider(color: pal.border, height: 22),
+                      Text(
+                        wake.hasKeywordFile
+                            ? 'Keyword file: ${wake.keywordName}'
+                            : 'No .ppn file selected yet',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final res = await wake.pickKeywordFile();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(res.message)),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.folder_open_rounded, size: 18),
+                        label: const Text('Choose .ppn file'),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Detection sensitivity (${(wake.sensitivity * 100).round()}%)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      Slider(
+                        value: wake.sensitivity,
+                        min: 0.2,
+                        max: 0.9,
+                        divisions: 7,
+                        onChanged: (v) => wake.setSensitivity(v),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Battery & OEM reliability',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'While active, Android shows a persistent notification so the system does not kill background listening. Allow unrestricted battery usage in Android App Info for reliable wake detection.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => openAppSettings(),
+                        icon: const Icon(Icons.battery_saver_rounded, size: 18),
+                        label: const Text('Battery & App Settings'),
                       ),
                     ],
                   ),

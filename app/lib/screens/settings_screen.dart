@@ -3,8 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../providers/settings_provider.dart';
 import '../services/app_updater_service.dart';
+import '../services/device_action_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
+import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
@@ -143,6 +145,12 @@ class SettingsScreen extends StatelessWidget {
         context.select<SettingsProvider, bool>((s) => s.emailConnected);
     final calConnected =
         context.select<SettingsProvider, bool>((s) => s.calendarConnected);
+    final lockActive = context.select<DeviceActionService?, bool>(
+      (d) => d?.deviceAdminActive ?? false,
+    );
+    final wakeStatus = context.select<WakeWordService?, String>(
+      (w) => w?.statusLabel ?? 'Off',
+    );
     final updater = context.watch<AppUpdaterService?>();
 
     final connCount = [hasGemini, hasVoiceKey, emailConnected, calConnected]
@@ -218,6 +226,28 @@ class SettingsScreen extends StatelessWidget {
                   title: 'Notifications & Reminders',
                   subtitle: 'Permissions & 1-min reminder test',
                   destination: (_) => const NotificationsSettingsScreen(),
+                ),
+                _hubRow(
+                  context: context,
+                  pal: pal,
+                  icon: Icons.phonelink_lock_rounded,
+                  iconBg: pal.purpleTint,
+                  iconColor: pal.textPrimary,
+                  title: 'Device actions',
+                  subtitle: lockActive
+                      ? 'Screen lock enabled · Uninstall help'
+                      : 'Screen lock permission · Off',
+                  destination: (_) => const DeviceActionsSettingsScreen(),
+                ),
+                _hubRow(
+                  context: context,
+                  pal: pal,
+                  icon: Icons.hearing_rounded,
+                  iconBg: pal.tealTint,
+                  iconColor: pal.textPrimary,
+                  title: 'Hey Iky wake word',
+                  subtitle: 'Optional hands-free wake · $wakeStatus',
+                  destination: (_) => const WakeWordSettingsScreen(),
                 ),
                 const SizedBox(height: 14),
                 settingsSectionTitle(pal, 'Preferences & Safety'),

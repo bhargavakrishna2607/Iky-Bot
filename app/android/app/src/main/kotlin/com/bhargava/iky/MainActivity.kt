@@ -1,7 +1,9 @@
 package com.bhargava.iky
 
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.CalendarContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.content.FileProvider
@@ -21,6 +24,14 @@ import java.io.File
 import java.util.TimeZone
 
 class MainActivity : FlutterFragmentActivity() {
+    companion object {
+        private const val REQ_DEVICE_ADMIN = 9101
+        private const val REQ_PICK_PPN = 9102
+    }
+
+    private var pendingAdminResult: MethodChannel.Result? = null
+    private var pendingPpnResult: MethodChannel.Result? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -364,8 +375,144 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(false)
                         }
                     }
+                    "isDeviceAdminActive" -> {
+                        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                        val admin = ComponentName(this, IkyDeviceAdminReceiver::class.java)
+                        result.success(dpm.isAdminActive(admin))
+                    }
+                    "requestDeviceAdmin" -> {
+                        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                        val admin = ComponentName(this, IkyDeviceAdminReceiver::class.java)
+                        if (dpm.isAdminActive(admin)) {
+                            result.success(true)
+                        } else {
+                            pendingAdminResult?.success(false)
+                            pendingAdminResult = result
+                            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                                putExtra(
+                                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                    "Allow Iky to lock your phone screen when you say \"lock the screen\"."
+                                )
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_DEVICE_ADMIN)
+                        }
+                    }
+                    "deactivateDeviceAdmin" -> {
+                        try {
+                            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                            val admin = ComponentName(this, IkyDeviceAdminReceiver::class.java)
+                            if (dpm.isAdminActive(admin)) {
+                                dpm.removeActiveAdmin(admin)
+                            }
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "lockScreenNow" -> {
+                        try {
+                            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                            val admin = ComponentName(this, IkyDeviceAdminReceiver::class.java)
+                            if (!dpm.isAdminActive(admin)) {
+                                result.success(mapOf(
+                                    "ok" to false,
+                                    "reason" to "device_admin_inactive"
+                                ))
+                            } else {
+                                dpm.lockNow()
+                                result.success(mapOf("ok" to true))
+                            }
+                        } catch (e: SecurityException) {
+                            result.success(mapOf(
+                                "ok" to false,
+                                "reason" to "permission_denied"
+                            ))
+                        } catch (e: Throwable) {
+                            result.success(mapOf(
+                                "ok" to false,
+                                "reason" to (e.message ?: "lock_failed")
+                            ))
+                        }
+                    }
+                    "pickWakeWordFile" -> {
+                        pendingPpnResult?.success(null)
+                        pendingPpnResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_PPN)
+                    }
+                    "startWakeWordForeground" -> {
+                        try {
+                            WakeWordForegroundService.start(this)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "stopWakeWordForeground" -> {
+                        try {
+                            WakeWordForegroundService.stop(this, userInitiated = true)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    "getWakeWordNativeStatus" -> {
+                        result.success(mapOf(
+                            "running" to WakeWordForegroundService.isRunning,
+                            "stoppedBySystem" to WakeWordForegroundService.wasStoppedBySystem(this)
+                        ))
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_DEVICE_ADMIN) {
+            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            val admin = ComponentName(this, IkyDeviceAdminReceiver::class.java)
+            pendingAdminResult?.success(dpm.isAdminActive(admin))
+            pendingAdminResult = null
+            return
+        }
+        if (requestCode == REQ_PICK_PPN) {
+            val res = pendingPpnResult
+            pendingPpnResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                res?.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                var displayName = "hey_iky.ppn"
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && c.moveToFirst()) {
+                        displayName = c.getString(nameIdx) ?: displayName
+                    }
+                }
+                if (!displayName.lowercase().endsWith(".ppn")) {
+                    res?.success(mapOf("ok" to false, "reason" to "Please select a Picovoice .ppn keyword file."))
+                    return
+                }
+                val dir = File(filesDir, "wake_word").apply { mkdirs() }
+                val dest = File(dir, displayName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                res?.success(mapOf("ok" to true, "path" to dest.absolutePath, "name" to displayName))
+            } catch (e: Throwable) {
+                res?.success(mapOf("ok" to false, "reason" to "Could not read selected file."))
+            }
+        }
     }
 }

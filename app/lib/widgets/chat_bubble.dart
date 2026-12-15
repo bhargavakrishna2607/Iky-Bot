@@ -581,6 +581,8 @@ class ChatBubble extends StatelessWidget {
       case 'open_calendar_permission':
       case 'open_app_settings':
         return Icons.calendar_today_rounded;
+      case 'open_device_actions':
+        return Icons.phonelink_lock_rounded;
       default:
         return Icons.mail_outline_rounded;
     }

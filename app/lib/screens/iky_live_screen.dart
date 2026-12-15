@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/chat_provider.dart';
 import '../services/voice_service.dart';
+import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/pressable.dart';
 
@@ -45,6 +46,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
   VoiceService? _voiceService;
   bool _wasSpeaking = false;
   int _turnCounter = 0;
+  WakeWordService? _wakeWordService;
 
   @override
   void initState() {
@@ -55,6 +57,8 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
     )..repeat();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      _wakeWordService = context.read<WakeWordService?>();
+      unawaited(_wakeWordService?.pauseForActiveSpeech() ?? Future<void>.value());
       _voiceService = context.read<VoiceService>();
       _voiceService?.addListener(_onVoiceChanged);
       final chat = context.read<ChatProvider>();
@@ -93,6 +97,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
     _voiceService?.removeListener(_onVoiceChanged);
     unawaited(_voiceService?.cancelListening() ?? Future<void>.value());
     unawaited(_voiceService?.stopSpeaking() ?? Future<void>.value());
+    unawaited(_wakeWordService?.resumeAfterSpeech() ?? Future<void>.value());
     _pulseCtrl.dispose();
     super.dispose();
   }

@@ -10,11 +10,13 @@ import '../providers/task_provider.dart';
 import '../services/alarm_audio_service.dart';
 import '../services/app_updater_service.dart';
 import '../services/briefing_service.dart';
+import '../services/device_action_service.dart';
 import '../services/google_auth_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
+import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/perf_probe.dart';
 import '../widgets/iky_motion.dart';
@@ -70,6 +72,15 @@ class _MainNavigationState extends State<MainNavigation>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final notif = context.read<LocalNotificationService?>();
+      final wakeWord = context.read<WakeWordService?>();
+      if (wakeWord != null) {
+        wakeWord.onWakeWordTriggered = () {
+          if (!mounted) return;
+          Navigator.of(context).push(
+            IkyRoute.push(context, const IkyLiveScreen(autoStartListening: true)),
+          );
+        };
+      }
       if (notif != null) {
         if (notif.pendingOpenUpdate) {
           notif.clearPendingOpenUpdate();
@@ -194,8 +205,14 @@ class _MainNavigationState extends State<MainNavigation>
         );
         break;
       case 'open_device_actions':
+        Navigator.of(context).push(
+          IkyRoute.push(context, const DeviceActionsSettingsScreen()),
+        );
+        break;
       case 'open_wake_word':
-        _onTabSelected(3);
+        Navigator.of(context).push(
+          IkyRoute.push(context, const WakeWordSettingsScreen()),
+        );
         break;
     }
   }
@@ -246,6 +263,8 @@ class _MainNavigationState extends State<MainNavigation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       context.read<SettingsProvider>().refreshCalendarAccess();
+      unawaited(context.read<DeviceActionService?>()?.refreshStatus() ?? Future<void>.value());
+      unawaited(context.read<WakeWordService?>()?.refreshNativeStatus() ?? Future<void>.value());
       unawaited(_syncNativeReminderState(openChatIfRequested: true));
       unawaited(context.read<TaskProvider>().resyncReminderAudio());
       context.read<ChatProvider>().reloadActiveConversation();
