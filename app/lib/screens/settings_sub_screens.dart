@@ -4,6 +4,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'iky_live_screen.dart';
+
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
@@ -950,6 +952,135 @@ class VoiceSettingsScreen extends StatelessWidget {
                           ),
                         ),
                       ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Microphone & Dictation',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Pause before finishing (silence wait)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SegmentedButton<double>(
+                        segments: const [
+                          ButtonSegment<double>(value: 1.5, label: Text('1.5s')),
+                          ButtonSegment<double>(value: 3.0, label: Text('3s')),
+                          ButtonSegment<double>(value: 5.0, label: Text('5s')),
+                        ],
+                        selected: {voice.micSilenceSeconds},
+                        onSelectionChanged: (sel) {
+                          if (sel.isNotEmpty) {
+                            voice.setMicSilenceSeconds(sel.first);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Speech language',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment<String>(
+                            value: 'en_IN',
+                            label: Text('English (India)'),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'en_US',
+                            label: Text('English (US)'),
+                          ),
+                        ],
+                        selected: {voice.micLocaleId},
+                        onSelectionChanged: (sel) {
+                          if (sel.isNotEmpty) {
+                            voice.setMicLocaleId(sel.first);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Auto-send when I finish',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Wait 2 seconds with a Cancel option before sending voice text',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          value: voice.autoSendVoiceTranscript,
+                          onChanged: voice.setAutoSendVoiceTranscript,
+                        ),
+                      ),
+                      Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Auto-listen in Iky Live',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Keep hands-free listening active after each reply',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          value: voice.liveAutoListenAfterReply,
+                          onChanged: voice.setLiveAutoListenAfterReply,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const IkyLiveScreen(),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.graphic_eq_rounded),
+                          label: const Text('Start Iky Live'),
+                        ),
+                      ),
                     ],
                   ),
                 ),

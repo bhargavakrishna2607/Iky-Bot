@@ -8,12 +8,15 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../utils/latency_tracker.dart';
 import '../utils/time_formatter.dart';
 import 'diagnostic_log_service.dart';
 import 'secret_store_service.dart';
+
+enum MicAccessStatus { granted, denied, permanentlyDenied, unavailable }
 
 class VoiceProfile {
   final String id;
@@ -34,6 +37,12 @@ class VoiceService extends ChangeNotifier {
   static const String outputFormat = 'mp3_44100_128';
   static const int maxSpeechChars = 420;
   static const int shortSpeechMaxChars = 320;
+  static const Duration maxListenSessionDuration = Duration(seconds: 120);
+  static const List<double> silenceOptionsSeconds = [1.5, 3.0, 5.0];
+  static const Map<String, String> micLocaleLabels = {
+    'en_IN': 'English (India)',
+    'en_US': 'English (US)',
+  };
   static const MethodChannel _systemChannel = MethodChannel('iky/system');
 
   static const String aliceVoiceId = SecretStoreService.aliceElevenLabsVoiceId;
@@ -72,6 +81,43 @@ class VoiceService extends ChangeNotifier {
   bool _shortSummaryMode = true;
   String _lastWords = '';
   String _selectedVoiceId = aliceVoiceId;
+  double _micSilenceSeconds = 3.0;
+  String _micLocaleId = 'en_IN';
+  bool _autoSendVoiceTranscript = false;
+  bool _liveAutoListenAfterReply = true;
+  double _soundLevel = 0.0;
+  MicAccessStatus _micAccessStatus = MicAccessStatus.granted;
+  String? _micErrorMessage;
+
+  // Continuous accumulating STT session state
+  String _accumulatedTranscript = '';
+  String _currentSegmentWords = '';
+  bool _userRequestedStop = false;
+  bool _restartingRecognizer = false;
+  bool _activeAutoStopOnSilence = false;
+  bool _finalDeliveredForSession = false;
+  int _listenSessionId = 0;
+  DateTime? _listenStartedAt;
+  Timer? _silenceTimer;
+  Timer? _maxDurationTimer;
+  void Function(String text)? _activeOnFinalResult;
+  void Function(String partial)? _activeOnPartialResult;
+
+  @visibleForTesting
+  Future<bool> Function()? micPermissionOverride;
+  @visibleForTesting
+  Future<bool> Function({
+    required void Function(String status) onStatus,
+    required void Function(String error) onError,
+  })? sttInitOverride;
+  @visibleForTesting
+  Future<void> Function({
+    required void Function(String words, bool isFinal) onResult,
+    void Function(double level)? onSoundLevel,
+    String? localeId,
+  })? sttListenOverride;
+  @visibleForTesting
+  Future<void> Function()? sttStopOverride;
   int? _lastHttpStatus;
   int? _lastAudioTimeMs;
   String? _unavailableMessage;
@@ -93,6 +139,13 @@ class VoiceService extends ChangeNotifier {
   bool get isListening => _isListening;
   bool get readUpdatesAloud => _readUpdatesAloud;
   bool get shortSummaryMode => _shortSummaryMode;
+  double get micSilenceSeconds => _micSilenceSeconds;
+  String get micLocaleId => _micLocaleId;
+  bool get autoSendVoiceTranscript => _autoSendVoiceTranscript;
+  bool get liveAutoListenAfterReply => _liveAutoListenAfterReply;
+  double get soundLevel => _soundLevel;
+  MicAccessStatus get micAccessStatus => _micAccessStatus;
+  String? get micErrorMessage => _micErrorMessage;
   String get lastWords => _lastWords;
   String get selectedVoiceId => _selectedVoiceId;
   VoiceProfile get selectedVoiceProfile => curatedVoices.firstWhere(
@@ -259,6 +312,18 @@ class VoiceService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _readUpdatesAloud = prefs.getBool('iky_read_updates_aloud') ?? true;
       _shortSummaryMode = prefs.getBool('iky_spoken_short_summary') ?? true;
+      final savedSilence = prefs.getDouble('iky_mic_silence_sec');
+      if (savedSilence != null && silenceOptionsSeconds.contains(savedSilence)) {
+        _micSilenceSeconds = savedSilence;
+      }
+      final savedLocale = prefs.getString('iky_mic_locale_id');
+      if (savedLocale != null && micLocaleLabels.containsKey(savedLocale)) {
+        _micLocaleId = savedLocale;
+      }
+      _autoSendVoiceTranscript =
+          prefs.getBool('iky_auto_send_voice') ?? false;
+      _liveAutoListenAfterReply =
+          prefs.getBool('iky_live_auto_listen') ?? true;
       await prefs.remove('iky_custom_voice_locked');
       await prefs.remove('iky_custom_voice_notice_shown');
       final savedId = prefs.getString('iky_selected_voice_id');
@@ -895,6 +960,48 @@ class VoiceService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> setMicSilenceSeconds(double seconds) async {
+    if (!silenceOptionsSeconds.contains(seconds)) return;
+    _micSilenceSeconds = seconds;
+    notifyListeners();
+    if (_skipPlatformInit) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('iky_mic_silence_sec', seconds);
+    } catch (_) {}
+  }
+
+  Future<void> setMicLocaleId(String localeId) async {
+    if (!micLocaleLabels.containsKey(localeId)) return;
+    _micLocaleId = localeId;
+    notifyListeners();
+    if (_skipPlatformInit) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('iky_mic_locale_id', localeId);
+    } catch (_) {}
+  }
+
+  Future<void> setAutoSendVoiceTranscript(bool value) async {
+    _autoSendVoiceTranscript = value;
+    notifyListeners();
+    if (_skipPlatformInit) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('iky_auto_send_voice', value);
+    } catch (_) {}
+  }
+
+  Future<void> setLiveAutoListenAfterReply(bool value) async {
+    _liveAutoListenAfterReply = value;
+    notifyListeners();
+    if (_skipPlatformInit) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('iky_live_auto_listen', value);
+    } catch (_) {}
+  }
+
   Future<void> selectVoice(String voiceId) async {
     if (!curatedVoices.any((v) => v.id == voiceId)) return;
     _selectedVoiceId = voiceId;
@@ -914,51 +1021,277 @@ class VoiceService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> startListening({
+  static String mergeTranscriptSegments(
+    String accumulated,
+    String currentSegment,
+  ) {
+    final base = accumulated.trim();
+    final seg = currentSegment.trim();
+    if (base.isEmpty) return seg;
+    if (seg.isEmpty) return base;
+    if (base == seg || base.endsWith(seg)) return base;
+    return '$base $seg';
+  }
+
+  Future<MicAccessStatus> checkAndRequestMicPermission() async {
+    if (micPermissionOverride != null) {
+      final granted = await micPermissionOverride!();
+      _micAccessStatus =
+          granted ? MicAccessStatus.granted : MicAccessStatus.denied;
+      notifyListeners();
+      return _micAccessStatus;
+    }
+    if (_skipPlatformInit || kIsWeb) {
+      _micAccessStatus = MicAccessStatus.granted;
+      return _micAccessStatus;
+    }
+    try {
+      var status = await Permission.microphone.status;
+      if (!status.isGranted && !status.isPermanentlyDenied) {
+        status = await Permission.microphone.request();
+      }
+      if (status.isGranted) {
+        _micAccessStatus = MicAccessStatus.granted;
+      } else if (status.isPermanentlyDenied || status.isRestricted) {
+        _micAccessStatus = MicAccessStatus.permanentlyDenied;
+      } else {
+        _micAccessStatus = MicAccessStatus.denied;
+      }
+      notifyListeners();
+      return _micAccessStatus;
+    } catch (_) {
+      _micAccessStatus = MicAccessStatus.unavailable;
+      notifyListeners();
+      return _micAccessStatus;
+    }
+  }
+
+  Future<MicAccessStatus> startListening({
     required Function(String text) onFinalResult,
     Function(String partial)? onPartialResult,
+    bool autoStopOnSilence = false,
+    String initialText = '',
   }) async {
     await stopSpeaking();
-    if (_speech == null) return;
-    final available = await _speech!.initialize(
-      onStatus: (status) {
-        if (status == 'done' || status == 'notListening') {
-          _isListening = false;
-          notifyListeners();
+    _micErrorMessage = null;
+
+    final perm = await checkAndRequestMicPermission();
+    if (perm != MicAccessStatus.granted) {
+      _micErrorMessage = perm == MicAccessStatus.permanentlyDenied
+          ? 'Microphone permission is turned off in Android Settings.'
+          : 'Microphone access is required to listen.';
+      notifyListeners();
+      return perm;
+    }
+
+    if (_speech == null && sttInitOverride == null) {
+      _micAccessStatus = MicAccessStatus.unavailable;
+      _micErrorMessage = 'Speech recognition is unavailable on this device.';
+      notifyListeners();
+      return MicAccessStatus.unavailable;
+    }
+
+    final sessionId = ++_listenSessionId;
+    _silenceTimer?.cancel();
+    _maxDurationTimer?.cancel();
+    _userRequestedStop = false;
+    _restartingRecognizer = false;
+    _finalDeliveredForSession = false;
+    _activeAutoStopOnSilence = autoStopOnSilence;
+    _activeOnFinalResult = onFinalResult;
+    _activeOnPartialResult = onPartialResult;
+    _accumulatedTranscript = initialText.trim();
+    _currentSegmentWords = '';
+    _lastWords = _accumulatedTranscript;
+    _soundLevel = 0.0;
+    _listenStartedAt = DateTime.now();
+
+    void handleStatus(String status) {
+      if (sessionId != _listenSessionId || _userRequestedStop) return;
+      if (status == 'done' || status == 'notListening') {
+        _commitCurrentSegment();
+        final elapsed = _listenStartedAt != null
+            ? DateTime.now().difference(_listenStartedAt!)
+            : Duration.zero;
+        if (!_userRequestedStop &&
+            elapsed < maxListenSessionDuration &&
+            !_restartingRecognizer) {
+          _restartingRecognizer = true;
+          unawaited(
+            Future<void>.delayed(const Duration(milliseconds: 90)).then((_) {
+              _restartingRecognizer = false;
+              if (sessionId == _listenSessionId && !_userRequestedStop) {
+                return _startListenChunk(sessionId);
+              }
+            }),
+          );
         }
-      },
-      onError: (_) {
-        _isListening = false;
-        notifyListeners();
-      },
-    );
-    if (!available) return;
+      }
+    }
+
+    void handleError(String errorMsg) {
+      if (sessionId != _listenSessionId || _userRequestedStop) return;
+      final low = errorMsg.toLowerCase();
+      final isTransient = low.contains('timeout') ||
+          low.contains('no_match') ||
+          low.contains('speech_timeout');
+      _commitCurrentSegment();
+      if (isTransient) {
+        final elapsed = _listenStartedAt != null
+            ? DateTime.now().difference(_listenStartedAt!)
+            : Duration.zero;
+        if (elapsed < maxListenSessionDuration && !_restartingRecognizer) {
+          _restartingRecognizer = true;
+          unawaited(
+            Future<void>.delayed(const Duration(milliseconds: 120)).then((_) {
+              _restartingRecognizer = false;
+              if (sessionId == _listenSessionId && !_userRequestedStop) {
+                return _startListenChunk(sessionId);
+              }
+            }),
+          );
+        }
+        return;
+      }
+      _micErrorMessage = 'Microphone stopped unexpectedly.';
+      unawaited(finishListening(emitFinal: _accumulatedTranscript.isNotEmpty));
+    }
+
+    bool available = false;
+    if (sttInitOverride != null) {
+      available = await sttInitOverride!(
+        onStatus: handleStatus,
+        onError: handleError,
+      );
+    } else {
+      available = await _speech!.initialize(
+        onStatus: handleStatus,
+        onError: (err) => handleError(err.errorMsg),
+      );
+    }
+
+    if (!available) {
+      _micAccessStatus = MicAccessStatus.unavailable;
+      _micErrorMessage = 'Speech recognition could not start right now.';
+      _isListening = false;
+      notifyListeners();
+      return MicAccessStatus.unavailable;
+    }
 
     _isListening = true;
-    _lastWords = '';
     notifyListeners();
 
-    await _speech!.listen(
-      onResult: (result) {
-        _lastWords = result.recognizedWords;
-        onPartialResult?.call(_lastWords);
-        if (result.finalResult && _lastWords.trim().isNotEmpty) {
-          _isListening = false;
-          notifyListeners();
-          onFinalResult(_lastWords.trim());
-        }
-      },
-      listenFor: const Duration(seconds: 25),
-      pauseFor: const Duration(seconds: 3),
+    _maxDurationTimer = Timer(maxListenSessionDuration, () {
+      if (sessionId == _listenSessionId && !_userRequestedStop) {
+        unawaited(finishListening(emitFinal: true));
+      }
+    });
+
+    await _startListenChunk(sessionId);
+    return MicAccessStatus.granted;
+  }
+
+  void _commitCurrentSegment() {
+    if (_currentSegmentWords.trim().isEmpty) return;
+    _accumulatedTranscript =
+        mergeTranscriptSegments(_accumulatedTranscript, _currentSegmentWords);
+    _currentSegmentWords = '';
+    _lastWords = _accumulatedTranscript;
+  }
+
+  void _resetSilenceTimer(int sessionId) {
+    _silenceTimer?.cancel();
+    if (!_activeAutoStopOnSilence) return;
+    final waitMs = (_micSilenceSeconds * 1000).round();
+    _silenceTimer = Timer(Duration(milliseconds: waitMs), () {
+      if (sessionId == _listenSessionId && !_userRequestedStop) {
+        unawaited(finishListening(emitFinal: true));
+      }
+    });
+  }
+
+  Future<void> _startListenChunk(int sessionId) async {
+    if (sessionId != _listenSessionId || _userRequestedStop) return;
+
+    void onChunkResult(String words, bool isFinal) {
+      if (sessionId != _listenSessionId || _userRequestedStop) return;
+      _currentSegmentWords = words.trim();
+      final combined =
+          mergeTranscriptSegments(_accumulatedTranscript, _currentSegmentWords);
+      _lastWords = combined;
+      _activeOnPartialResult?.call(combined);
+      if (words.trim().isNotEmpty) {
+        _resetSilenceTimer(sessionId);
+      }
+      if (isFinal) {
+        _commitCurrentSegment();
+      }
+      notifyListeners();
+    }
+
+    void onSoundLevel(double level) {
+      if (sessionId != _listenSessionId || _userRequestedStop) return;
+      _soundLevel = level;
+      notifyListeners();
+    }
+
+    if (sttListenOverride != null) {
+      await sttListenOverride!(
+        onResult: onChunkResult,
+        onSoundLevel: onSoundLevel,
+        localeId: _micLocaleId,
+      );
+      return;
+    }
+
+    await _speech?.listen(
+      onResult: (result) =>
+          onChunkResult(result.recognizedWords, result.finalResult),
+      onSoundLevelChange: onSoundLevel,
+      listenOptions: stt.SpeechListenOptions(
+        listenMode: stt.ListenMode.dictation,
+        partialResults: true,
+        cancelOnError: false,
+        autoPunctuation: true,
+        listenFor: maxListenSessionDuration,
+        pauseFor: const Duration(seconds: 10),
+        localeId: _micLocaleId,
+      ),
     );
   }
 
-  Future<void> stopListening() async {
-    try {
-      await _speech?.stop();
-    } catch (_) {}
+  Future<void> finishListening({bool emitFinal = true}) async {
+    _userRequestedStop = true;
+    _silenceTimer?.cancel();
+    _maxDurationTimer?.cancel();
+    _commitCurrentSegment();
+    final finalText = _accumulatedTranscript.trim();
     _isListening = false;
+    _soundLevel = 0.0;
+    try {
+      if (sttStopOverride != null) {
+        await sttStopOverride!();
+      } else {
+        await _speech?.stop();
+      }
+    } catch (_) {}
     notifyListeners();
+    if (emitFinal &&
+        finalText.isNotEmpty &&
+        !_finalDeliveredForSession &&
+        _activeOnFinalResult != null) {
+      _finalDeliveredForSession = true;
+      _activeOnFinalResult!(finalText);
+    }
+  }
+
+  Future<void> stopListening() => finishListening(emitFinal: true);
+
+  Future<void> cancelListening() async {
+    _accumulatedTranscript = '';
+    _currentSegmentWords = '';
+    _lastWords = '';
+    await finishListening(emitFinal: false);
   }
 
   /// Background-isolate safe playback for cached reminder MP3s.
@@ -994,6 +1327,8 @@ class VoiceService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _silenceTimer?.cancel();
+    _maxDurationTimer?.cancel();
     _audioPlayer?.dispose();
     super.dispose();
   }

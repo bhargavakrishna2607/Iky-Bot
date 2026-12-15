@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
@@ -15,6 +18,7 @@ import '../widgets/pressable.dart';
 import '../widgets/typing_dots.dart';
 import '../widgets/voice_orb_widget.dart';
 import 'chat_history_screen.dart';
+import 'iky_live_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final Function(int tabIndex, {bool openCreateTask})? onNavigateTab;
@@ -32,6 +36,9 @@ class _ChatScreenState extends State<ChatScreen> {
   String _lastTailText = '';
   bool _hasDraftText = false;
   bool _showJumpToLatest = false;
+  int _autoSendCountdown = 0;
+  Timer? _autoSendTimer;
+  String _pendingVoiceSend = '';
 
   @override
   void initState() {
@@ -59,11 +66,88 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _autoSendTimer?.cancel();
     _textController.removeListener(_onTextChanged);
     _scrollController.removeListener(_onScrollChanged);
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _cancelAutoSendCountdown() {
+    _autoSendTimer?.cancel();
+    _autoSendTimer = null;
+    _pendingVoiceSend = '';
+    if (_autoSendCountdown != 0 && mounted) {
+      setState(() => _autoSendCountdown = 0);
+    }
+  }
+
+  void _startAutoSendCountdown(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    _autoSendTimer?.cancel();
+    setState(() {
+      _pendingVoiceSend = clean;
+      _autoSendCountdown = 2;
+    });
+    _autoSendTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_autoSendCountdown <= 1) {
+        t.cancel();
+        _autoSendTimer = null;
+        final toSend = _pendingVoiceSend;
+        _pendingVoiceSend = '';
+        setState(() => _autoSendCountdown = 0);
+        if (toSend.isNotEmpty) {
+          _textController.clear();
+          _sendPrompt(toSend);
+        }
+      } else {
+        setState(() => _autoSendCountdown--);
+      }
+    });
+  }
+
+  Future<void> _showMicPermissionDialog(
+    BuildContext context,
+    MicAccessStatus status,
+    String? msg,
+  ) async {
+    if (!context.mounted) return;
+    if (status == MicAccessStatus.permanentlyDenied) {
+      await showDialog<void>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Microphone permission needed'),
+          content: const Text(
+            'Android disabled microphone prompts for Iky. Open App Settings -> Permissions -> Microphone to turn it on.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(dCtx);
+                await openAppSettings();
+              },
+              child: const Text('Open Settings'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg ?? 'Microphone is unavailable right now.'),
+      ),
+    );
   }
 
   Future<void> _openAiSetupSheet(BuildContext context) async {
@@ -211,6 +295,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _sendPrompt([String? overrideText]) {
+    _cancelAutoSendCountdown();
     final text = overrideText ?? _textController.text;
     if (text.trim().isEmpty) return;
     context.read<ChatProvider>().sendMessage(text);
@@ -279,6 +364,16 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: Icon(Icons.graphic_eq_rounded, color: AppColors.pastelPurple),
+            tooltip: 'Iky Live',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const IkyLiveScreen()),
+              );
+            },
+          ),
           IconButton(
             icon: Icon(Icons.history_rounded, color: pal.textPrimary),
             tooltip: 'Chat history',
@@ -484,6 +579,51 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
 
+          if (_autoSendCountdown > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: pal.tealTint,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: AppColors.pastelTeal.withValues(alpha: 0.6),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.schedule_send_rounded,
+                      size: 15,
+                      color: pal.textPrimary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Sending in ${_autoSendCountdown}s...',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    TextButton(
+                      onPressed: _cancelAutoSendCountdown,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('Cancel'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
           // Slim speaking/listening pill placed cleanly above the composer (never covers content)
           if (voiceService.isSpeaking || voiceService.isListening)
             Padding(
@@ -584,24 +724,68 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   const SizedBox(width: 10),
+                  if (chatProvider.canStop && !_hasDraftText && !voiceService.isListening)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Pressable(
+                        onTap: () => chatProvider.cancelActiveRequest(),
+                        borderRadius: BorderRadius.circular(24),
+                        child: Tooltip(
+                          message: 'Stop generating',
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: const BoxDecoration(
+                              color: AppColors.danger,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.stop_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   Pressable(
+                    key: const Key('composer_mic_send_btn'),
                     onTap: _hasDraftText
-                        ? ((chatProvider.isLoading || chatProvider.isStreaming)
-                            ? null
-                            : () => _sendPrompt())
+                        ? () => _sendPrompt()
                         : () async {
+                            _cancelAutoSendCountdown();
                             if (voiceService.isListening) {
                               await voiceService.stopListening();
                             } else {
-                              await voiceService.startListening(
+                              final perm = await voiceService.startListening(
+                                initialText: _textController.text,
+                                autoStopOnSilence: false,
                                 onPartialResult: (partialText) {
                                   _textController.text = partialText;
+                                  _textController.selection =
+                                      TextSelection.collapsed(
+                                    offset: partialText.length,
+                                  );
                                 },
                                 onFinalResult: (spokenText) {
-                                  _textController.clear();
-                                  _sendPrompt(spokenText);
+                                  _textController.text = spokenText;
+                                  _textController.selection =
+                                      TextSelection.collapsed(
+                                    offset: spokenText.length,
+                                  );
+                                  if (voiceService.autoSendVoiceTranscript &&
+                                      spokenText.trim().isNotEmpty) {
+                                    _startAutoSendCountdown(spokenText);
+                                  }
                                 },
                               );
+                              if (perm != MicAccessStatus.granted &&
+                                  context.mounted) {
+                                await _showMicPermissionDialog(
+                                  context,
+                                  perm,
+                                  voiceService.micErrorMessage,
+                                );
+                              }
                             }
                           },
                     borderRadius: BorderRadius.circular(24),
