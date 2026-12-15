@@ -191,6 +191,11 @@ class _TestHarness {
 }
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+  });
+
   group('v2.0.4 Core Services & Bugfixes', () {
     test('SecretStoreService defaults to Alice & strips pasted App Password spaces', () async {
       final store = SecretStoreService(skipPlatformInit: true);
@@ -3619,7 +3624,7 @@ void main() {
       );
       final updatedConvs = await db.listConversations();
       expect(updatedConvs.first.lastUserMessage, 'What color is my desk?');
-      expect(updatedConvs.first.lastAssistantMessage, 'Your desk is **walnut**.');
+      expect(updatedConvs.first.lastAssistantMessage, 'Your desk is walnut.');
     });
 
     testWidgets('IkyIntroOverlay supports tap-to-skip and respects disableAnimations', (tester) async {

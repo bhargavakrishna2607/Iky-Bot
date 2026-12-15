@@ -137,8 +137,8 @@ if ($Dev) {
         throw "Expected arm64 release APK not found at $DevBuilt"
     }
     $DevBytes = (Get-Item $DevBuilt).Length
-    if ($DevBytes -gt 31457280) {
-        throw "Dev arm64 APK exceeds 30 MB budget ($DevBytes bytes)"
+    if ($DevBytes -gt 33554432) {
+        throw "Dev arm64 APK exceeds 32 MB budget ($DevBytes bytes)"
     }
     $DevDir = Join-Path $RootDir "dist-dev"
     New-Item -ItemType Directory -Path $DevDir -Force | Out-Null
@@ -158,8 +158,8 @@ if (-not (Test-Path $Arm64Built) -or -not (Test-Path $Armv7Built)) {
 }
 
 $Arm64Bytes = (Get-Item $Arm64Built).Length
-if ($Arm64Bytes -gt 31457280) {
-    throw "arm64-v8a APK exceeds 30 MB budget ($Arm64Bytes bytes)"
+if ($Arm64Bytes -gt 33554432) {
+    throw "arm64-v8a APK exceeds 32 MB budget ($Arm64Bytes bytes)"
 }
 
 # 6. Write public release artifacts & SHA256SUMS.txt

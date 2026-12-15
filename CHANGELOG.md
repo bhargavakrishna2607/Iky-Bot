@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-15
+
+### Added
+- **Iky Live & Smarter Microphone**: Added a full-screen **Iky Live** hands-free conversation mode with a living audio-reactive orb and waveform, tap-to-interrupt (barge-in), Mute, Repeat, Auto-listen, and Switch to text. Continuous dictation now accumulates across Android recognizer restarts up to 120s, lets you configure silence wait (`1.5s`, `3s`, `5s`) and language (`English (India)` / `English (US)`), and never auto-sends partial speech (default Auto-send OFF, or 2-second cancel countdown when ON).
+- **Edit, Regenerate, Delete & Rich Chat**: Added user message **Edit & resend**, assistant **Regenerate reply**, message **Delete** confirmation, **Stop generating**, day date separators, clickable emails/links/phone numbers, fenced code blocks with syntax highlighting & **Copy code**, Markdown tables, and live search + swipe delete in **Conversations**.
+- **Safety Net & What's New**: Added automatic pre-migration snapshots (last 2 kept in app backups) with rollback on migration failure, pre/post upgrade count verification in the hidden diagnostic report, and a once-per-update swipeable **What's new in 2.0.9** tour.
+- **Device Actions & Optional "Hey Iky" Wake Word**: Added **Settings → Device actions** for `"lock the screen"` via Android Device Admin (`Ask before locking` toggle + uninstall help) and optional **Settings → Hey Iky wake word** (OFF by default) using user-supplied Picovoice AccessKey & `.ppn` keyword file inside a swappable `WakeWordEngine` + Android 14+ microphone foreground service.
+
+### Fixed
+- **Deleted Reminders Stay Deleted**: Fixed orphaned SafetyNet entries (~2h OEM Doze re-fires), snooze alarm leaks, native receiver repeating re-arms without checking SQLite, and boot rescheduling of deleted items using unified DB + native tombstones and a fired-occurrence ledger. Exposed a **Reminders** segment (`To-do | Reminders | Routines`) in Tasks and **Scheduled alarms** / **Fire log** tabs in diagnostics.
+- **Reply Speed & Empty Chats**: Added persistent pooled IMAP reuse + header-only caching, TLS pre-warm, instant local time/tomorrow-schedule answers, tool progress status pills, cancellation of in-flight requests, short-summary spoken replies (`~20s`) with **Read full answer**, `IKY_LATENCY` timing traces, and automatic pruning of 0-message conversations.
+- **Midnight Charcoal Look & Home Header**: Refined dark theme (`#0E1014` charcoal + mint & muted lavender accents), slimmed Poppins font bundle, fixed the large top gap under the Home date row, and upgraded the 1.9s cold-start intro choreography.
+
 ## [2.0.8] - 2026-12-14
 
 - **Faster app start**: Iky now opens much quicker with a smooth welcome animation that never stalls on a blank screen.

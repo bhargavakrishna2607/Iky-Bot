@@ -17,6 +17,20 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    plugins.withId("com.android.library") {
+        val libComponents = extensions.findByType(
+            com.android.build.api.variant.LibraryAndroidComponentsExtension::class.java
+        )
+        libComponents?.finalizeDsl { libExt ->
+            val appExt = rootProject.project(":app").extensions.findByType(
+                com.android.build.api.dsl.ApplicationExtension::class.java
+            )
+            val appCompileSdk = appExt?.compileSdk
+            if (appCompileSdk != null && (libExt.compileSdk == null || libExt.compileSdk!! < appCompileSdk)) {
+                libExt.compileSdk = appCompileSdk
+            }
+        }
+    }
     tasks.matching { it.name.contains("lintVital", ignoreCase = true) }.configureEach {
         enabled = false
     }
