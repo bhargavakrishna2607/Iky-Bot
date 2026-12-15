@@ -3,12 +3,16 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import 'pressable.dart';
 
+typedef IkyOrb = VoiceOrbWidget;
+
 class VoiceOrbWidget extends StatefulWidget {
   final bool isListening;
   final bool isSpeaking;
   final double size;
   final bool showLabel;
   final bool showIdleOrb;
+  final double soundLevel;
+  final String? heroTag;
   final VoidCallback? onTap;
   final VoidCallback? onStop;
 
@@ -19,6 +23,8 @@ class VoiceOrbWidget extends StatefulWidget {
     this.size = 44,
     this.showLabel = true,
     this.showIdleOrb = false,
+    this.soundLevel = 0.0,
+    this.heroTag,
     this.onTap,
     this.onStop,
   });
@@ -83,7 +89,7 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
         : AppColors.pastelTeal;
     final Color accent = widget.isListening
         ? AppColors.pastelCoral
-        : AppColors.pastelYellow;
+        : AppColors.pastelPurple;
 
     final String label = widget.isListening
         ? 'Listening...'
@@ -136,11 +142,17 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
                   Transform.scale(
                     scale: breath + 0.08,
                     child: Container(
-                      width: widget.size * 1.14,
-                      height: widget.size * 1.14,
+                      width: widget.size * 1.16,
+                      height: widget.size * 1.16,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.pastelTeal.withValues(alpha: 0.22),
+                        gradient: RadialGradient(
+                          colors: [
+                            AppColors.pastelTeal.withValues(alpha: 0.24),
+                            AppColors.pastelPurple.withValues(alpha: 0.14),
+                            Colors.transparent,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -178,11 +190,20 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
             ),
           );
 
+          final orbWidget = widget.heroTag != null
+              ? Hero(
+                  tag: widget.heroTag!,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: orbVisual,
+                  ),
+                )
+              : orbVisual;
           final interactiveOrb = widget.onTap != null
               ? Pressable(
                   onTap: widget.onTap,
                   borderRadius: BorderRadius.circular(widget.size),
-                  child: orbVisual,
+                  child: orbWidget,
                 )
               : orbVisual;
 

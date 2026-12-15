@@ -35,10 +35,10 @@ class AppTheme {
       brightness: brightness,
       fontFamily: 'Poppins',
       scaffoldBackgroundColor: bg,
-      colorScheme: isDark
+        colorScheme: isDark
           ? ColorScheme.dark(
               primary: AppColors.pastelTeal,
-              secondary: AppColors.pastelYellow,
+              secondary: AppColors.pastelPurple,
               surface: card,
               onPrimary: AppColors.blackPill,
               onSurface: fg,
@@ -46,7 +46,7 @@ class AppTheme {
             )
           : ColorScheme.light(
               primary: AppColors.blackPill,
-              secondary: AppColors.pastelTeal,
+              secondary: AppColors.pastelPurple,
               surface: card,
               onPrimary: Colors.white,
               onSurface: fg,
@@ -88,7 +88,7 @@ class AppTheme {
           color: muted,
         ),
       ),
-      cardTheme: CardThemeData(
+        cardTheme: CardThemeData(
         color: card,
         elevation: 0,
         shape: RoundedRectangleBorder(

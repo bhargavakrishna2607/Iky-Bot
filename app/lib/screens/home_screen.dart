@@ -13,6 +13,7 @@ import '../widgets/activity_card.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/voice_orb_widget.dart';
+import 'iky_live_screen.dart';
 import 'settings_sub_screens.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -90,115 +91,100 @@ class HomeScreen extends StatelessWidget {
                 parent: AlwaysScrollableScrollPhysics(),
               ),
               slivers: [
-                SliverAppBar(
-                  expandedHeight: 148,
-                  toolbarHeight: 0,
-                  floating: false,
-                  pinned: false,
-                  elevation: 0,
-                  scrolledUnderElevation: 0,
-                  backgroundColor: Colors.transparent,
-                  surfaceTintColor: Colors.transparent,
-                  automaticallyImplyLeading: false,
-                  flexibleSpace: FlexibleSpaceBar(
-                    collapseMode: CollapseMode.parallax,
-                    background: SingleChildScrollView(
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  displayName.isNotEmpty
-                                      ? 'Hello, $displayName!'
-                                      : 'Hello!',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w600,
-                                    color: pal.textSecondary,
-                                    letterSpacing: -0.2,
-                                  ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                displayName.isNotEmpty
+                                    ? 'Hello, $displayName!'
+                                    : 'Hello!',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                  color: pal.textSecondary,
+                                  letterSpacing: -0.2,
                                 ),
-                                const SizedBox(height: 2),
-                                Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.baseline,
-                                  textBaseline: TextBaseline.alphabetic,
-                                  children: [
-                                    Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          bigDateNum,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            fontSize: 38,
-                                            fontWeight: FontWeight.w700,
-                                            color: pal.textPrimary,
-                                            letterSpacing: -1.0,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.pastelYellow,
-                                        borderRadius:
-                                            BorderRadius.circular(12),
-                                      ),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
                                       child: Text(
-                                        bigDayAbbr,
-                                        style: const TextStyle(
-                                          fontSize: 13,
+                                        bigDateNum,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          fontSize: 38,
                                           fontWeight: FontWeight.w700,
-                                          color: AppColors.blackPill,
+                                          color: pal.textPrimary,
+                                          letterSpacing: -1.0,
                                         ),
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          Pressable(
-                            onTap: () => onNavigateTab?.call(3),
-                            borderRadius: BorderRadius.circular(28),
-                            child: Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: AppColors.pastelTeal,
-                                shape: BoxShape.circle,
-                                border:
-                                    Border.all(color: pal.card, width: 2.5),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  initial,
-                                  style: const TextStyle(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.blackPill,
                                   ),
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.pastelYellow,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      bigDayAbbr,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.blackPill,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        Pressable(
+                          onTap: () => onNavigateTab?.call(3),
+                          borderRadius: BorderRadius.circular(28),
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: AppColors.pastelTeal,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: pal.card, width: 2.5),
+                            ),
+                            child: Center(
+                              child: Text(
+                                initial,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.blackPill,
                                 ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -335,12 +321,18 @@ class HomeScreen extends StatelessWidget {
                       Row(
                         children: [
                           VoiceOrbWidget(
+                            heroTag: 'iky_live_orb_hero',
                             isListening: voiceService.isListening,
                             isSpeaking: voiceService.isSpeaking,
+                            soundLevel: voiceService.soundLevel,
                             size: 40,
                             showLabel: false,
                             showIdleOrb: true,
-                            onTap: () => _toggleBriefing(context),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                IkyRoute.push(context, const IkyLiveScreen()),
+                              );
+                            },
                           ),
                           const SizedBox(width: 14),
                           Expanded(
@@ -419,30 +411,31 @@ class HomeScreen extends StatelessWidget {
                           ),
                           const SizedBox(width: 10),
                           Pressable(
-                            onTap: () => _triggerQuickChat(
-                              context,
-                              'What are my tasks?',
-                            ),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                IkyRoute.push(context, const IkyLiveScreen()),
+                              );
+                            },
                             borderRadius: BorderRadius.circular(26),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 14, vertical: 13),
                               decoration: BoxDecoration(
-                                color: pal.tealTint,
+                                color: pal.lavenderTint,
                                 borderRadius: BorderRadius.circular(26),
                                 border: Border.all(
-                                  color: AppColors.pastelTeal
+                                  color: AppColors.pastelPurple
                                       .withValues(alpha: 0.45),
                                 ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.chat_bubble_outline_rounded,
+                                  Icon(Icons.graphic_eq_rounded,
                                       size: 17, color: pal.textPrimary),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Ask Iky',
+                                    'Iky Live',
                                     maxLines: 1,
                                     softWrap: false,
                                     style: TextStyle(

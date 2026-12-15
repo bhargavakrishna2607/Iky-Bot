@@ -1,32 +1,32 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  // Light Surfaces
-  static const Color creamBackground = Color(0xFFF9F7F1);
+  // Light Surfaces (Warm Cream & Slate)
+  static const Color creamBackground = Color(0xFFF7F5EF);
   static const Color cardBackground = Color(0xFFFFFFFF);
-  static const Color cardSubtle = Color(0xFFF3EFE6);
+  static const Color cardSubtle = Color(0xFFEFECE4);
 
-  // Dark Surfaces (deep charcoal)
-  static const Color darkBackground = Color(0xFF121315);
-  static const Color darkCard = Color(0xFF1B1D21);
-  static const Color darkCardSubtle = Color(0xFF23262C);
-  static const Color darkBorder = Color(0xFF2E323A);
+  // Dark Surfaces (Midnight Charcoal)
+  static const Color darkBackground = Color(0xFF0E1014);
+  static const Color darkCard = Color(0xFF171A21);
+  static const Color darkCardSubtle = Color(0xFF1E222B);
+  static const Color darkBorder = Color(0xFF272C37);
 
   // Pills & Text
-  static const Color blackPill = Color(0xFF141414);
-  static const Color textPrimary = Color(0xFF191919);
-  static const Color textSecondary = Color(0xFF707070);
-  static const Color textTertiary = Color(0xFF9E9E9E);
+  static const Color blackPill = Color(0xFF14171F);
+  static const Color textPrimary = Color(0xFF151820);
+  static const Color textSecondary = Color(0xFF5F6673);
+  static const Color textTertiary = Color(0xFF8C929E);
   static const Color textOnDark = Color(0xFFFFFFFF);
 
-  static const Color darkTextPrimary = Color(0xFFF4F2EC);
-  static const Color darkTextSecondary = Color(0xFFA4A8B2);
-  static const Color darkTextTertiary = Color(0xFF6E737D);
+  static const Color darkTextPrimary = Color(0xFFF3F4F7);
+  static const Color darkTextSecondary = Color(0xFFA2A8B6);
+  static const Color darkTextTertiary = Color(0xFF6B7280);
 
-  // Signature Accents
-  static const Color pastelTeal = Color(0xFF88D4C7);
-  static const Color pastelTealLight = Color(0xFFE5F7F4);
-  static const Color pastelTealDark = Color(0xFF1C322E);
+  // Signature Accents (Mint + Muted Lavender + Soft Amber/Coral)
+  static const Color pastelTeal = Color(0xFF6EE7C8);
+  static const Color pastelTealLight = Color(0xFFE3FBF4);
+  static const Color pastelTealDark = Color(0xFF172B27);
 
   static const Color pastelYellow = Color(0xFFFDE184);
   static const Color pastelYellowLight = Color(0xFFFFF7DB);
@@ -36,18 +36,18 @@ class AppColors {
   static const Color pastelCoralLight = Color(0xFFFFECE8);
   static const Color pastelCoralDark = Color(0xFF33211E);
 
-  static const Color pastelPurple = Color(0xFFD6CEF6);
-  static const Color pastelPurpleLight = Color(0xFFF3F0FD);
-  static const Color pastelPurpleDark = Color(0xFF252136);
+  static const Color pastelPurple = Color(0xFF9E8CFC);
+  static const Color pastelPurpleLight = Color(0xFFEEEBFE);
+  static const Color pastelPurpleDark = Color(0xFF231E3A);
 
   // Status Colors
-  static const Color statusActive = Color(0xFF2E9E5B);
+  static const Color statusActive = Color(0xFF2EB872);
   static const Color statusPaused = Color(0xFFED8B26);
-  static const Color danger = Color(0xFFE04848);
+  static const Color danger = Color(0xFFE55353);
 
   // Borders & Shadows
-  static const Color borderLight = Color(0xFFE8E4DA);
-  static const Color shadowSubtle = Color(0x0A000000);
+  static const Color borderLight = Color(0xFFE4DFD4);
+  static const Color shadowSubtle = Color(0x0B000000);
 }
 
 class IkyPalette {
@@ -68,6 +68,16 @@ class IkyPalette {
   final Color userBubble;
   final Color userBubbleText;
   final Color botBubble;
+
+  Color get lavenderTint => purpleTint;
+  Color get glowBorder =>
+      (isDark ? AppColors.pastelPurple : AppColors.pastelTeal)
+          .withValues(alpha: isDark ? 0.35 : 0.45);
+  LinearGradient get accentGradient => const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [AppColors.pastelTeal, AppColors.pastelPurple],
+      );
 
   const IkyPalette._({
     required this.isDark,

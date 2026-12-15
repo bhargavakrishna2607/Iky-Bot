@@ -22,6 +22,7 @@ import '../widgets/pressable.dart';
 import '../widgets/whats_new_sheet.dart';
 import 'chat_screen.dart';
 import 'home_screen.dart';
+import 'iky_live_screen.dart';
 import 'settings_screen.dart';
 import 'settings_sub_screens.dart';
 import 'tasks_screen.dart';
@@ -176,8 +177,12 @@ class _MainNavigationState extends State<MainNavigation>
     if (!mounted) return;
     switch (action) {
       case 'open_chat':
-      case 'open_live':
         _onTabSelected(1);
+        break;
+      case 'open_live':
+        Navigator.of(context).push(
+          IkyRoute.push(context, const IkyLiveScreen()),
+        );
         break;
       case 'open_reminders':
         context.read<TaskProvider>().setSegment('reminders');

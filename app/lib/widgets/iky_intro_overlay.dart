@@ -2,9 +2,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 
-/// Cold-start non-blocking Flutter intro overlay (<= 1.2s).
+/// Cold-start non-blocking Flutter intro choreography (~1.9s).
 /// Runs concurrently with app initialization (DB, Keystore, notifications),
-/// exits immediately once `appReady` is true if initialization took longer,
+/// holds visibly until `appReady` if initialization takes longer,
 /// allows tap-to-skip, and skips motion when system animations are disabled.
 class IkyIntroOverlay extends StatefulWidget {
   final bool appReady;
@@ -15,7 +15,7 @@ class IkyIntroOverlay extends StatefulWidget {
     super.key,
     required this.appReady,
     required this.onFinished,
-    this.duration = const Duration(milliseconds: 1050),
+    this.duration = const Duration(milliseconds: 1900),
   });
 
   @override
@@ -127,14 +127,16 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
               animation: _ctrl,
               builder: (_, __) {
                 final v = _ctrl.value;
-                // 0.0 -> 0.45: mark draws & scales in (stem up + dot drop)
-                final markT = Curves.easeOutBack.transform((v / 0.45).clamp(0.0, 1.0));
-                final stemT = Curves.easeOutCubic.transform((v / 0.38).clamp(0.0, 1.0));
-                final dotT = Curves.bounceOut.transform(((v - 0.14) / 0.38).clamp(0.0, 1.0));
-                // 0.38 -> 0.78: soft glow pulse + wordmark fade-up
-                final glowT = math.sin(((v - 0.36) / 0.42).clamp(0.0, 1.0) * math.pi);
-                final textT = Curves.easeOutCubic.transform(((v - 0.35) / 0.35).clamp(0.0, 1.0));
-                // 0.80 -> 1.0: smooth fade/scale out into Home
+                // 0.00 -> 0.36: rounded "i" stem rises + dot drops cleanly
+                final markT = Curves.easeOutBack.transform((v / 0.38).clamp(0.0, 1.0));
+                final stemT = Curves.easeOutCubic.transform((v / 0.34).clamp(0.0, 1.0));
+                final dotT = Curves.bounceOut.transform(((v - 0.12) / 0.30).clamp(0.0, 1.0));
+                // 0.32 -> 0.72: mint/lavender glow ripple + "Iky" wordmark reveal
+                final glowT = math.sin(((v - 0.30) / 0.44).clamp(0.0, 1.0) * math.pi);
+                final textT = Curves.easeOutCubic.transform(((v - 0.32) / 0.32).clamp(0.0, 1.0));
+                // 0.50 -> 0.84: outer orb ring bloom
+                final orbRingT = Curves.easeOutCubic.transform(((v - 0.48) / 0.36).clamp(0.0, 1.0));
+                // 0.82 -> 1.00: smooth dissolve into Home
                 final exitT = ((v - 0.82) / 0.18).clamp(0.0, 1.0);
                 final opacity = (1.0 - exitT).clamp(0.0, 1.0);
                 final exitScale = 1.0 + 0.06 * exitT;
@@ -149,6 +151,22 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
                         Stack(
                           alignment: Alignment.center,
                           children: [
+                            if (orbRingT > 0.01)
+                              Transform.scale(
+                                scale: 0.75 + 0.55 * orbRingT,
+                                child: Container(
+                                  width: 118,
+                                  height: 118,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: AppColors.pastelPurple
+                                          .withValues(alpha: 0.42 * (1.0 - exitT)),
+                                      width: 2.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             if (glowT > 0.01)
                               Transform.scale(
                                 scale: 1.0 + 0.35 * glowT,
@@ -156,10 +174,10 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
                                   width: 108,
                                   height: 108,
                                   decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(32),
+                                    shape: BoxShape.circle,
                                     border: Border.all(
-                                      color: AppColors.pastelYellow
-                                          .withValues(alpha: 0.48 * glowT),
+                                      color: AppColors.pastelTeal
+                                          .withValues(alpha: 0.52 * glowT),
                                       width: 2.5,
                                     ),
                                   ),

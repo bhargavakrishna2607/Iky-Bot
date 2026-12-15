@@ -12,9 +12,9 @@ class IkyRoute {
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return PageRouteBuilder<T>(
       transitionDuration:
-          reduce ? Duration.zero : const Duration(milliseconds: 220),
+          reduce ? Duration.zero : const Duration(milliseconds: 460),
       reverseTransitionDuration:
-          reduce ? Duration.zero : const Duration(milliseconds: 190),
+          reduce ? Duration.zero : const Duration(milliseconds: 340),
       pageBuilder: (_, __, ___) => page,
       transitionsBuilder: (_, animation, secondaryAnimation, child) {
         if (reduce) return child;
@@ -135,7 +135,7 @@ class _StaggeredOnceState extends State<StaggeredOnce>
     final delayMs = math.min(widget.index, 6) * 28;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 280),
     );
     if (delayMs == 0) {
       _ctrl!.forward();

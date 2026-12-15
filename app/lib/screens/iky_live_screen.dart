@@ -367,27 +367,35 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
                               width: 210,
                               height: 210,
                               child: Center(
-                                child: Container(
-                                  width: 112,
-                                  height: 112,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: pal.card,
-                                    border: Border.all(
-                                      color: ringColor.withValues(alpha: 0.75),
-                                      width: 2,
+                                child: Hero(
+                                  tag: 'iky_live_orb_hero',
+                                  child: Material(
+                                    type: MaterialType.transparency,
+                                    child: Container(
+                                      width: 112,
+                                      height: 112,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: pal.card,
+                                        border: Border.all(
+                                          color:
+                                              ringColor.withValues(alpha: 0.75),
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        _state == IkyLiveState.speaking
+                                            ? Icons.graphic_eq_rounded
+                                            : (_state == IkyLiveState.listening
+                                                ? Icons.mic_rounded
+                                                : (_state ==
+                                                        IkyLiveState.processing
+                                                    ? Icons.more_horiz_rounded
+                                                    : Icons.mic_none_rounded)),
+                                        size: 42,
+                                        color: ringColor,
+                                      ),
                                     ),
-                                  ),
-                                  child: Icon(
-                                    _state == IkyLiveState.speaking
-                                        ? Icons.graphic_eq_rounded
-                                        : (_state == IkyLiveState.listening
-                                            ? Icons.mic_rounded
-                                            : (_state == IkyLiveState.processing
-                                                ? Icons.more_horiz_rounded
-                                                : Icons.mic_none_rounded)),
-                                    size: 42,
-                                    color: ringColor,
                                   ),
                                 ),
                               ),
