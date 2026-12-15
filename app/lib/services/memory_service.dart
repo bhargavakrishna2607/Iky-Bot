@@ -63,7 +63,8 @@ class MemoryService {
 Extract ONLY durable, useful personal context from this conversation AND update the rolling summary.
 Categories: preference, routine, person, goal, fact.
 Rules:
-- Save concise durable facts (name pronunciation, routines, preferred reminder times, important people, ongoing goals).
+- Save concise durable personal facts the user directly stated about themselves (name pronunciation, personal routines, preferred reminder times they asked for, important people, ongoing goals).
+- Do NOT infer habits or preferences from tool actions or UI clicks (NEVER save lines like "Prefers to keep all task reminders enabled", "Likes keeping notifications active", or "Deletes tasks at night"). Only extract facts the user explicitly expressed.
 - Do NOT save one-off transcripts, transient questions, greetings, or generic trivia.
 - NEVER save health diagnoses/medications, finances/bank/salary, passwords/keys, government IDs, street addresses, or other people's private details. Mark sensitive=true if anything sensitive appears.
 - If a fact updates or overlaps an existing memory ID below, set update_id to that ID instead of repeating it.
@@ -163,10 +164,12 @@ Return STRICT JSON only:
         final text = (rawMem['text'] ?? '').toString().trim();
         if (text.isEmpty) continue;
         final flaggedSensitive = rawMem['sensitive'] == true;
-        if (flaggedSensitive || SensitiveMemoryGuard.isSensitive(text)) {
+        if (flaggedSensitive ||
+            SensitiveMemoryGuard.isSensitive(text) ||
+            isForbiddenBehavioralInference(text)) {
           DiagnosticLogService.instance.log(
             'Memory',
-            'Skipped sensitive item during auto-extraction.',
+            'Skipped restricted item during auto-extraction.',
           );
           continue;
         }
@@ -195,6 +198,21 @@ Return STRICT JSON only:
       if (_httpClient == null) client.close();
     }
   }
+
+  static bool _isForbiddenBehavioralPattern(String text) {
+    final lower = text.toLowerCase().trim();
+    if (lower.isEmpty) return false;
+    final patterns = <RegExp>[
+      RegExp(r'prefers?\s+to\s+keep.*reminders?\s+enabled'),
+      RegExp(r'always\s+keeps?.*reminders?\s+(on|active|enabled)'),
+      RegExp(r'prefers?\s+(not\s+to\s+delete|keeping\s+all)\s+(task|reminder|to-?do)'),
+      RegExp(r'triggered\s+tool|tool\s+call|clicked\s+button|used\s+(delete|create|list)_'),
+    ];
+    return patterns.any((rx) => rx.hasMatch(lower));
+  }
+
+  static bool isForbiddenBehavioralInference(String text) =>
+      _isForbiddenBehavioralPattern(text);
 
   static String? _extractJsonObject(String raw) {
     final start = raw.indexOf('{');

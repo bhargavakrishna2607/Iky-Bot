@@ -61,6 +61,7 @@ class _TasksScreenState extends State<TasksScreen> {
     final settings = context.watch<SettingsProvider>();
     final tasks = taskProvider.tasks;
     final isTodoTab = taskProvider.selectedSegment == 'todo';
+    final isRemindersTab = taskProvider.selectedSegment == 'reminders';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -98,6 +99,11 @@ class _TasksScreenState extends State<TasksScreen> {
                   const _TodosSheetHelper().show(
                     context,
                     onCreated: (title) => _showCelebration('Added "$title"!'),
+                  );
+                } else if (isRemindersTab) {
+                  _showReminderEditorSheet(
+                    context,
+                    onSaved: (msg) => _showCelebration(msg),
                   );
                 } else {
                   const _TasksSheetHelper().show(
@@ -138,7 +144,7 @@ class _TasksScreenState extends State<TasksScreen> {
           if (_celebrationText != null)
             CelebrationOverlay(message: _celebrationText!),
 
-          // Segmented control: To-do | Routines
+          // Segmented control: To-do | Reminders | Routines
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
             child: Container(
@@ -162,8 +168,18 @@ class _TasksScreenState extends State<TasksScreen> {
                   Expanded(
                     child: _segmentPill(
                       pal,
+                      label:
+                          'Reminders (${taskProvider.activeRemindersCount})',
+                      selected: isRemindersTab,
+                      onTap: () => taskProvider.setSegment('reminders'),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: _segmentPill(
+                      pal,
                       label: 'Routines',
-                      selected: !isTodoTab,
+                      selected: !isTodoTab && !isRemindersTab,
                       onTap: () => taskProvider.setSegment('routines'),
                     ),
                   ),
@@ -175,6 +191,10 @@ class _TasksScreenState extends State<TasksScreen> {
           if (isTodoTab)
             Expanded(
               child: _buildTodosList(pal, taskProvider, settings),
+            )
+          else if (isRemindersTab)
+            Expanded(
+              child: _buildRemindersList(pal, taskProvider, settings),
             )
           else ...[
           Padding(
@@ -769,6 +789,335 @@ class _TasksScreenState extends State<TasksScreen> {
                     HapticFeedback.mediumImpact();
                     taskProvider.deleteTodoItem(item.id);
                   },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRemindersList(
+    IkyPalette pal,
+    TaskProvider taskProvider,
+    SettingsProvider settings,
+  ) {
+    final rems = taskProvider.reminders;
+    if (rems.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: taskProvider.loadTasks,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
+          children: [
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: pal.card,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: pal.border),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.notifications_none_rounded,
+                      size: 42, color: pal.textSecondary),
+                  const SizedBox(height: 12),
+                  Text(
+                    'No saved reminders',
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: pal.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Reminders created by voice, chat, or here stay listed cleanly so you can edit or remove them anytime.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: pal.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    onPressed: () => _showReminderEditorSheet(
+                      context,
+                      onSaved: (msg) => _showCelebration(msg),
+                    ),
+                    icon: const Icon(Icons.add_alert_rounded, size: 18),
+                    label: const Text('New reminder'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: taskProvider.loadTasks,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        itemCount: rems.length,
+        itemBuilder: (_, idx) {
+          final rem = rems[idx];
+          final id = (rem['id'] ?? '').toString();
+          final title = (rem['title'] ?? 'Reminder').toString();
+          final due = (rem['due_date'] ?? 'Upcoming').toString();
+          final done = rem['is_completed'] == true || rem['is_completed'] == 1;
+          final ready = !done && taskProvider.isReminderVoiceReady(title);
+
+          return Dismissible(
+            key: ValueKey('rem_$id'),
+            direction: DismissDirection.endToStart,
+            background: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(right: 22),
+              alignment: Alignment.centerRight,
+              decoration: BoxDecoration(
+                color: AppColors.danger,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: const Icon(Icons.delete_outline_rounded,
+                  color: Colors.white, size: 24),
+            ),
+            onDismissed: (_) {
+              HapticFeedback.mediumImpact();
+              taskProvider.deleteReminderItem(id, title: title);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Deleted "$title"'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+            },
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: pal.card,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: pal.border),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => _showReminderEditorSheet(
+                  context,
+                  reminderId: id,
+                  initialTitle: title,
+                  initialDue: due,
+                  onSaved: (msg) => _showCelebration(msg),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          taskProvider.updateReminderItem(
+                            id,
+                            isCompleted: !done,
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: AnimatedTodoCheck(
+                            checked: done,
+                            activeColor: AppColors.statusActive,
+                            borderColor: pal.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: done
+                                    ? pal.textTertiary
+                                    : pal.textPrimary,
+                                decoration: done
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  TimeFormatter.formatEmbeddedTimes(due,
+                                      use24Hour: settings.use24HourFormat),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: pal.textSecondary,
+                                  ),
+                                ),
+                                if (!done)
+                                  Text(
+                                    ready ? 'Voice ready' : 'Voice missing',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: ready
+                                          ? AppColors.statusActive
+                                          : AppColors.statusPaused,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit reminder',
+                        icon: Icon(Icons.edit_outlined,
+                            size: 19, color: pal.textSecondary),
+                        onPressed: () => _showReminderEditorSheet(
+                          context,
+                          reminderId: id,
+                          initialTitle: title,
+                          initialDue: due,
+                          onSaved: (msg) => _showCelebration(msg),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete reminder',
+                        icon: Icon(Icons.delete_outline_rounded,
+                            size: 20, color: pal.textTertiary),
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          taskProvider.deleteReminderItem(id, title: title);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showReminderEditorSheet(
+    BuildContext context, {
+    String? reminderId,
+    String? initialTitle,
+    String? initialDue,
+    void Function(String msg)? onSaved,
+  }) {
+    final pal = IkyPalette.of(context);
+    final titleCtrl = TextEditingController(text: initialTitle ?? '');
+    final dueCtrl = TextEditingController(
+      text: (initialDue != null &&
+              initialDue.trim().isNotEmpty &&
+              initialDue != 'Today' &&
+              initialDue != 'Upcoming')
+          ? initialDue
+          : DateFormat('yyyy-MM-dd').format(DateTime.now()),
+    );
+    String? errorMsg;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: pal.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            22,
+            20,
+            22,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reminderId == null ? 'New Reminder' : 'Edit Reminder',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: titleCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Reminder',
+                    hintText: 'e.g. CDA Lab follow-up',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: dueCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Date & time (YYYY-MM-DD HH:MM)',
+                    hintText: 'e.g. 2026-12-16 09:00',
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      final t = titleCtrl.text.trim();
+                      if (t.isEmpty) {
+                        setModalState(
+                            () => errorMsg = 'Please enter reminder text.');
+                        return;
+                      }
+                      final d = dueCtrl.text.trim();
+                      final tp = context.read<TaskProvider>();
+                      if (reminderId == null) {
+                        await tp.addReminderItem(
+                            title: t, dueDate: d.isEmpty ? null : d);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        onSaved?.call('Added reminder "$t"!');
+                      } else {
+                        await tp.updateReminderItem(
+                          reminderId,
+                          title: t,
+                          dueDate: d,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        onSaved?.call('Updated reminder "$t"!');
+                      }
+                    },
+                    child: Text(reminderId == null ? 'Save Reminder' : 'Save'),
+                  ),
                 ),
               ],
             ),

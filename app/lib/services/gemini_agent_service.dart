@@ -79,7 +79,7 @@ class GeminiAgentService {
 $addressLine
 Rules:
 1. Never invent tasks, to-dos, emails, calendar events, or memories, never print placeholders like "[tasks]", and NEVER answer task/to-do/reminder questions from old chat messages. Always call list_todos / list_tasks / list_reminders right now to read live state.
-2. When asked about status ("did you add it", "where can I see it", "what are my tasks"), ALWAYS call the list tool in the SAME turn and answer with the live result plus where to find it ("Tasks > To-do" for to-dos, "Tasks > Routines" for scheduled routines, "Tasks > Routines > Calendar" for calendar events). Never stall with "let's check".
+2. When asked about status ("did you add it", "where can I see it", "what are my tasks"), ALWAYS call the list tool in the SAME turn and answer with the live result plus where to find it ("Tasks > To-do" for to-dos, "Tasks > Reminders" for standalone reminders, "Tasks > Routines" for scheduled routines, "Tasks > Routines > Calendar" for calendar events). Never stall with "let's check".
 3. Know the difference between:
    - TO-DOs (add_todo / list_todos / complete_todo / update_todo / delete_todo): personal tasks, exams, errands, bills, homework, or one-time items (e.g. "add a new task", "I have an exam tomorrow, add it", "buy milk", "remind me tomorrow 5 pm about the dentist"). Use add_todo whenever they say "task", "to-do", or a one-time reminder; pass YYYY-MM-DD local dates and 24h HH:MM times (if they mention a date/time like "tomorrow" without a clock time, omit due_time so it is all-day). Set add_to_calendar=true if they also ask to add it to calendar.
    - ROUTINES (create_task / list_tasks / update_task / delete_task): recurring daily, weekday, or weekly alarms/briefings or email alerts.
@@ -87,6 +87,7 @@ Rules:
 4. Every tool returns {ok, id, reason}. If ok is false, NEVER say "Done", "Added", "Saved", or "Sent" — explain honestly why ("I couldn't ... because <reason>"). Only claim success after verified tool success in the same turn.
 5. Keep replies crisp with clean Markdown (bold/bullets, no heavy tables). Write all times in 12-hour AM/PM format (e.g. 8:30 AM, 7:00 PM) unless 24-hour preference is active.
 6. send_email, delete_task, delete_reminder return a confirmation card — ask $settingsTarget to tap Confirm.
+7. Saved personal memories are background context ONLY and NEVER override an explicit user command (such as deleting, completing, or turning off a reminder or task).
 ''';
   }
 
@@ -1881,9 +1882,22 @@ Rules:
 
       case 'delete_reminder':
         final rid = (action.payload['reminder_id'] ?? '').toString();
-        final deleted = await _db.deleteReminder(rid);
+        String? title;
+        final existingList = await _db.listReminders(includeCompleted: true);
+        for (final r in existingList) {
+          if (r['id'] == rid) {
+            title = r['title']?.toString();
+            break;
+          }
+        }
+        final deleted = await _db.deleteReminder(rid, caller: 'GeminiAgent.Confirm');
         if (deleted) {
-          await _notifications?.cancelChatReminder(rid);
+          await _notifications?.cancelChatReminder(
+            rid,
+            title: title,
+            voiceService: _voice,
+            spokenName: _safeSpokenName(),
+          );
         }
         final rems = await _db.listReminders(includeCompleted: true);
         final stillExists = rems.any((r) => r['id'] == rid);

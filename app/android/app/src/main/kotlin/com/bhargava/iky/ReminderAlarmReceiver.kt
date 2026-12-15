@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -30,6 +31,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val payloadJson = intent.getStringExtra("payload_json")
                 ?: ReminderStore.getPayload(context, alarmId)?.toString()
                 ?: "{}"
+            val payload = try { JSONObject(payloadJson) } catch (_: Exception) { JSONObject() }
+            val taskId = payload.optString("task_id", "")
+            val fireAtMs = payload.optLong("fire_at_ms", 0L)
+
+            if (!ReminderStore.shouldAllowFire(context, alarmId, taskId, fireAtMs, source = "ReminderAlarmReceiver")) {
+                Log.i(ReminderStore.TAG, "Blocked deleted/duplicate alarmId=$alarmId taskId=$taskId")
+                return
+            }
 
             val svcIntent = Intent(context, ReminderPlaybackService::class.java).apply {
                 putExtra("alarm_id", alarmId)

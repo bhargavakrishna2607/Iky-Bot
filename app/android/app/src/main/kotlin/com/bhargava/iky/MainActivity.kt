@@ -164,10 +164,30 @@ class MainActivity : FlutterFragmentActivity() {
                     "cancelNativeReminder" -> {
                         val alarmId = call.argument<Int>("alarmId") ?: -1
                         val chKey = call.argument<String>("channelKey")
+                        val tid = call.argument<String>("taskId")
                         if (alarmId >= 0) {
-                            ReminderStore.cancelReminder(applicationContext, alarmId, chKey)
+                            ReminderStore.cancelReminder(applicationContext, alarmId, chKey, tid)
                         }
                         result.success(true)
+                    }
+                    "markNativeTombstone" -> {
+                        val tid = call.argument<String>("taskId") ?: ""
+                        if (tid.isNotEmpty()) {
+                            ReminderStore.markTombstone(applicationContext, tid)
+                        }
+                        result.success(true)
+                    }
+                    "reconcileNativeReminders" -> {
+                        val validTasks = (call.argument<List<String>>("validTaskIds") ?: emptyList()).toSet()
+                        val validAlarms = (call.argument<List<Int>>("validAlarmIds") ?: emptyList()).toSet()
+                        val cancelled = ReminderStore.reconcileActiveIds(applicationContext, validTasks, validAlarms)
+                        result.success(cancelled)
+                    }
+                    "getScheduledAlarmsSnapshot" -> {
+                        result.success(ReminderStore.getScheduledAlarmsJson(applicationContext))
+                    }
+                    "getFireLogSnapshot" -> {
+                        result.success(ReminderStore.getFireLogJson(applicationContext))
                     }
                     "cancelAllNativeReminders" -> {
                         ReminderStore.cancelAll(applicationContext)

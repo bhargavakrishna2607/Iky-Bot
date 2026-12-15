@@ -180,6 +180,7 @@ class _MainNavigationState extends State<MainNavigation>
         _onTabSelected(1);
         break;
       case 'open_reminders':
+        context.read<TaskProvider>().setSegment('reminders');
         _onTabSelected(2);
         break;
       case 'open_voice_settings':

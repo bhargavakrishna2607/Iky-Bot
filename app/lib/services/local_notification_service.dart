@@ -348,7 +348,11 @@ class LocalNotificationService extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    await AlarmAudioService.cancelAlarm(baseId, channelKey: 'task_$taskId');
+    await AlarmAudioService.cancelAlarm(
+      baseId,
+      taskId: taskId,
+      channelKey: 'task_$taskId',
+    );
     if (voiceService != null &&
         taskTitle != null &&
         taskTitle.trim().isNotEmpty) {
@@ -569,7 +573,12 @@ class LocalNotificationService extends ChangeNotifier {
     }
   }
 
-  Future<void> cancelTodoReminder(String todoId) async {
+  Future<void> cancelTodoReminder(
+    String todoId, {
+    String? todoTitle,
+    VoiceService? voiceService,
+    String? spokenName,
+  }) async {
     if (_skipPlatformInit || kIsWeb) return;
     final alarmId = 200000 + (todoId.hashCode.abs() % 290000);
     if (_plugin != null && _initialized) {
@@ -578,7 +587,21 @@ class LocalNotificationService extends ChangeNotifier {
         await _plugin!.cancel(100000 + alarmId);
       } catch (_) {}
     }
-    await AlarmAudioService.cancelAlarm(alarmId, channelKey: 'todo_$todoId');
+    await AlarmAudioService.cancelAlarm(
+      alarmId,
+      taskId: todoId,
+      channelKey: 'todo_$todoId',
+    );
+    if (voiceService != null &&
+        todoTitle != null &&
+        todoTitle.trim().isNotEmpty) {
+      await voiceService.deleteCachedAudioFor(
+        buildReminderSpeech(title: todoTitle, spokenName: spokenName),
+      );
+      await voiceService.deleteCachedAudioFor(
+        buildReminderSpeech(title: todoTitle, spokenName: null),
+      );
+    }
   }
 
   Future<bool> scheduleTodoReminder(
@@ -711,7 +734,12 @@ class LocalNotificationService extends ChangeNotifier {
     return true;
   }
 
-  Future<void> cancelChatReminder(String reminderId) async {
+  Future<void> cancelChatReminder(
+    String reminderId, {
+    String? title,
+    VoiceService? voiceService,
+    String? spokenName,
+  }) async {
     if (_skipPlatformInit || kIsWeb) return;
     final alarmId = 300000 + (reminderId.hashCode.abs() % 190000);
     if (_plugin != null && _initialized) {
@@ -720,7 +748,19 @@ class LocalNotificationService extends ChangeNotifier {
         await _plugin!.cancel(100000 + alarmId);
       } catch (_) {}
     }
-    await AlarmAudioService.cancelAlarm(alarmId, channelKey: 'rem_$reminderId');
+    await AlarmAudioService.cancelAlarm(
+      alarmId,
+      taskId: reminderId,
+      channelKey: 'rem_$reminderId',
+    );
+    if (voiceService != null && title != null && title.trim().isNotEmpty) {
+      await voiceService.deleteCachedAudioFor(
+        buildReminderSpeech(title: title, spokenName: spokenName),
+      );
+      await voiceService.deleteCachedAudioFor(
+        buildReminderSpeech(title: title, spokenName: null),
+      );
+    }
   }
 
   Future<void> cancelAllNotifications() async {

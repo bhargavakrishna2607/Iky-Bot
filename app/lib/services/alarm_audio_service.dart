@@ -249,6 +249,39 @@ class AlarmAudioService {
         'notif_id': notifId,
       });
 
+      final db = LocalDbService();
+      await db.initialize();
+      final safetyKey = taskId.isNotEmpty ? taskId : 'alarm_$alarmId';
+      final fireAtMs = (params['fire_at_ms'] as num?)?.toInt() ?? 0;
+
+      // Verify against DB + tombstones BEFORE notifying or re-arming!
+      if (taskId.isNotEmpty && !(await db.isReminderAllowedToFire(taskId))) {
+        await removeSafetyNetEntry(safetyKey);
+        await removeSafetyNetEntry('alarm_$alarmId');
+        await cancelAlarm(alarmId, taskId: taskId);
+        await db.recordTaskAuditEvent(
+          taskId: taskId,
+          title: taskTitle,
+          action: 'blocked_ghost',
+          caller: caller,
+          reason: 'Deleted or inactive in DB; ghost suppressed',
+        );
+        return;
+      }
+
+      if (fireAtMs > 0) {
+        final occId = '${safetyKey}_$fireAtMs';
+        final claimed = await db.claimOccurrenceIfUnfired(
+          occId,
+          reminderId: safetyKey,
+          fireAtMs: fireAtMs,
+        );
+        if (!claimed) {
+          await markSafetyNetFired(safetyKey);
+          return;
+        }
+      }
+
       final plugin = FlutterLocalNotificationsPlugin();
       const initSettings = InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -276,8 +309,6 @@ class AlarmAudioService {
         payload: payloadJson,
       );
 
-      final db = LocalDbService();
-      await db.initialize();
       await db.appendSystemChatMessage(
         text: buildReminderChatLine(taskTitle: taskTitle, note: note),
       );
@@ -302,12 +333,16 @@ class AlarmAudioService {
         );
       }
 
-      final safetyKey = taskId.isNotEmpty ? taskId : 'alarm_$alarmId';
       await markSafetyNetFired(safetyKey);
 
       final hour = (params['hour'] as num?)?.toInt();
       final minute = (params['minute'] as num?)?.toInt();
-      if (hour != null && minute != null && mode != 'one_off') {
+      final stillAllowedToRearm =
+          taskId.isEmpty || await db.isReminderAllowedToFire(taskId);
+      if (hour != null &&
+          minute != null &&
+          mode != 'one_off' &&
+          stillAllowedToRearm) {
         final now = DateTime.now();
         var next = DateTime(now.year, now.month, now.day, hour, minute)
             .add(const Duration(days: 1));
@@ -561,6 +596,8 @@ class AlarmAudioService {
             params,
             caller: 'WorkManagerSafetyNet',
           );
+        } else if (fired || (fireAtMs > 0 && (nowMs - fireAtMs) > graceWindowMs)) {
+          await removeSafetyNetEntry(entry.key);
         }
       }
     } catch (e) {
@@ -568,30 +605,196 @@ class AlarmAudioService {
     }
   }
 
-  static Future<void> cancelAlarm(int alarmId, {String? channelKey}) async {
+  static Future<void> cancelAlarm(
+    int alarmId, {
+    String? taskId,
+    String? channelKey,
+  }) async {
     if (kIsWeb) return;
+    final cleanTaskId = (taskId ?? '').trim();
+    final snoozeId =
+        80000 + ((cleanTaskId.isNotEmpty ? cleanTaskId.hashCode : alarmId).abs() % 9000);
     try {
       await _ikySystemChannel.invokeMethod<bool>(
         'cancelNativeReminder',
-        {'alarmId': alarmId, 'channelKey': channelKey},
+        {
+          'alarmId': alarmId,
+          'channelKey': channelKey,
+          if (cleanTaskId.isNotEmpty) 'taskId': cleanTaskId,
+        },
+      );
+      if (cleanTaskId.isNotEmpty) {
+        await _ikySystemChannel.invokeMethod<bool>(
+          'markNativeTombstone',
+          {'taskId': cleanTaskId},
+        );
+      }
+      await _ikySystemChannel.invokeMethod<bool>(
+        'cancelNativeReminder',
+        {'alarmId': snoozeId, 'channelKey': channelKey},
       );
     } catch (_) {}
+    await removeSafetyNetEntry('alarm_$alarmId');
+    await removeSafetyNetEntry('alarm_$snoozeId');
+    if (cleanTaskId.isNotEmpty) {
+      await removeSafetyNetEntry(cleanTaskId);
+      await removeSafetyNetEntry('task_$cleanTaskId');
+      await removeSafetyNetEntry('todo_$cleanTaskId');
+      await removeSafetyNetEntry('rem_$cleanTaskId');
+    }
     if (!_initialized) return;
     try {
       await AndroidAlarmManager.cancel(alarmId);
+      await AndroidAlarmManager.cancel(snoozeId);
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('$ikyAlarmPrefsPrefix$alarmId');
+      await prefs.remove('$ikyAlarmPrefsPrefix$snoozeId');
       final existing =
           prefs.getStringList(ikyActiveTaskAlarmIdsKey) ?? <String>[];
       final keyStr = alarmId.toString();
-      if (existing.contains(keyStr)) {
+      final snoozeStr = snoozeId.toString();
+      if (existing.contains(keyStr) || existing.contains(snoozeStr)) {
         await prefs.setStringList(
           ikyActiveTaskAlarmIdsKey,
-          existing.where((id) => id != keyStr).toList(),
+          existing.where((id) => id != keyStr && id != snoozeStr).toList(),
         );
       }
-      await removeSafetyNetEntry('alarm_$alarmId');
     } catch (_) {}
+  }
+
+  /// Reconciles SafetyNet & native `ReminderStore` alarms against SQLite
+  /// active items (`tasks`, `todos`, `reminders`), cancelling orphan alarms
+  /// without ever deleting user DB rows.
+  static Future<List<String>> reconcileWithDatabase(
+    LocalDbService db, {
+    bool skipPlatformChannel = false,
+  }) async {
+    final cancelled = <String>[];
+    if (kIsWeb) return cancelled;
+    try {
+      final tasks = await db.listTasks();
+      final todos = await db.listTodos();
+      final reminders = await db.listReminders();
+
+      final validTaskIds = <String>{};
+      final validAlarmIds = <int>{};
+
+      for (final t in tasks) {
+        if (t.isActive && !t.isCompleted && t.triggerType == 'time') {
+          validTaskIds.add(t.id);
+          validAlarmIds.add(t.id.hashCode.abs() % 50000);
+        }
+      }
+      for (final td in todos) {
+        if (!td.done && td.reminderEnabled && td.dueDateParsed != null) {
+          validTaskIds.add(td.id);
+          validAlarmIds.add(200000 + (td.id.hashCode.abs() % 290000));
+        }
+      }
+      for (final r in reminders) {
+        final done = r['is_completed'] == 1 || r['is_completed'] == true;
+        final id = (r['id'] ?? '').toString();
+        if (!done && id.isNotEmpty) {
+          validTaskIds.add(id);
+          validAlarmIds.add(300000 + (id.hashCode.abs() % 190000));
+        }
+      }
+
+      // 1. Clean stale/orphan SafetyNet SharedPreferences entries
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(ikySafetyNetRemindersKey);
+      if (raw != null && raw.isNotEmpty) {
+        final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        bool changed = false;
+        for (final key in map.keys.toList()) {
+          final item = map[key] is Map
+              ? Map<String, dynamic>.from(map[key] as Map)
+              : const <String, dynamic>{};
+          final params = item['params'] is Map
+              ? Map<String, dynamic>.from(item['params'] as Map)
+              : const <String, dynamic>{};
+          final tid = (params['task_id'] ?? '').toString();
+          final aid = (item['alarm_id'] as num?)?.toInt() ?? 0;
+          final fireAtMs = (item['fire_at_ms'] as num?)?.toInt() ?? 0;
+          final isLiveQuickTest =
+              tid.isEmpty && (aid == 95001 || aid == 95030) && fireAtMs > nowMs;
+          final keep = isLiveQuickTest ||
+              (tid.isNotEmpty && validTaskIds.contains(tid)) ||
+              (tid.isEmpty && validAlarmIds.contains(aid));
+          if (!keep) {
+            map.remove(key);
+            changed = true;
+            cancelled.add('safetynet:$key');
+          }
+        }
+        if (changed) {
+          await prefs.setString(ikySafetyNetRemindersKey, jsonEncode(map));
+        }
+      }
+
+      // 2. Reconcile native Kotlin ReminderStore + PendingIntents + Channels
+      if (!skipPlatformChannel) {
+        try {
+          final nativeCancelled = await _ikySystemChannel.invokeListMethod<String>(
+            'reconcileNativeReminders',
+            {
+              'validTaskIds': validTaskIds.toList(),
+              'validAlarmIds': validAlarmIds.toList(),
+            },
+          );
+          if (nativeCancelled != null && nativeCancelled.isNotEmpty) {
+            cancelled.addAll(nativeCancelled);
+          }
+        } catch (_) {}
+      }
+
+      if (cancelled.isNotEmpty) {
+        SafeLogger.warn(
+          'AlarmReconcile',
+          'Cancelled ${cancelled.length} orphan alarm(s): ${cancelled.join(', ')}',
+        );
+      }
+    } catch (_) {}
+    return cancelled;
+  }
+
+  static Future<List<Map<String, dynamic>>> getScheduledAlarmsSnapshot() async {
+    if (kIsWeb) return const [];
+    try {
+      final raw = await _ikySystemChannel
+          .invokeMethod<String>('getScheduledAlarmsSnapshot');
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<List<Map<String, dynamic>>> getFireLogSnapshot() async {
+    if (kIsWeb) return const [];
+    try {
+      final raw =
+          await _ikySystemChannel.invokeMethod<String>('getFireLogSnapshot');
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
+              .reversed
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
   }
 
   static Future<void> cancelAllTrackedTaskAlarmsExcept(Set<int> keepIds) async {

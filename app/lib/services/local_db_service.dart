@@ -70,7 +70,7 @@ class UpgradeCheckResult {
 class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
   static const String _dbName = 'iky_bot_encrypted.db';
-  static const int _dbVersion = 8;
+  static const int _dbVersion = 9;
   static const String _flagLegacyPurged = 'legacy_defaults_purged_v2';
   static const String _flagSchemaVerified = 'schema_verified_v';
   static const String _flagProfileSnapshot = 'profile_snapshot_v1';
@@ -149,6 +149,8 @@ class LocalDbService {
   final Map<String, ActionConfirmation> _memPendingActions = {};
   final List<Map<String, dynamic>> _memAuditLogs = [];
   final Map<String, Map<String, dynamic>> _memTrackedCalendarEvents = {};
+  final Set<String> _memTombstones = {};
+  final Set<String> _memFiredOccurrences = {};
   bool _memLegacyPurged = false;
   final List<Map<String, String>> _pendingLegacyAlarmPurge = [];
 
@@ -437,6 +439,7 @@ class LocalDbService {
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
+        await _runV9ReminderTombstoneMigration(db);
         await db.insert('meta_flags', {
           'key': _flagLegacyPurged,
           'value': '1',
@@ -470,6 +473,9 @@ class LocalDbService {
         }
         if (oldVersion < 8) {
           await _runV8ExchangeAndIndexMigration(db);
+        }
+        if (oldVersion < 9) {
+          await _runV9ReminderTombstoneMigration(db);
         }
         await db.insert(
           'meta_flags',
@@ -506,6 +512,7 @@ class LocalDbService {
         await _runV6MemoryUpgradeMigration(db);
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
+        await _runV9ReminderTombstoneMigration(db);
         await db.insert(
           'meta_flags',
           {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
@@ -937,6 +944,8 @@ class LocalDbService {
     _memPendingActions.clear();
     _memAuditLogs.clear();
     _memTrackedCalendarEvents.clear();
+    _memTombstones.clear();
+    _memFiredOccurrences.clear();
     _pendingLegacyAlarmPurge.clear();
     _memLegacyPurged = true;
 
@@ -1456,6 +1465,7 @@ class LocalDbService {
       final before = _memTasks.length;
       _memTasks.removeWhere((t) => t.id == taskId);
       final removed = _memTasks.length < before;
+      await recordTombstone(taskId, kind: 'task');
       if (removed) {
         await _recordTaskAudit(
           taskId: taskId,
@@ -1476,6 +1486,51 @@ class LocalDbService {
         action: 'delete',
         caller: caller,
         reason: reason,
+      );
+    }
+    await recordTombstone(taskId, kind: 'task');
+    return count > 0;
+  }
+
+  Future<bool> updateReminder(
+    String reminderId, {
+    String? title,
+    String? dueDate,
+    bool? isCompleted,
+    String caller = 'user',
+  }) async {
+    await initializeAndSeed();
+    if (inMemoryOnly) {
+      final idx = _memReminders.indexWhere((r) => r['id'] == reminderId);
+      if (idx == -1) return false;
+      final copy = Map<String, dynamic>.from(_memReminders[idx]);
+      if (title != null && title.trim().isNotEmpty) copy['title'] = title.trim();
+      if (dueDate != null) copy['due_date'] = dueDate.trim();
+      if (isCompleted != null) copy['is_completed'] = isCompleted;
+      _memReminders[idx] = copy;
+      await _recordTaskAudit(
+        taskId: reminderId,
+        title: (copy['title'] ?? reminderId).toString(),
+        action: isCompleted == true ? 'complete_reminder' : 'update_reminder',
+        caller: caller,
+      );
+      return true;
+    }
+    final db = await _database();
+    final rows = await db.query('reminders', where: 'id = ?', whereArgs: [reminderId], limit: 1);
+    if (rows.isEmpty) return false;
+    final updates = <String, Object?>{};
+    if (title != null && title.trim().isNotEmpty) updates['title'] = title.trim();
+    if (dueDate != null) updates['due_date'] = dueDate.trim();
+    if (isCompleted != null) updates['is_completed'] = isCompleted ? 1 : 0;
+    if (updates.isEmpty) return true;
+    final count = await db.update('reminders', updates, where: 'id = ?', whereArgs: [reminderId]);
+    if (count > 0) {
+      await _recordTaskAudit(
+        taskId: reminderId,
+        title: (updates['title'] ?? rows.first['title'] ?? reminderId).toString(),
+        action: isCompleted == true ? 'complete_reminder' : 'update_reminder',
+        caller: caller,
       );
     }
     return count > 0;
@@ -1550,14 +1605,45 @@ class LocalDbService {
     };
   }
 
-  Future<bool> deleteReminder(String reminderId) async {
+  Future<bool> deleteReminder(String reminderId, {String caller = 'user'}) async {
+    String title = reminderId;
     if (inMemoryOnly) {
+      for (final r in _memReminders) {
+        if (r['id'] == reminderId) {
+          title = (r['title'] ?? reminderId).toString();
+          break;
+        }
+      }
       final before = _memReminders.length;
       _memReminders.removeWhere((r) => r['id'] == reminderId);
+      await recordTombstone(reminderId, kind: 'reminder');
+      if (_memReminders.length < before) {
+        await _recordTaskAudit(
+          taskId: reminderId,
+          title: title,
+          action: 'delete_reminder',
+          caller: caller,
+          reason: 'deleted',
+        );
+      }
       return _memReminders.length < before;
     }
     final db = await _database();
+    try {
+      final rows = await db.query('reminders', where: 'id = ?', whereArgs: [reminderId], limit: 1);
+      if (rows.isNotEmpty) title = (rows.first['title'] ?? reminderId).toString();
+    } catch (_) {}
     final count = await db.delete('reminders', where: 'id = ?', whereArgs: [reminderId]);
+    await recordTombstone(reminderId, kind: 'reminder');
+    if (count > 0) {
+      await _recordTaskAudit(
+        taskId: reminderId,
+        title: title,
+        action: 'delete_reminder',
+        caller: caller,
+        reason: 'deleted',
+      );
+    }
     return count > 0;
   }
 
@@ -2719,6 +2805,7 @@ class LocalDbService {
       final db = await _database();
       await db.delete('todos', where: 'id = ?', whereArgs: [id]);
     }
+    await recordTombstone(id, kind: 'todo');
     await _recordTaskAudit(
       taskId: id,
       title: existing.title,
@@ -2727,6 +2814,140 @@ class LocalDbService {
       reason: reason ?? 'deleted',
     );
     return (await getTodo(id)) == null;
+  }
+
+  Future<void> _runV9ReminderTombstoneMigration(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS reminder_tombstones (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        deleted_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS fired_occurrences (
+        occurrence_id TEXT PRIMARY KEY,
+        reminder_id TEXT NOT NULL,
+        fire_at_ms INTEGER NOT NULL,
+        fired_at TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> recordTombstone(String id, {String kind = 'reminder'}) async {
+    final clean = id.trim();
+    if (clean.isEmpty) return;
+    _memTombstones.add(clean);
+    if (inMemoryOnly) return;
+    try {
+      final db = await _database();
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS reminder_tombstones (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          deleted_at TEXT NOT NULL
+        )
+      ''');
+      await db.insert(
+        'reminder_tombstones',
+        {
+          'id': clean,
+          'kind': kind,
+          'deleted_at': DateTime.now().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
+
+  Future<bool> isTombstoned(String id) async {
+    final clean = id.trim();
+    if (clean.isEmpty) return false;
+    if (_memTombstones.contains(clean)) return true;
+    if (inMemoryOnly) return false;
+    try {
+      final db = await _database();
+      final rows = await db.query(
+        'reminder_tombstones',
+        where: 'id = ?',
+        whereArgs: [clean],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        _memTombstones.add(clean);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Verifies against tombstones and active DB tables (`tasks`, `todos`,
+  /// `reminders`) that [itemId] still exists and is active/armed.
+  Future<bool> isReminderAllowedToFire(String itemId) async {
+    final clean = itemId.trim();
+    if (clean.isEmpty) return true;
+    if (await isTombstoned(clean)) return false;
+
+    final todo = await getTodo(clean);
+    if (todo != null) return !todo.done && todo.reminderEnabled;
+
+    final task = await getTask(clean);
+    if (task != null) return task.isActive && !task.isCompleted;
+
+    final rems = await listReminders(includeCompleted: true);
+    for (final r in rems) {
+      if (r['id'] == clean) {
+        final done = r['is_completed'] == 1 || r['is_completed'] == true;
+        return !done;
+      }
+    }
+    return false;
+  }
+
+  /// Atomically records `(reminderId + scheduledTimestamp)` so an individual
+  /// occurrence can never notify twice across AlarmManager / SafetyNet / boot.
+  Future<bool> claimOccurrenceIfUnfired(
+    String occurrenceId, {
+    required String reminderId,
+    required int fireAtMs,
+  }) async {
+    if (_memFiredOccurrences.contains(occurrenceId)) return false;
+    if (inMemoryOnly) {
+      _memFiredOccurrences.add(occurrenceId);
+      return true;
+    }
+    try {
+      final db = await _database();
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS fired_occurrences (
+          occurrence_id TEXT PRIMARY KEY,
+          reminder_id TEXT NOT NULL,
+          fire_at_ms INTEGER NOT NULL,
+          fired_at TEXT NOT NULL
+        )
+      ''');
+      final existing = await db.query(
+        'fired_occurrences',
+        where: 'occurrence_id = ?',
+        whereArgs: [occurrenceId],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        _memFiredOccurrences.add(occurrenceId);
+        return false;
+      }
+      await db.insert('fired_occurrences', {
+        'occurrence_id': occurrenceId,
+        'reminder_id': reminderId,
+        'fire_at_ms': fireAtMs,
+        'fired_at': DateTime.now().toIso8601String(),
+      });
+      _memFiredOccurrences.add(occurrenceId);
+      return true;
+    } catch (_) {
+      _memFiredOccurrences.add(occurrenceId);
+      return true;
+    }
   }
 
   /// Mirrors non-secret profile + onboarding state inside SQLCipher `meta_flags`.

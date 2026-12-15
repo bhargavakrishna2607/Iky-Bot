@@ -60,6 +60,9 @@ class TaskProvider extends ChangeNotifier {
       _todos.where((t) => t.done).toList();
 
   List<Map<String, dynamic>> get reminders => List.unmodifiable(_reminders);
+  int get activeRemindersCount => _reminders
+      .where((r) => r['is_completed'] != true && r['is_completed'] != 1)
+      .length;
   List<Map<String, dynamic>> get calendarEvents =>
       List.unmodifiable(_calendarEvents);
   List<Map<String, dynamic>> get todayCalendarEvents =>
@@ -147,6 +150,15 @@ class TaskProvider extends ChangeNotifier {
     try {
       await _syncNotifications();
       await _syncTodoNotifications();
+      if (_localNotifications?.isPlatformInitSkipped != true) {
+        final orphans = await AlarmAudioService.reconcileWithDatabase(_db);
+        if (orphans.isNotEmpty) {
+          DiagnosticLogService.instance.log(
+            'AlarmReconcile',
+            'Cancelled ${orphans.length} orphan reminder alarm(s): ${orphans.join(', ')}',
+          );
+        }
+      }
       if (_voiceService != null) {
         for (final r in _reminders) {
           final done = r['is_completed'] == 1 || r['is_completed'] == true;
@@ -202,6 +214,15 @@ class TaskProvider extends ChangeNotifier {
       }
       await _syncNotifications();
       await _syncTodoNotifications();
+      if (_localNotifications?.isPlatformInitSkipped != true) {
+        final orphans = await AlarmAudioService.reconcileWithDatabase(_db);
+        if (orphans.isNotEmpty) {
+          DiagnosticLogService.instance.log(
+            'AlarmReconcile',
+            'Cancelled ${orphans.length} orphan reminder alarm(s): ${orphans.join(', ')}',
+          );
+        }
+      }
     } catch (e) {
       DiagnosticLogService.instance.log('Tasks', 'loadTasks error: $e');
       _errorMessage = 'Could not load tasks right now.';
@@ -217,7 +238,9 @@ class TaskProvider extends ChangeNotifier {
   }
 
   void setSegment(String segment) {
-    if (segment != 'todo' && segment != 'routines') return;
+    if (segment != 'todo' && segment != 'reminders' && segment != 'routines') {
+      return;
+    }
     _selectedSegment = segment;
     notifyListeners();
   }
@@ -387,10 +410,109 @@ class TaskProvider extends ChangeNotifier {
         existing!.calendarEventId!.isNotEmpty) {
       await deleteTrackedCalendarEvent(existing.calendarEventId!);
     }
-    await _localNotifications?.cancelTodoReminder(todoId);
+    await _localNotifications?.cancelTodoReminder(
+      todoId,
+      todoTitle: existing?.title,
+      voiceService: _voiceService,
+      spokenName: _safeSpokenName(),
+    );
     _todos = List<TodoItem>.from(await _db.listTodos());
     notifyListeners();
     return true;
+  }
+
+  Future<Map<String, dynamic>> addReminderItem({
+    required String title,
+    String? dueDate,
+  }) async {
+    final created = await _db.createReminder(title: title, dueDate: dueDate);
+    final rem = created['reminder'] is Map
+        ? Map<String, dynamic>.from(created['reminder'] as Map)
+        : const <String, dynamic>{};
+    final remId = (rem['id'] ?? '').toString();
+    if (remId.isNotEmpty) {
+      await _localNotifications?.scheduleChatReminder(
+        reminderId: remId,
+        title: title,
+        dueDateIsoOrYmd: dueDate,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+        userName: _safeUserName(),
+        fallbackTime: _fallbackTodoTime(),
+      );
+    }
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return created;
+  }
+
+  Future<bool> updateReminderItem(
+    String reminderId, {
+    String? title,
+    String? dueDate,
+    bool? isCompleted,
+  }) async {
+    final existing = _reminders.where((r) => r['id'] == reminderId).toList();
+    final oldTitle =
+        existing.isNotEmpty ? (existing.first['title'] ?? '').toString() : null;
+    final ok = await _db.updateReminder(
+      reminderId,
+      title: title,
+      dueDate: dueDate,
+      isCompleted: isCompleted,
+      caller: 'TaskProvider.updateReminderItem',
+    );
+    if (!ok) return false;
+    if (isCompleted == true) {
+      await _localNotifications?.cancelChatReminder(
+        reminderId,
+        title: oldTitle,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+    } else {
+      final finalTitle =
+          (title != null && title.trim().isNotEmpty) ? title.trim() : (oldTitle ?? 'Reminder');
+      final finalDue = dueDate ??
+          (existing.isNotEmpty ? existing.first['due_date']?.toString() : null);
+      await _localNotifications?.scheduleChatReminder(
+        reminderId: reminderId,
+        title: finalTitle,
+        dueDateIsoOrYmd: finalDue,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+        userName: _safeUserName(),
+        fallbackTime: _fallbackTodoTime(),
+      );
+    }
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> deleteReminderItem(String reminderId, {String? title}) async {
+    final existing = _reminders.where((r) => r['id'] == reminderId).toList();
+    final resolvedTitle = title ??
+        (existing.isNotEmpty ? (existing.first['title'] ?? '').toString() : null);
+    final ok = await _db.deleteReminder(
+      reminderId,
+      caller: 'TaskProvider.deleteReminderItem',
+    );
+    await _localNotifications?.cancelChatReminder(
+      reminderId,
+      title: resolvedTitle,
+      voiceService: _voiceService,
+      spokenName: _safeSpokenName(),
+    );
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return ok;
   }
 
   Future<void> toggleTaskStatus(String taskId) async {
@@ -564,9 +686,7 @@ class TaskProvider extends ChangeNotifier {
   }
 
   Future<void> completeReminder(String reminderId) async {
-    await _db.deleteReminder(reminderId);
-    _reminders = await _db.listReminders();
-    notifyListeners();
+    await deleteReminderItem(reminderId);
   }
 
   Future<Map<String, dynamic>> createCalendarEventForTask({

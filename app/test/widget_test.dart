@@ -4633,6 +4633,164 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('v2.0.9 Part 2 - Unified Reminders, Tombstones, Orphan Reconcile & Memory Guard', () {
+    test('Deleted reminders stay tombstoned, SafetyNet & snoozes purge cleanly, duplicates are suppressed & reconcile cancels orphans', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = LocalDbService(inMemoryOnly: true);
+      await db.initialize();
+
+      // Create across all 3 reminder types
+      final remRes = await db.createReminder(
+        title: 'CDA Lab follow-up',
+        dueDate: '2026-12-16 09:00',
+      );
+      final remId = (remRes['reminder'] as Map)['id'].toString();
+      final task = await db.createTask(
+        title: 'Hydration check',
+        triggerType: 'time',
+        scheduleType: 'daily',
+        timeOfDay: '11:00',
+      );
+      final todo = await db.createTodo(
+        title: 'Pay bill',
+        dueDate: '2026-12-16',
+        reminderEnabled: true,
+        reminderTime: '09:00',
+      );
+
+      expect(await db.isReminderAllowedToFire(remId), isTrue);
+      expect(await db.isReminderAllowedToFire(task.id), isTrue);
+      expect(await db.isReminderAllowedToFire(todo!.id), isTrue);
+
+      // Seed SafetyNet including an orphan and snooze entry
+      final prefs = await SharedPreferences.getInstance();
+      final futureMs = DateTime.now().add(const Duration(minutes: 30)).millisecondsSinceEpoch;
+      await prefs.setString(
+        ikySafetyNetRemindersKey,
+        jsonEncode({
+          remId: {'alarm_id': 300001, 'fire_at_ms': futureMs, 'fired': false, 'params': {'task_id': remId}},
+          'stale_orphan_id': {'alarm_id': 399999, 'fire_at_ms': futureMs, 'fired': false, 'params': {'task_id': 'stale_orphan_id'}},
+        }),
+      );
+
+      // Delete reminder -> tombstone set, SafetyNet purged, allowedToFire false
+      expect(await db.deleteReminder(remId), isTrue);
+      expect(await db.isTombstoned(remId), isTrue);
+      expect(await db.isReminderAllowedToFire(remId), isFalse);
+      await AlarmAudioService.cancelAlarm(300001, taskId: remId);
+
+      // Reconcile cancels remaining orphan SafetyNet entries while keeping active task & todo
+      final cancelled = await AlarmAudioService.reconcileWithDatabase(
+        db,
+        skipPlatformChannel: true,
+      );
+      expect(cancelled, contains('safetynet:stale_orphan_id'));
+      final rawAfter = prefs.getString(ikySafetyNetRemindersKey) ?? '{}';
+      final decodedAfter = jsonDecode(rawAfter) as Map;
+      expect(decodedAfter.containsKey(remId), isFalse);
+      expect(decodedAfter.containsKey('stale_orphan_id'), isFalse);
+
+      // Unique occurrence ledger prevents duplicate firing
+      expect(
+        await db.claimOccurrenceIfUnfired('occ_1', reminderId: task.id, fireAtMs: 1765700000),
+        isTrue,
+      );
+      expect(
+        await db.claimOccurrenceIfUnfired('occ_1', reminderId: task.id, fireAtMs: 1765700000),
+        isFalse,
+      );
+
+      // Delete repeating task & todo -> tombstoned cleanly
+      await db.deleteTask(task.id);
+      await db.deleteTodo(todo.id);
+      expect(await db.isReminderAllowedToFire(task.id), isFalse);
+      expect(await db.isReminderAllowedToFire(todo.id), isFalse);
+    });
+
+    testWidgets('TasksScreen shows Reminders segment with Edit & Delete and MemoryService blocks inferred reminder habits', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+
+      final h = _TestHarness();
+      await h.tasks.addReminderItem(
+        title: 'CDA Lab follow-up',
+        dueDate: '2026-12-16 09:00',
+      );
+
+      await tester.pumpWidget(h.wrap(const TasksScreen(), textScale: 1.3));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Reminders (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('CDA Lab follow-up'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Delete reminder'));
+      await tester.pumpAndSettle();
+      expect(find.text('CDA Lab follow-up'), findsNothing);
+      expect(await h.db.listReminders(), isEmpty);
+
+      // Memory guard rejects "Prefers to keep all task reminders enabled"
+      expect(
+        MemoryService.isForbiddenBehavioralInference(
+          'Prefers to keep all task reminders enabled',
+        ),
+        isTrue,
+      );
+      final client = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'text': jsonEncode({
+                        'rolling_summary': 'Discussed lab.',
+                        'memories': [
+                          {
+                            'text': 'Prefers to keep all task reminders enabled',
+                            'category': 'preference',
+                            'sensitive': false,
+                          },
+                          {
+                            'text': 'Studies at Night Owl Lab',
+                            'category': 'fact',
+                            'sensitive': false,
+                          },
+                        ],
+                      })
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          200,
+        );
+      });
+      final secrets = SecretStoreService(skipPlatformInit: true)
+        ..setTestOverrides(geminiKey: 'AIzaTestKey123456');
+      final memSvc = MemoryService(db: h.db, secrets: secrets, httpClient: client);
+      await memSvc.extractAndSummarize(
+        conversationId: 'c_guard',
+        messages: [
+          ChatMessage(
+            id: 'u1',
+            text: 'Delete my lab reminder',
+            isUser: true,
+            timestamp: DateTime.now(),
+          ),
+        ],
+      );
+      final savedMems = await h.db.listMemoryItems();
+      expect(savedMems.any((m) => m.text.contains('keep all task reminders')), isFalse);
+      expect(savedMems.any((m) => m.text == 'Studies at Night Owl Lab'), isTrue);
+      await tester.pump(const Duration(milliseconds: 50));
+    });
+  });
 }
 
 http.StreamedResponse _streamModelsJson() {

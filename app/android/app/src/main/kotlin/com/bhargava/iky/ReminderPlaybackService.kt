@@ -102,13 +102,19 @@ class ReminderPlaybackService : Service() {
             }
         )
 
-        // Advance recurring alarm cleanly in native storage.
-        if (mode != "one_off") {
+        // Advance recurring alarm cleanly in native storage ONLY if not tombstoned.
+        if (mode != "one_off" && !ReminderStore.isTombstoned(this, taskId, alarmId)) {
             val nextMs = ReminderStore.computeNextOccurrenceMs(payload)
             payload.put("fire_at_ms", nextMs)
             ReminderStore.saveAndSchedule(this, payload)
         } else {
-            ReminderStore.cancelReminder(this, alarmId, channelKey)
+            ReminderStore.cancelReminder(
+                this,
+                alarmId,
+                channelKey = channelKey,
+                taskId = taskId.ifEmpty { null },
+                markTombstone = false,
+            )
         }
 
         if (!readAloud) {

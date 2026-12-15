@@ -13,11 +13,23 @@ const String ikyEmailPollUniqueName = 'iky_periodic_email_poll';
 const String ikyEmailPollTaskName = 'pollNewEmails';
 const String ikyUpdateCheckUniqueName = 'iky_periodic_update_check';
 const String ikyUpdateCheckTaskName = 'checkAppUpdates';
+const String ikyReconcileUniqueName = 'iky_daily_reconcile';
+const String ikyReconcileTaskName = 'reconcileAlarms';
 
 @pragma('vm:entry-point')
 void ikyCallbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
     try {
+      if (taskName == ikyReconcileTaskName) {
+        final db = LocalDbService();
+        try {
+          await db.initialize();
+          await AlarmAudioService.reconcileWithDatabase(db);
+        } finally {
+          await db.close();
+        }
+        return true;
+      }
       if (taskName == ikyUpdateCheckTaskName) {
         final localNotif = LocalNotificationService();
         await localNotif.initialize(requestPermissions: false);
@@ -111,6 +123,12 @@ class BackgroundWorkerService {
         ikyUpdateCheckTaskName,
         frequency: const Duration(hours: 12),
         constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      );
+      await Workmanager().registerPeriodicTask(
+        ikyReconcileUniqueName,
+        ikyReconcileTaskName,
+        frequency: const Duration(hours: 24),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
       );
     } catch (e) {

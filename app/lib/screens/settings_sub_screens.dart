@@ -64,7 +64,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) => DefaultTabController(
-      length: 3,
+      length: 5,
       child: SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.72,
         child: Column(
@@ -98,6 +98,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
               ),
             ),
             TabBar(
+              isScrollable: true,
               labelColor: pal.textPrimary,
               unselectedLabelColor: pal.textSecondary,
               indicatorColor: AppColors.pastelTeal,
@@ -105,6 +106,8 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                 Tab(text: 'Diagnostics'),
                 Tab(text: 'Task History'),
                 Tab(text: 'Startup report'),
+                Tab(text: 'Scheduled alarms'),
+                Tab(text: 'Fire log'),
               ],
             ),
             Divider(height: 1, color: pal.border),
@@ -267,6 +270,90 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                                       ),
                                     )),
                             ],
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: AlarmAudioService.getScheduledAlarmsSnapshot(),
+                    builder: (_, snap) {
+                      if (!snap.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final rows = snap.data!;
+                      if (rows.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'No native alarms currently armed.',
+                            style: TextStyle(color: pal.textSecondary),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: rows.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 10,
+                          color: pal.border.withValues(alpha: 0.6),
+                        ),
+                        itemBuilder: (_, i) {
+                          final r = rows[i];
+                          final ms = (r['fire_at_ms'] as num?)?.toInt() ?? 0;
+                          final at = ms > 0
+                              ? DateTime.fromMillisecondsSinceEpoch(ms)
+                                  .toLocal()
+                                  .toString()
+                              : 'unset';
+                          return SelectableText(
+                            '[alarm=${r['alarm_id']}] ${r['task_title']} (${r['mode']}, task=${r['task_id']}) -> $at',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.35,
+                              color: pal.textPrimary,
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: AlarmAudioService.getFireLogSnapshot(),
+                    builder: (_, snap) {
+                      if (!snap.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final rows = snap.data!;
+                      if (rows.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'No reminder triggers recorded yet.',
+                            style: TextStyle(color: pal.textSecondary),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: rows.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 10,
+                          color: pal.border.withValues(alpha: 0.6),
+                        ),
+                        itemBuilder: (_, i) {
+                          final r = rows[i];
+                          final ms = (r['ts_ms'] as num?)?.toInt() ?? 0;
+                          final ts = ms > 0
+                              ? DateTime.fromMillisecondsSinceEpoch(ms)
+                                  .toLocal()
+                                  .toIso8601String()
+                              : '';
+                          return SelectableText(
+                            '[$ts] id=${r['id']} src=${r['source']} trigger=${r['trigger']} — ${r['outcome']}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.35,
+                              color: pal.textPrimary,
+                            ),
                           );
                         },
                       );
