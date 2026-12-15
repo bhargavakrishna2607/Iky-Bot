@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+import '../models/chat_message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
@@ -304,6 +306,139 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  static bool _shouldShowDateDivider(List<ChatMessage> msgs, int index) {
+    final msg = msgs[index];
+    if (msg.id == 'welcome_1') return false;
+    final d = msg.timestamp.toLocal();
+    for (int i = index - 1; i >= 0; i--) {
+      if (msgs[i].id == 'welcome_1') continue;
+      final prev = msgs[i].timestamp.toLocal();
+      return d.year != prev.year || d.month != prev.month || d.day != prev.day;
+    }
+    return true;
+  }
+
+  static String _formatDateDivider(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(local.year, local.month, local.day);
+    final diff = today.difference(target).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return DateFormat('MMM d, y').format(local);
+  }
+
+  Future<void> _showEditMessageSheet(
+    BuildContext context,
+    ChatMessage message,
+  ) async {
+    final pal = IkyPalette.of(context);
+    final ctrl = TextEditingController(text: message.text);
+    final edited = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: pal.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          18,
+          20,
+          MediaQuery.of(ctx).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Edit message',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: pal.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Saving will regenerate the reply from this message.',
+              style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLines: 5,
+              minLines: 2,
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: pal.cardSubtle,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide(color: pal.border),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () {
+                    final v = ctrl.text.trim();
+                    if (v.isNotEmpty) Navigator.pop(ctx, v);
+                  },
+                  child: const Text('Save & resend'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (edited != null && context.mounted) {
+      await context
+          .read<ChatProvider>()
+          .editAndResendMessage(message.id, edited);
+    }
+  }
+
+  Future<void> _confirmDeleteMessage(
+    BuildContext context,
+    ChatMessage message,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Delete this message?'),
+        content: const Text(
+          'This removes the message from this conversation.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await context.read<ChatProvider>().deleteMessage(message.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
@@ -419,11 +554,65 @@ class _ChatScreenState extends State<ChatScreen> {
                               );
                             }
                             final message = chatProvider.messages[index];
+                            final lastAssistantIdx = chatProvider.messages
+                                .lastIndexWhere(
+                                    (m) => !m.isUser && m.id != 'welcome_1');
+                            final showDateChip = _shouldShowDateDivider(
+                              chatProvider.messages,
+                              index,
+                            );
                             return RepaintBoundary(
                               key: ValueKey<String>(message.id),
-                              child: ChatBubble(
-                                message: message,
-                                onConfirmAction: (actionId, confirm) {
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (showDateChip)
+                                    Center(
+                                      child: Container(
+                                        margin: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: pal.cardSubtle,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border:
+                                              Border.all(color: pal.border),
+                                        ),
+                                        child: Text(
+                                          _formatDateDivider(message.timestamp),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: pal.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ChatBubble(
+                                    message: message,
+                                    showRegenerate: !message.isUser &&
+                                        index == lastAssistantIdx,
+                                    onEdit: message.isUser &&
+                                            message.id != 'welcome_1'
+                                        ? () => _showEditMessageSheet(
+                                            context, message)
+                                        : null,
+                                    onRegenerate: !message.isUser &&
+                                            message.id != 'welcome_1'
+                                        ? () => chatProvider
+                                            .regenerateLastReply(
+                                                assistantMessageId: message.id)
+                                        : null,
+                                    onDelete: message.id != 'welcome_1'
+                                        ? () => _confirmDeleteMessage(
+                                            context, message)
+                                        : null,
+                                    onConfirmAction: (actionId, confirm) {
                                   chatProvider.resolveConfirmation(
                                     message.id,
                                     actionId,
@@ -503,6 +692,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                     );
                                   }
                                 },
+                              ),
+                                ],
                               ),
                             );
                           },
@@ -724,10 +915,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  if (chatProvider.canStop && !_hasDraftText && !voiceService.isListening)
+                  if (chatProvider.canStop)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Pressable(
+                        key: const Key('composer_stop_btn'),
                         onTap: () => chatProvider.cancelActiveRequest(),
                         borderRadius: BorderRadius.circular(24),
                         child: Tooltip(

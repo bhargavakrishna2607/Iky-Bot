@@ -256,25 +256,125 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> startNewChat() async {
-    _isLoading = true;
-    notifyListeners();
-
+    cancelActiveRequest();
     final prevConvId = _conversationId;
     final prevMsgs = List<ChatMessage>.from(_messages);
-    try {
-      if (prevMsgs.where((m) => m.isUser).length >= 2) {
-        unawaited(_extractFromMessages(prevConvId, prevMsgs));
-      }
-      final created = await _db.createConversation(title: 'New Chat');
-      _conversationId = created.id;
-      await _persistActiveId(created.id);
-      _messages.clear();
-      _addWelcomeGreeting();
-      await refreshConversations();
-    } finally {
-      _isLoading = false;
-      notifyListeners();
+    if (prevMsgs.where((m) => m.isUser).length >= 2) {
+      unawaited(_extractFromMessages(prevConvId, prevMsgs));
     }
+    _conversationId = null;
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_prefConvKey);
+      } catch (_) {}
+    }
+    _messages.clear();
+    _addWelcomeGreeting();
+    notifyListeners();
+  }
+
+  Future<void> editAndResendMessage(
+    String messageId,
+    String editedText,
+  ) async {
+    final clean = editedText.trim();
+    if (clean.isEmpty) return;
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx == -1 || !_messages[idx].isUser) return;
+
+    final wasVoice = _messages[idx].isVoice;
+    cancelActiveRequest();
+
+    final idsToRemove =
+        _messages.sublist(idx).map((m) => m.id).where((id) => id != 'welcome_1').toList();
+    _messages.removeRange(idx, _messages.length);
+    if (_messages.isEmpty) _addWelcomeGreeting();
+    notifyListeners();
+
+    if (_conversationId != null && idsToRemove.isNotEmpty) {
+      await _db.deleteMessagesByIds(
+        conversationId: _conversationId!,
+        messageIds: idsToRemove,
+      );
+      if (!await _convStillExists(_conversationId!)) {
+        _conversationId = null;
+      }
+      await refreshConversations();
+    }
+
+    await sendMessage(clean, isVoice: wasVoice);
+  }
+
+  Future<void> regenerateLastReply({String? assistantMessageId}) async {
+    int targetIdx;
+    if (assistantMessageId != null) {
+      targetIdx = _messages.indexWhere((m) => m.id == assistantMessageId);
+    } else {
+      targetIdx = _messages.lastIndexWhere((m) => !m.isUser && m.id != 'welcome_1');
+    }
+    if (targetIdx <= 0) return;
+
+    int userIdx = -1;
+    for (int i = targetIdx - 1; i >= 0; i--) {
+      if (_messages[i].isUser) {
+        userIdx = i;
+        break;
+      }
+    }
+    if (userIdx == -1) return;
+
+    final userText = _messages[userIdx].text;
+    final wasVoice = _messages[userIdx].isVoice;
+    cancelActiveRequest();
+
+    final idsToRemove = _messages
+        .sublist(userIdx)
+        .map((m) => m.id)
+        .where((id) => id != 'welcome_1')
+        .toList();
+    _messages.removeRange(userIdx, _messages.length);
+    if (_messages.isEmpty) _addWelcomeGreeting();
+    notifyListeners();
+
+    if (_conversationId != null && idsToRemove.isNotEmpty) {
+      await _db.deleteMessagesByIds(
+        conversationId: _conversationId!,
+        messageIds: idsToRemove,
+      );
+      if (!await _convStillExists(_conversationId!)) {
+        _conversationId = null;
+      }
+      await refreshConversations();
+    }
+
+    await sendMessage(userText, isVoice: wasVoice);
+  }
+
+  Future<void> deleteMessage(String messageId) async {
+    if (messageId == 'welcome_1') return;
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return;
+
+    _messages.removeAt(idx);
+    if (_messages.isEmpty) _addWelcomeGreeting();
+    notifyListeners();
+
+    if (_conversationId != null) {
+      await _db.deleteMessage(
+        conversationId: _conversationId!,
+        messageId: messageId,
+      );
+      if (!await _convStillExists(_conversationId!)) {
+        _conversationId = null;
+      }
+      await refreshConversations();
+    }
+  }
+
+  Future<bool> _convStillExists(String convId) async {
+    final list = await _db.listConversations();
+    return list.any((c) => c.id == convId);
   }
 
   Future<void> deleteConversation(String convId) async {

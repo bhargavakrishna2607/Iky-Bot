@@ -1074,13 +1074,38 @@ class LocalDbService {
     _memLegacyPurged = true;
   }
 
+  bool _emptyConvsPrunedOnce = false;
+
   /// Initializes storage cleanly with ZERO auto-seeded tasks, routines, or reminders.
   Future<void> initialize() async {
     if (inMemoryOnly) {
       runLegacyPurgeInMemoryForTest();
+      if (!_emptyConvsPrunedOnce) {
+        _emptyConvsPrunedOnce = true;
+        await pruneEmptyConversations();
+      }
       return;
     }
-    await _database();
+    final db = await _database();
+    if (!_emptyConvsPrunedOnce) {
+      _emptyConvsPrunedOnce = true;
+      try {
+        final done = await db.query(
+          'meta_flags',
+          where: 'key = ?',
+          whereArgs: ['empty_convs_pruned_v209'],
+          limit: 1,
+        );
+        if (done.isEmpty) {
+          await pruneEmptyConversations();
+          await db.insert(
+            'meta_flags',
+            {'key': 'empty_convs_pruned_v209', 'value': '1'},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      } catch (_) {}
+    }
   }
 
   /// Kept as an alias so existing callers compile cleanly; never seeds defaults.
@@ -1650,16 +1675,71 @@ class LocalDbService {
   // ------------------------------------------------------------------
   // CONVERSATIONS & MESSAGES
   // ------------------------------------------------------------------
+  static String plainTextPreview(String raw) {
+    var text = raw.trim();
+    if (text.isEmpty) return '';
+    text = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' [code] ');
+    text = text.replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\([^)]+\)'),
+      (m) => m.group(1) ?? '',
+    );
+    text = text
+        .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'^[\-\*\•]\s+', multiLine: true), '')
+        .replaceAll('**', '')
+        .replaceAll('__', '')
+        .replaceAll('`', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return text;
+  }
+
+  static String plainTextTitle(String raw, {int maxChars = 42}) {
+    final clean = plainTextPreview(raw);
+    if (clean.isEmpty) return 'New Chat';
+    if (clean.length <= maxChars) return clean;
+    return '${clean.substring(0, maxChars).trimRight()}...';
+  }
+
+  /// Removes ONLY empty conversations (0 message rows). Never deletes real history.
+  Future<int> pruneEmptyConversations() async {
+    if (inMemoryOnly) {
+      final nonEmptyIds = _memMessages
+          .map((m) => (m['conversation_id'] ?? '').toString())
+          .toSet();
+      final before = _memConversations.length;
+      _memConversations.removeWhere((c) {
+        final id = (c['id'] ?? '').toString();
+        final cnt = (c['message_count'] as int? ?? 0);
+        return cnt == 0 && !nonEmptyIds.contains(id);
+      });
+      return before - _memConversations.length;
+    }
+    final db = await _database();
+    return db.delete(
+      'conversations',
+      where:
+          'id NOT IN (SELECT DISTINCT conversation_id FROM messages)',
+    );
+  }
+
   Future<List<ConversationSummary>> listConversations() async {
     await initializeAndSeed();
     if (inMemoryOnly) {
       return _memConversations
           .map((c) => ConversationSummary(
                 id: c['id'] as String,
-                title: c['title'] as String,
-                lastMessage: c['last_message'] as String?,
-                lastUserMessage: c['last_user_message'] as String?,
-                lastAssistantMessage: c['last_assistant_message'] as String?,
+                title: plainTextTitle((c['title'] ?? '').toString()),
+                lastMessage: c['last_message'] != null
+                    ? plainTextPreview((c['last_message'] ?? '').toString())
+                    : null,
+                lastUserMessage: c['last_user_message'] != null
+                    ? plainTextPreview((c['last_user_message'] ?? '').toString())
+                    : null,
+                lastAssistantMessage: c['last_assistant_message'] != null
+                    ? plainTextPreview(
+                        (c['last_assistant_message'] ?? '').toString())
+                    : null,
                 messageCount: c['message_count'] as int? ?? 0,
                 createdAt: DateTime.parse(c['created_at'] as String),
                 updatedAt: DateTime.parse(c['updated_at'] as String),
@@ -1671,10 +1751,17 @@ class LocalDbService {
     return rows
         .map((r) => ConversationSummary(
               id: r['id'] as String,
-              title: (r['title'] as String?) ?? 'New Chat',
-              lastMessage: r['last_message'] as String?,
-              lastUserMessage: r['last_user_message'] as String?,
-              lastAssistantMessage: r['last_assistant_message'] as String?,
+              title: plainTextTitle((r['title'] as String?) ?? 'New Chat'),
+              lastMessage: r['last_message'] != null
+                  ? plainTextPreview((r['last_message'] ?? '').toString())
+                  : null,
+              lastUserMessage: r['last_user_message'] != null
+                  ? plainTextPreview((r['last_user_message'] ?? '').toString())
+                  : null,
+              lastAssistantMessage: r['last_assistant_message'] != null
+                  ? plainTextPreview(
+                      (r['last_assistant_message'] ?? '').toString())
+                  : null,
               messageCount: (r['message_count'] as int?) ?? 0,
               createdAt: DateTime.tryParse((r['created_at'] as String?) ?? '') ??
                   DateTime.now(),
@@ -1843,19 +1930,17 @@ class LocalDbService {
       if (idx != -1) {
         final c = _memConversations[idx];
         final prevCount = (c['message_count'] as int? ?? 0);
-        c['last_message'] = message.text;
+        c['last_message'] = plainTextPreview(message.text);
         if (message.isUser) {
-          c['last_user_message'] = message.text;
+          c['last_user_message'] = plainTextPreview(message.text);
           c['last_assistant_message'] = '';
         } else if (message.id != 'welcome_1') {
-          c['last_assistant_message'] = message.text;
+          c['last_assistant_message'] = plainTextPreview(message.text);
         }
         c['message_count'] = prevCount + 1;
         c['updated_at'] = nowIso;
-        if (message.isUser && prevCount == 0 && (c['title'] == 'New Chat')) {
-          c['title'] = message.text.length > 36
-              ? '${message.text.substring(0, 36)}...'
-              : message.text;
+        if (message.isUser && (prevCount == 0 || c['title'] == 'New Chat')) {
+          c['title'] = plainTextTitle(message.text);
         }
       }
       return;
@@ -1888,22 +1973,20 @@ class LocalDbService {
       final conv = convRows.first;
       final prevCount = (conv['message_count'] as int?) ?? 0;
       String nextTitle = (conv['title'] as String?) ?? 'New Chat';
-      if (message.isUser && prevCount == 0 && nextTitle == 'New Chat') {
-        nextTitle = message.text.length > 36
-            ? '${message.text.substring(0, 36)}...'
-            : message.text;
+      if (message.isUser && (prevCount == 0 || nextTitle == 'New Chat')) {
+        nextTitle = plainTextTitle(message.text);
       }
       final updateFields = <String, Object?>{
         'title': nextTitle,
-        'last_message': message.text,
+        'last_message': plainTextPreview(message.text),
         'message_count': prevCount + 1,
         'updated_at': nowIso,
       };
       if (message.isUser) {
-        updateFields['last_user_message'] = message.text;
+        updateFields['last_user_message'] = plainTextPreview(message.text);
         updateFields['last_assistant_message'] = '';
       } else if (message.id != 'welcome_1') {
-        updateFields['last_assistant_message'] = message.text;
+        updateFields['last_assistant_message'] = plainTextPreview(message.text);
       }
       await db.update(
         'conversations',
@@ -1912,6 +1995,85 @@ class LocalDbService {
         whereArgs: [conversationId],
       );
     }
+  }
+
+  Future<void> _syncConversationMetadata(String conversationId) async {
+    final remaining = await getConversationMessages(conversationId);
+    if (remaining.isEmpty) {
+      await deleteConversation(conversationId);
+      return;
+    }
+    String lastUser = '';
+    String lastAssistant = '';
+    String firstUser = '';
+    for (final m in remaining) {
+      if (m.isUser) {
+        if (firstUser.isEmpty) firstUser = m.text;
+        lastUser = plainTextPreview(m.text);
+        lastAssistant = '';
+      } else if (m.id != 'welcome_1') {
+        lastAssistant = plainTextPreview(m.text);
+      }
+    }
+    final lastMsg = plainTextPreview(remaining.last.text);
+    final updatedIso = remaining.last.timestamp.toIso8601String();
+    final title = firstUser.isNotEmpty ? plainTextTitle(firstUser) : 'New Chat';
+
+    if (inMemoryOnly) {
+      final idx = _memConversations.indexWhere((c) => c['id'] == conversationId);
+      if (idx != -1) {
+        _memConversations[idx]['title'] = title;
+        _memConversations[idx]['last_message'] = lastMsg;
+        _memConversations[idx]['last_user_message'] = lastUser;
+        _memConversations[idx]['last_assistant_message'] = lastAssistant;
+        _memConversations[idx]['message_count'] = remaining.length;
+        _memConversations[idx]['updated_at'] = updatedIso;
+      }
+      return;
+    }
+    final db = await _database();
+    await db.update(
+      'conversations',
+      {
+        'title': title,
+        'last_message': lastMsg,
+        'last_user_message': lastUser,
+        'last_assistant_message': lastAssistant,
+        'message_count': remaining.length,
+        'updated_at': updatedIso,
+      },
+      where: 'id = ?',
+      whereArgs: [conversationId],
+    );
+  }
+
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  }) =>
+      deleteMessagesByIds(conversationId: conversationId, messageIds: [messageId]);
+
+  Future<void> deleteMessagesByIds({
+    required String conversationId,
+    required List<String> messageIds,
+  }) async {
+    if (messageIds.isEmpty) return;
+    await initializeAndSeed();
+    if (inMemoryOnly) {
+      final idSet = messageIds.toSet();
+      _memMessages.removeWhere((m) =>
+          m['conversation_id'] == conversationId &&
+          idSet.contains((m['id'] ?? '').toString()));
+    } else {
+      final db = await _database();
+      final placeholders = List.filled(messageIds.length, '?').join(',');
+      await db.delete(
+        'messages',
+        where: 'conversation_id = ? AND id IN ($placeholders)',
+        whereArgs: [conversationId, ...messageIds],
+      );
+    }
+    await _syncConversationMetadata(conversationId);
   }
 
   /// Appends a system/assistant message (such as a fired reminder record) into

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/chat_message.dart';
 import '../providers/settings_provider.dart';
 import '../services/voice_service.dart';
@@ -19,6 +21,11 @@ class ChatBubble extends StatelessWidget {
   final void Function(String actionType, ChatMessage message)? onActionLink;
   final VoidCallback? onSpeak;
   final VoidCallback? onSpeakFull;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRegenerate;
+  final VoidCallback? onDelete;
+  final bool showRegenerate;
+  final void Function(String href)? onLinkTapOverride;
 
   const ChatBubble({
     super.key,
@@ -27,7 +34,143 @@ class ChatBubble extends StatelessWidget {
     this.onActionLink,
     this.onSpeak,
     this.onSpeakFull,
+    this.onEdit,
+    this.onRegenerate,
+    this.onDelete,
+    this.showRegenerate = false,
+    this.onLinkTapOverride,
   });
+
+  /// Converts bare URLs, email addresses, and phone numbers into clickable links
+  /// outside fenced/inline code blocks and existing markdown links.
+  static String linkifyPlainEntities(String input) {
+    if (input.isEmpty) return input;
+    final segments = RegExp(
+      r'(```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\))',
+    );
+    final out = StringBuffer();
+    int cursor = 0;
+
+    String transformPlain(String chunk) {
+      var s = chunk.replaceAllMapped(
+        RegExp(r'(?<![(\w])(https?://[^\s<>()]+)'),
+        (m) {
+          var url = m.group(1)!;
+          var trail = '';
+          while (url.isNotEmpty && '.,;:!?)'.contains(url[url.length - 1])) {
+            trail = url[url.length - 1] + trail;
+            url = url.substring(0, url.length - 1);
+          }
+          if (url.isEmpty) return m.group(1)!;
+          return '[$url]($url)$trail';
+        },
+      );
+      s = s.replaceAllMapped(
+        RegExp(r'(?<![\w:])([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})'),
+        (m) {
+          final email = m.group(1)!;
+          return '[$email](mailto:$email)';
+        },
+      );
+      s = s.replaceAllMapped(
+        RegExp(r'(?<![\w/])(\+?\d[\d\-\s]{7,}\d)(?![\w\d])'),
+        (m) {
+          final rawPhone = m.group(1)!.trim();
+          final digits = rawPhone.replaceAll(RegExp(r'[^\d+]'), '');
+          if (digits.length < 8 || rawPhone.contains(RegExp(r'\d{4}-\d{2}-\d{2}'))) {
+            return rawPhone;
+          }
+          return '[$rawPhone](tel:$digits)';
+        },
+      );
+      return s;
+    }
+
+    for (final match in segments.allMatches(input)) {
+      if (match.start > cursor) {
+        out.write(transformPlain(input.substring(cursor, match.start)));
+      }
+      out.write(match.group(0));
+      cursor = match.end;
+    }
+    if (cursor < input.length) {
+      out.write(transformPlain(input.substring(cursor)));
+    }
+    return out.toString();
+  }
+
+  void _openActionsSheet(BuildContext context, IkyPalette pal) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: pal.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('Copy text'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Clipboard.setData(ClipboardData(text: message.text));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Copied to clipboard'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+                },
+              ),
+              if (message.isUser && onEdit != null)
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: const Text('Edit & resend'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onEdit!();
+                  },
+                ),
+              if (!message.isUser && onRegenerate != null)
+                ListTile(
+                  leading: const Icon(Icons.refresh_rounded),
+                  title: const Text('Regenerate reply'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onRegenerate!();
+                  },
+                ),
+              if (!message.isUser && onSpeak != null)
+                ListTile(
+                  leading: const Icon(Icons.volume_up_rounded),
+                  title: const Text('Speak aloud'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onSpeak!();
+                  },
+                ),
+              if (onDelete != null)
+                ListTile(
+                  leading: Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+                  title: Text(
+                    'Delete message',
+                    style: TextStyle(color: AppColors.danger),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onDelete!();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,88 +197,136 @@ class ChatBubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Flexible(
-              child: Container(
-                margin: const EdgeInsets.symmetric(vertical: 3),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.of(context).size.width * 0.80,
-                ),
-                decoration: BoxDecoration(
-                  color: isUser ? pal.userBubble : pal.botBubble,
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(20),
-                    topRight: const Radius.circular(20),
-                    bottomLeft: Radius.circular(isUser ? 20 : 6),
-                    bottomRight: Radius.circular(isUser ? 6 : 20),
+              child: GestureDetector(
+                onLongPress: message.isStreaming || message.id == 'welcome_1'
+                    ? null
+                    : () => _openActionsSheet(context, pal),
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.of(context).size.width * 0.80,
                   ),
-                  border: isUser ? null : Border.all(color: pal.border),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: AppColors.shadowSubtle,
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
+                  decoration: BoxDecoration(
+                    color: isUser ? pal.userBubble : pal.botBubble,
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(20),
+                      topRight: const Radius.circular(20),
+                      bottomLeft: Radius.circular(isUser ? 20 : 6),
+                      bottomRight: Radius.circular(isUser ? 6 : 20),
                     ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (isUser)
-                      Text(
-                        message.text,
-                        style: TextStyle(
-                          fontSize: 15,
-                          height: 1.4,
-                          color: pal.userBubbleText,
-                        ),
-                      )
-                    else
-                      MarkdownBody(
-                        data: message.text,
-                        shrinkWrap: true,
-                        selectable: false,
-                        styleSheet: MarkdownStyleSheet(
-                          p: TextStyle(
-                            fontSize: 14.8,
-                            height: 1.45,
-                            color: pal.textPrimary,
+                    border: isUser ? null : Border.all(color: pal.border),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: AppColors.shadowSubtle,
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (isUser)
+                        Text(
+                          message.text,
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.35,
+                            color: pal.userBubbleText,
                           ),
-                          strong: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: pal.textPrimary,
-                          ),
-                          h1: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: pal.textPrimary,
-                          ),
-                          h2: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w700,
-                            color: pal.textPrimary,
-                          ),
-                          h3: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: pal.textPrimary,
-                          ),
-                          listBullet: TextStyle(
-                            fontSize: 14.8,
-                            color: pal.textPrimary,
-                          ),
-                          code: TextStyle(
-                            backgroundColor: pal.cardSubtle,
-                            color: pal.textPrimary,
-                            fontSize: 13.5,
-                          ),
-                          horizontalRuleDecoration: BoxDecoration(
-                            border: Border(
-                              top: BorderSide(color: pal.border, width: 1),
+                        )
+                      else
+                        MarkdownBody(
+                          data: linkifyPlainEntities(message.text),
+                          shrinkWrap: true,
+                          selectable: false,
+                          onTapLink: (_, href, __) async {
+                            if (href == null || href.isEmpty) return;
+                            if (onLinkTapOverride != null) {
+                              onLinkTapOverride!(href);
+                              return;
+                            }
+                            final uri = Uri.tryParse(href);
+                            if (uri != null) {
+                              await launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            }
+                          },
+                          builders: {
+                            'pre': _CodeBlockBuilder(pal: pal),
+                          },
+                          styleSheet: MarkdownStyleSheet(
+                            p: TextStyle(
+                              fontSize: 14.8,
+                              height: 1.32,
+                              color: pal.textPrimary,
+                            ),
+                            pPadding: const EdgeInsets.only(bottom: 6),
+                            blockSpacing: 6,
+                            listIndent: 18,
+                            listBulletPadding: const EdgeInsets.only(right: 6),
+                            a: const TextStyle(
+                              color: AppColors.pastelTeal,
+                              decoration: TextDecoration.underline,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            strong: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                            h1: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                            h2: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                            h3: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                            listBullet: TextStyle(
+                              fontSize: 14.8,
+                              color: pal.textPrimary,
+                            ),
+                            code: TextStyle(
+                              backgroundColor: pal.cardSubtle,
+                              color: pal.textPrimary,
+                              fontSize: 13.2,
+                              fontFamily: 'monospace',
+                            ),
+                            tableBorder: TableBorder.all(
+                              color: pal.border,
+                              width: 1,
+                            ),
+                            tableHead: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                              color: pal.textPrimary,
+                            ),
+                            tableBody: TextStyle(
+                              fontSize: 13.5,
+                              color: pal.textPrimary,
+                            ),
+                            tableCellsPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            horizontalRuleDecoration: BoxDecoration(
+                              border: Border(
+                                top: BorderSide(color: pal.border, width: 1),
+                              ),
                             ),
                           ),
                         ),
-                      ),
                     if (!isUser &&
                         message.actionType != null &&
                         message.actionLabel != null &&
@@ -190,6 +381,28 @@ class ChatBubble extends StatelessWidget {
                             color: isUser
                                 ? pal.userBubbleText.withValues(alpha: 0.65)
                                 : pal.textTertiary,
+                          ),
+                        if (isUser && onEdit != null && message.id != 'welcome_1')
+                          Pressable(
+                            onTap: onEdit,
+                            borderRadius: BorderRadius.circular(10),
+                            child: Semantics(
+                              container: true,
+                              button: true,
+                              label: 'Edit message',
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: Icon(
+                                  Icons.edit_outlined,
+                                  size: 13,
+                                  color: pal.userBubbleText
+                                      .withValues(alpha: 0.72),
+                                ),
+                              ),
+                            ),
                           ),
                         if (!isUser)
                           Pressable(
@@ -286,13 +499,50 @@ class ChatBubble extends StatelessWidget {
                               ),
                             ),
                           ),
+                        if (!isUser &&
+                            !message.isStreaming &&
+                            showRegenerate &&
+                            onRegenerate != null)
+                          Pressable(
+                            onTap: onRegenerate,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pal.cardSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: pal.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.refresh_rounded,
+                                    size: 13,
+                                    color: pal.textSecondary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Regenerate',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: pal.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ],
                 ),
               ),
             ),
-          ],
+          ),
+        ],
         ),
         if (message.confirmation != null)
           ConfirmationCard(
@@ -334,5 +584,150 @@ class ChatBubble extends StatelessWidget {
       default:
         return Icons.mail_outline_rounded;
     }
+  }
+}
+
+class _CodeBlockBuilder extends MarkdownElementBuilder {
+  final IkyPalette pal;
+
+  _CodeBlockBuilder({required this.pal});
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    String language = 'code';
+    if (element.children != null && element.children!.isNotEmpty) {
+      final first = element.children!.first;
+      if (first is md.Element) {
+        final cls = first.attributes['class'] ?? '';
+        if (cls.startsWith('language-') && cls.length > 9) {
+          language = cls.substring(9).trim();
+        }
+      }
+    }
+    final rawCode = element.textContent.trimRight();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: pal.cardSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: pal.border)),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  language,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: pal.textSecondary,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: rawCode));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Code copied'),
+                        duration: Duration(seconds: 1),
+                      ),
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.copy_rounded,
+                          size: 13,
+                          color: pal.textSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Copy code',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(12),
+            child: SelectableText.rich(
+              TextSpan(children: _highlightCodeSpans(rawCode, pal)),
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 12.8,
+                height: 1.4,
+                color: pal.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static List<TextSpan> _highlightCodeSpans(String code, IkyPalette pal) {
+    final tokenRegex = RegExp(
+      r'(#.*$|//.*$|"(?:\\.|[^"])*"|\x27(?:\\.|[^\x27])*\x27|\b(?:final|const|var|void|return|if|else|for|while|await|async|class|def|import|from|function|let|true|false|null)\b|\b\d+(?:\.\d+)?\b)',
+      multiLine: true,
+    );
+    final spans = <TextSpan>[];
+    int idx = 0;
+    for (final m in tokenRegex.allMatches(code)) {
+      if (m.start > idx) {
+        spans.add(TextSpan(text: code.substring(idx, m.start)));
+      }
+      final tok = m.group(0)!;
+      Color color;
+      if (tok.startsWith('//') || tok.startsWith('#')) {
+        color = pal.textTertiary;
+      } else if (tok.startsWith('"') || tok.startsWith("'")) {
+        color = AppColors.statusActive;
+      } else if (RegExp(r'^\d').hasMatch(tok)) {
+        color = AppColors.statusPaused;
+      } else {
+        color = AppColors.pastelPurple;
+      }
+      spans.add(
+        TextSpan(
+          text: tok,
+          style: TextStyle(color: color, fontWeight: FontWeight.w500),
+        ),
+      );
+      idx = m.end;
+    }
+    if (idx < code.length) {
+      spans.add(TextSpan(text: code.substring(idx)));
+    }
+    return spans;
   }
 }
