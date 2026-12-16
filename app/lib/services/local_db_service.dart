@@ -1878,6 +1878,8 @@ class LocalDbService {
               Map<String, dynamic>.from(jsonDecode(confJson) as Map),
             )
           : null,
+      isIncomplete: actionMap?['is_incomplete'] == true,
+      incompleteReason: actionMap?['incomplete_reason']?.toString(),
       actionType: actionMap?['action_type']?.toString(),
       actionLabel: actionMap?['action_label']?.toString(),
       secondaryActionType: actionMap?['secondary_action_type']?.toString(),
@@ -1900,9 +1902,14 @@ class LocalDbService {
         message.confirmation != null ? jsonEncode(message.confirmation!.toJson()) : null;
     final hasAction = message.actionType != null ||
         message.secondaryActionType != null ||
-        message.actionPayload != null;
+        message.actionPayload != null ||
+        message.isIncomplete ||
+        message.incompleteReason != null;
     final actionJson = hasAction
         ? jsonEncode({
+            if (message.isIncomplete) 'is_incomplete': true,
+            if (message.incompleteReason != null)
+              'incomplete_reason': message.incompleteReason,
             if (message.actionType != null) 'action_type': message.actionType,
             if (message.actionLabel != null) 'action_label': message.actionLabel,
             if (message.secondaryActionType != null)
@@ -2634,6 +2641,8 @@ class LocalDbService {
   Future<void> updateMessageActionState(
     String messageId, {
     String? text,
+    bool? isIncomplete,
+    String? incompleteReason,
     String? actionType,
     String? actionLabel,
     String? secondaryActionType,
@@ -2642,9 +2651,14 @@ class LocalDbService {
   }) async {
     final hasAction = actionType != null ||
         secondaryActionType != null ||
-        actionPayload != null;
+        actionPayload != null ||
+        isIncomplete == true ||
+        incompleteReason != null;
     final actionJson = hasAction
         ? jsonEncode({
+            if (isIncomplete == true) 'is_incomplete': true,
+            if (incompleteReason != null)
+              'incomplete_reason': incompleteReason,
             if (actionType != null) 'action_type': actionType,
             if (actionLabel != null) 'action_label': actionLabel,
             if (secondaryActionType != null)

@@ -35,7 +35,12 @@ android {
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
-        versionCode = flutter.versionCode
+        versionCode = (System.getenv("IKY_VERSION_CODE")?.toIntOrNull())
+            ?: if (System.getenv("IKY_ARM64_ONLY") == "1") {
+                2000 + flutter.versionCode
+            } else {
+                flutter.versionCode
+            }
         versionName = flutter.versionName
         if (System.getenv("IKY_ARM64_ONLY") == "1") {
             ndk {

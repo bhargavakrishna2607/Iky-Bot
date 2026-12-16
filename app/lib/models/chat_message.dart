@@ -52,6 +52,8 @@ class ChatMessage {
   final ActionConfirmation? confirmation;
   final List<String>? toolCalls;
   final bool isStreaming;
+  final bool isIncomplete;
+  final String? incompleteReason;
   final String? actionType;
   final String? actionLabel;
   final String? secondaryActionType;
@@ -68,12 +70,52 @@ class ChatMessage {
     this.confirmation,
     this.toolCalls,
     this.isStreaming = false,
+    this.isIncomplete = false,
+    this.incompleteReason,
     this.actionType,
     this.actionLabel,
     this.secondaryActionType,
     this.secondaryActionLabel,
     this.actionPayload,
   });
+
+  ChatMessage copyWith({
+    String? id,
+    String? text,
+    bool? isUser,
+    DateTime? timestamp,
+    bool? isVoice,
+    String? voiceUrl,
+    ActionConfirmation? confirmation,
+    List<String>? toolCalls,
+    bool? isStreaming,
+    bool? isIncomplete,
+    String? incompleteReason,
+    String? actionType,
+    String? actionLabel,
+    String? secondaryActionType,
+    String? secondaryActionLabel,
+    Map<String, dynamic>? actionPayload,
+  }) {
+    return ChatMessage(
+      id: id ?? this.id,
+      text: text ?? this.text,
+      isUser: isUser ?? this.isUser,
+      timestamp: timestamp ?? this.timestamp,
+      isVoice: isVoice ?? this.isVoice,
+      voiceUrl: voiceUrl ?? this.voiceUrl,
+      confirmation: confirmation ?? this.confirmation,
+      toolCalls: toolCalls ?? this.toolCalls,
+      isStreaming: isStreaming ?? this.isStreaming,
+      isIncomplete: isIncomplete ?? this.isIncomplete,
+      incompleteReason: incompleteReason ?? this.incompleteReason,
+      actionType: actionType ?? this.actionType,
+      actionLabel: actionLabel ?? this.actionLabel,
+      secondaryActionType: secondaryActionType ?? this.secondaryActionType,
+      secondaryActionLabel: secondaryActionLabel ?? this.secondaryActionLabel,
+      actionPayload: actionPayload ?? this.actionPayload,
+    );
+  }
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     return ChatMessage(
@@ -92,6 +134,8 @@ class ChatMessage {
           ? List<String>.from(json['tool_calls'])
           : null,
       isStreaming: json['is_streaming'] ?? false,
+      isIncomplete: json['is_incomplete'] ?? false,
+      incompleteReason: json['incomplete_reason']?.toString(),
       actionType: json['action_type']?.toString(),
       actionLabel: json['action_label']?.toString(),
       secondaryActionType: json['secondary_action_type']?.toString(),
@@ -113,6 +157,8 @@ class ChatMessage {
       'confirmation': confirmation?.toJson(),
       'tool_calls': toolCalls,
       'is_streaming': isStreaming,
+      if (isIncomplete) 'is_incomplete': isIncomplete,
+      if (incompleteReason != null) 'incomplete_reason': incompleteReason,
       if (actionType != null) 'action_type': actionType,
       if (actionLabel != null) 'action_label': actionLabel,
       if (secondaryActionType != null)

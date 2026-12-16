@@ -23,6 +23,7 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onSpeakFull;
   final VoidCallback? onEdit;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onRetry;
   final VoidCallback? onDelete;
   final bool showRegenerate;
   final void Function(String href)? onLinkTapOverride;
@@ -36,10 +37,22 @@ class ChatBubble extends StatelessWidget {
     this.onSpeakFull,
     this.onEdit,
     this.onRegenerate,
+    this.onRetry,
     this.onDelete,
     this.showRegenerate = false,
     this.onLinkTapOverride,
   });
+
+  /// Trims dangling incomplete trailing markdown tokens while a message is
+  /// still streaming so partial asterisks/underscores don't flicker.
+  static String cleanStreamingMarkdown(String text) {
+    if (text.isEmpty) return text;
+    var s = text.replaceAll(RegExp(r'(\s*\*+|\s*_+|\s*`+)$'), '');
+    if (s.endsWith(':') && text.endsWith('*')) {
+      s = s.trimRight();
+    }
+    return s.isEmpty ? text : s;
+  }
 
   /// Converts bare URLs, email addresses, and phone numbers into clickable links
   /// outside fenced/inline code blocks and existing markdown links.
@@ -90,7 +103,16 @@ class ChatBubble extends StatelessWidget {
       if (match.start > cursor) {
         out.write(transformPlain(input.substring(cursor, match.start)));
       }
-      out.write(match.group(0));
+      final tok = match.group(0)!;
+      if (tok.startsWith('`') && !tok.startsWith('```') && tok.length > 2) {
+        final inner = tok.substring(1, tok.length - 1).trim();
+        final isPlainEntity = RegExp(
+          r'^(?:[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}|https?://[^\s<>()]+|\+?\d[\d\-\s]{7,}\d)$',
+        ).hasMatch(inner);
+        out.write(isPlainEntity ? transformPlain(inner) : tok);
+      } else {
+        out.write(tok);
+      }
       cursor = match.end;
     }
     if (cursor < input.length) {
@@ -239,7 +261,11 @@ class ChatBubble extends StatelessWidget {
                         )
                       else
                         MarkdownBody(
-                          data: linkifyPlainEntities(message.text),
+                          data: linkifyPlainEntities(
+                            message.isStreaming
+                                ? cleanStreamingMarkdown(message.text)
+                                : message.text,
+                          ),
                           shrinkWrap: true,
                           selectable: false,
                           onTapLink: (_, href, __) async {
@@ -501,6 +527,63 @@ class ChatBubble extends StatelessWidget {
                           ),
                         if (!isUser &&
                             !message.isStreaming &&
+                            message.isIncomplete) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: pal.cardSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: AppColors.statusPaused
+                                    .withValues(alpha: 0.65),
+                              ),
+                            ),
+                            child: Text(
+                              message.incompleteReason ?? 'Incomplete',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: pal.textSecondary,
+                              ),
+                            ),
+                          ),
+                          if (onRetry != null)
+                            Pressable(
+                              onTap: onRetry,
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: pal.tealTint,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.refresh_rounded,
+                                      size: 13,
+                                      color: pal.textPrimary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Retry',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: pal.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                        if (!isUser &&
+                            !message.isStreaming &&
+                            !message.isIncomplete &&
                             showRegenerate &&
                             onRegenerate != null)
                           Pressable(

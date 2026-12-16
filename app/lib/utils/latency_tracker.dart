@@ -39,6 +39,11 @@ class LatencyTrace {
   final Stopwatch _sw;
   String? model;
   String? intent;
+  String? finishReason;
+  int? promptTokens;
+  int? candidatesTokens;
+  int? thoughtsTokens;
+  int? sseChunks;
   bool cancelled = false;
   bool cacheHit = false;
   final List<String> tools = [];
@@ -94,6 +99,11 @@ class LatencyTrace {
     final parts = <String>[
       if (model != null && model!.isNotEmpty) 'model=$model',
       if (intent != null && intent!.isNotEmpty) 'intent=$intent',
+      if (finishReason != null && finishReason!.isNotEmpty)
+        'finish=$finishReason',
+      if (promptTokens != null || candidatesTokens != null || thoughtsTokens != null)
+        'tokens=${promptTokens ?? 0}/${candidatesTokens ?? 0}/${thoughtsTokens ?? 0}',
+      if (sseChunks != null) 'chunks=$sseChunks',
       if (tools.isNotEmpty) 'tools=${tools.join(",")}',
       if (cacheHit) 'cache=hit',
       if (cancelled) 'cancelled=true',

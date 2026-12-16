@@ -610,6 +610,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                             .regenerateLastReply(
                                                 assistantMessageId: message.id)
                                         : null,
+                                    onRetry: !message.isUser &&
+                                            message.isIncomplete &&
+                                            message.id != 'welcome_1'
+                                        ? () => chatProvider
+                                            .retryMessage(message.id)
+                                        : null,
                                     onDelete: message.id != 'welcome_1'
                                         ? () => _confirmDeleteMessage(
                                             context, message)

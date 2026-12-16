@@ -430,5 +430,86 @@ void main() {
       expect(voice.shortSummaryMode, isFalse);
       await db.close();
     });
+
+    test('GeminiAgentService prioritizes 3.1-flash-lite, fails over 404 across 3 candidates & skips bad thinkingConfig',
+        () async {
+      expect(GeminiAgentService.modelPriority.first, 'gemini-3.1-flash-lite');
+      expect(
+        GeminiAgentService.modelPriority.contains('gemini-3.8-flash'),
+        isFalse,
+      );
+
+      final secrets = await _buildTestSecrets(geminiKey: 'AIzaTestFailover');
+      await secrets.saveDiscoveredGeminiModel('gemini-2.5-flash-lite');
+      final db = LocalDbService(inMemoryOnly: true);
+      final hitModels = <String>[];
+      int latestCalls = 0;
+
+      final client = MockClient.streaming((req, bodyStream) async {
+        final body = await bodyStream.bytesToString();
+        if (req.url.path.endsWith('/models')) {
+          return http.StreamedResponse(
+            Stream.value(utf8.encode('{"error":"offline"}')),
+            503,
+          );
+        }
+        final seg = req.url.pathSegments.last;
+        final modelName = seg.split(':').first;
+        hitModels.add(modelName);
+        if (modelName == 'gemini-2.5-flash-lite') {
+          return http.StreamedResponse(
+            Stream.value(utf8.encode('{"error":{"code":404,"message":"gone"}}')),
+            404,
+          );
+        }
+        if (modelName == 'gemini-3.1-flash-lite') {
+          final parsed = jsonDecode(body) as Map<String, dynamic>;
+          final genCfg = parsed['generationConfig'] as Map<String, dynamic>?;
+          if (genCfg?.containsKey('thinkingConfig') == true) {
+            return http.StreamedResponse(
+              Stream.value(utf8.encode('{"error":{"code":400}}')),
+              400,
+            );
+          }
+          latestCalls++;
+          final sse = 'data: ${jsonEncode({
+                'candidates': [
+                  {
+                    'content': {
+                      'parts': [
+                        {'text': 'Recovered cleanly!'}
+                      ]
+                    }
+                  }
+                ]
+              })}\n\n';
+          return http.StreamedResponse(Stream.value(utf8.encode(sse)), 200);
+        }
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"error":{"code":503}}')),
+          503,
+        );
+      });
+
+      final agent = GeminiAgentService(
+        secrets: secrets,
+        db: db,
+        email: EmailService(secrets),
+        calendar: CalendarService(secrets, skipPlatformInit: true),
+        httpClient: client,
+      );
+
+      final res1 = await agent.processMessage(userMessage: 'Hello there');
+      expect(res1.reply, 'Recovered cleanly!');
+      expect(hitModels, contains('gemini-2.5-flash-lite'));
+      expect(hitModels, contains('gemini-3.1-flash-lite'));
+      expect(latestCalls, 1);
+
+      // Second turn must NOT send thinkingConfig again to the remembered model
+      final res2 = await agent.processMessage(userMessage: 'Hello again');
+      expect(res2.reply, 'Recovered cleanly!');
+      expect(latestCalls, 2);
+      await db.close();
+    });
   });
 }

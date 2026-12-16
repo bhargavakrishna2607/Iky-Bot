@@ -24,6 +24,32 @@ enum IkyLiveState {
 class IkyLiveScreen extends StatefulWidget {
   final bool autoStartListening;
 
+  /// Converts Markdown chat replies into crisp plain text for the live
+  /// hands-free transcript overlay without raw `_`, `*`, or backticks.
+  @visibleForTesting
+  static String plainTextForDisplay(String raw) {
+    var s = raw.trim();
+    if (s.isEmpty) return s;
+    s = s.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
+    s = s.replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\(([^)]+)\)'),
+      (m) => m.group(1) ?? '',
+    );
+    s = s.replaceAll(RegExp(r'^#{1,6}\s+', multiLine: true), '');
+    s = s.replaceAllMapped(
+      RegExp(r'`([^`]*)`'),
+      (m) => m.group(1) ?? '',
+    );
+    s = s.replaceAll('**', '').replaceAll('__', '');
+    s = s.replaceAllMapped(
+      RegExp(r'(^|[\s(])[_*]([^_\n*]+)[_*](?=[\s.,!?:;)]|$)'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+    s = s.replaceAll(RegExp(r'^\s*[-*+]\s+', multiLine: true), '• ');
+    s = s.replaceAll(RegExp(r'\s*\n+\s*'), '\n').trim();
+    return s;
+  }
+
   const IkyLiveScreen({
     super.key,
     this.autoStartListening = true,
@@ -64,7 +90,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
       final chat = context.read<ChatProvider>();
       final lastBot = chat.messages.where((m) => !m.isUser).lastOrNull;
       if (lastBot != null && lastBot.id != 'welcome_1') {
-        _lastReply = lastBot.text;
+        _lastReply = IkyLiveScreen.plainTextForDisplay(lastBot.text);
       }
       if (widget.autoStartListening) {
         unawaited(_startListeningTurn());
@@ -161,7 +187,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
     final lastBot = chat.messages.where((m) => !m.isUser).lastOrNull;
     final reply = lastBot?.text ?? '';
     setState(() {
-      _lastReply = reply;
+      _lastReply = IkyLiveScreen.plainTextForDisplay(reply);
     });
 
     if (_isMuted) {

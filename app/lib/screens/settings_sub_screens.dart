@@ -3243,7 +3243,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.0.9 (212)';
+        : 'v2.0.9 (213)';
 
     return Scaffold(
       backgroundColor: pal.bg,

@@ -87,6 +87,7 @@ class SecretStoreService extends ChangeNotifier {
   final bool _skipPlatformInit;
   final Map<String, String> _cache = {};
   bool _loaded = false;
+  Future<void>? _initInFlight;
 
   SecretStoreService({
     bool skipPlatformInit = false,
@@ -361,15 +362,26 @@ class SecretStoreService extends ChangeNotifier {
       : (hasAppPassword ? 'App Password' : 'Not connected');
   bool get hasCalendarFallback => calendarIcalUrl.isNotEmpty;
 
-  Future<void> initialize() async {
+  Future<void> initialize() {
+    if (_initInFlight != null) return _initInFlight!;
+    final f = _initializeImpl();
+    _initInFlight = f;
+    return f.whenComplete(() {
+      if (identical(_initInFlight, f)) {
+        _initInFlight = null;
+      }
+    });
+  }
+
+  Future<void> _initializeImpl() async {
     if (_storage == null) {
       _loaded = true;
       notifyListeners();
       return;
     }
     final budgetSw = Stopwatch()..start();
-    const totalBudget = Duration(milliseconds: 1200);
-    const perAttemptTimeout = Duration(milliseconds: 700);
+    const totalBudget = Duration(milliseconds: 3200);
+    const perAttemptTimeout = Duration(milliseconds: 2200);
     bool readAllFailed = false;
     Map<String, String> allValues = const {};
 
@@ -392,7 +404,7 @@ class SecretStoreService extends ChangeNotifier {
           'SecretStore',
           'Keystore readAll attempt ${attempt + 1} failed: ${e.runtimeType}',
         );
-        if (attempt == 0 && budgetSw.elapsedMilliseconds < 950) {
+        if (attempt == 0 && budgetSw.elapsedMilliseconds < 2500) {
           await Future.delayed(const Duration(milliseconds: 80));
         }
       }
@@ -488,6 +500,11 @@ class SecretStoreService extends ChangeNotifier {
   /// when creating a brand-new database. Never rotates or overwrites an existing key
   /// if Keystore fails to read or if an encrypted DB file already exists on disk.
   Future<String> getOrCreateDatabaseKey({bool dbFileExists = false}) async {
+    if (_initInFlight != null) {
+      try {
+        await _initInFlight;
+      } catch (_) {}
+    }
     final existing = (_cache[kDbEncryptionKey] ?? '').trim();
     if (existing.isNotEmpty) {
       StartupTrace.instance.mark('db_key_read', detail: 'source=cache');
@@ -499,7 +516,7 @@ class SecretStoreService extends ChangeNotifier {
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
           final stored =
-              await _storage!.read(key: kDbEncryptionKey).timeout(const Duration(milliseconds: 700));
+              await _storage!.read(key: kDbEncryptionKey).timeout(const Duration(milliseconds: 2500));
           readThrew = false;
           if (stored != null && stored.trim().isNotEmpty) {
             _cache[kDbEncryptionKey] = stored.trim();

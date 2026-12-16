@@ -4,9 +4,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../models/chat_message.dart';
 import '../models/conversation_summary.dart';
+import '../services/diagnostic_log_service.dart';
 import '../services/gemini_agent_service.dart';
 import '../services/local_db_service.dart';
 import '../services/memory_service.dart';
+import '../services/safe_logger.dart';
 import '../services/voice_service.dart';
 import '../utils/latency_tracker.dart';
 import '../utils/startup_trace.dart';
@@ -32,6 +34,10 @@ class ChatProvider extends ChangeNotifier {
   int _activeTurnId = 0;
   CancellationToken? _activeCancelToken;
   LatencyTrace? _activeTrace;
+  String? _activeBotId;
+  String? _activeConvId;
+  final List<({String text, bool isVoice, Completer<void> done})> _sendQueue = [];
+  bool _processingSendQueue = false;
   bool _isInitializing = true;
   String? _conversationId;
   Future<void>? _initInFlight;
@@ -40,20 +46,70 @@ class ChatProvider extends ChangeNotifier {
   List<ConversationSummary> get conversations => List.unmodifiable(_conversations);
   bool get isLoading => _isLoading;
   bool get isStreaming => _isStreaming;
-  bool get canStop => _isLoading || _isStreaming;
+  bool get canStop => _isLoading || _isStreaming || _processingSendQueue;
   String? get statusText => _statusText;
 
-  /// Immediately aborts any in-flight Gemini stream and stops TTS playback.
-  void cancelActiveRequest() {
-    if (_activeCancelToken == null && !_isLoading && !_isStreaming) return;
+  /// Immediately aborts any in-flight Gemini stream, drains queued prompts,
+  /// and converts an active turn into a visible "Stopped" incomplete bubble.
+  void cancelActiveRequest({bool markStoppedInChat = true}) {
+    final hadPendingWork = _activeCancelToken != null ||
+        _isLoading ||
+        _isStreaming ||
+        _processingSendQueue ||
+        _sendQueue.isNotEmpty;
+    if (!hadPendingWork) return;
+
+    while (_sendQueue.isNotEmpty) {
+      final item = _sendQueue.removeAt(0);
+      if (!item.done.isCompleted) {
+        item.done.complete();
+      }
+    }
+    _processingSendQueue = false;
+
+    final activeBotId = _activeBotId;
+    final activeConvId = _activeConvId ?? _conversationId;
     _activeTurnId++;
     _activeCancelToken?.cancel();
     _activeCancelToken = null;
+    _activeBotId = null;
+    _activeConvId = null;
+
     if (_activeTrace != null) {
       _activeTrace!.cancelled = true;
       LatencyTracker.instance.finishTrace(_activeTrace!);
       _activeTrace = null;
     }
+
+    if (markStoppedInChat && activeBotId != null) {
+      final idx = _messages.indexWhere((m) => m.id == activeBotId);
+      final stoppedMsg = idx != -1
+          ? _messages[idx].copyWith(
+              isStreaming: false,
+              isIncomplete: true,
+              incompleteReason: 'Stopped',
+            )
+          : ChatMessage(
+              id: activeBotId,
+              text: 'Reply stopped.',
+              isUser: false,
+              timestamp: DateTime.now(),
+              isStreaming: false,
+              isIncomplete: true,
+              incompleteReason: 'Stopped',
+            );
+      if (idx != -1) {
+        _messages[idx] = stoppedMsg;
+      } else {
+        _messages.add(stoppedMsg);
+      }
+      if (activeConvId != null) {
+        unawaited(
+          _db.addMessage(conversationId: activeConvId, message: stoppedMsg),
+        );
+      }
+    }
+
     unawaited(_voiceService.stopSpeaking());
     _isLoading = false;
     _isStreaming = false;
@@ -196,6 +252,7 @@ class ChatProvider extends ChangeNotifier {
 
   /// Reloads the active conversation from SQLite (e.g. to show background reminder logs).
   Future<void> reloadActiveConversation() async {
+    if (_isLoading || _isStreaming) return;
     try {
       String? savedId = _conversationId;
       if (!_skipPlatformInit) {
@@ -256,7 +313,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> startNewChat() async {
-    cancelActiveRequest();
+    cancelActiveRequest(markStoppedInChat: false);
     final prevConvId = _conversationId;
     final prevMsgs = List<ChatMessage>.from(_messages);
     if (prevMsgs.where((m) => m.isUser).length >= 2) {
@@ -284,7 +341,7 @@ class ChatProvider extends ChangeNotifier {
     if (idx == -1 || !_messages[idx].isUser) return;
 
     final wasVoice = _messages[idx].isVoice;
-    cancelActiveRequest();
+    cancelActiveRequest(markStoppedInChat: false);
 
     final idsToRemove =
         _messages.sublist(idx).map((m) => m.id).where((id) => id != 'welcome_1').toList();
@@ -326,7 +383,7 @@ class ChatProvider extends ChangeNotifier {
 
     final userText = _messages[userIdx].text;
     final wasVoice = _messages[userIdx].isVoice;
-    cancelActiveRequest();
+    cancelActiveRequest(markStoppedInChat: false);
 
     final idsToRemove = _messages
         .sublist(userIdx)
@@ -419,7 +476,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   void resetAfterDataWipe() {
-    cancelActiveRequest();
+    cancelActiveRequest(markStoppedInChat: false);
     _conversations = [];
     _conversationId = null;
     _isLoading = false;
@@ -430,15 +487,48 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Retries an incomplete or failed assistant bubble in place.
+  Future<void> retryMessage(String assistantMessageId) async {
+    await regenerateLastReply(assistantMessageId: assistantMessageId);
+  }
+
+  /// Sends a chat message. If another reply is currently in progress, queues
+  /// this turn sequentially so neither message is silently dropped.
   Future<void> sendMessage(String text, {bool isVoice = false}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
-    // Abort any older in-flight turn or speech before starting a new request.
-    if (_activeCancelToken != null || _isLoading || _isStreaming) {
-      cancelActiveRequest();
+    final completer = Completer<void>();
+    _sendQueue.add((text: trimmed, isVoice: isVoice, done: completer));
+    if (!_processingSendQueue) {
+      unawaited(_drainSendQueue());
     }
+    return completer.future;
+  }
 
+  Future<void> _drainSendQueue() async {
+    if (_processingSendQueue) return;
+    _processingSendQueue = true;
+    try {
+      while (_sendQueue.isNotEmpty) {
+        final next = _sendQueue.removeAt(0);
+        try {
+          await _executeSend(next.text, isVoice: next.isVoice);
+        } finally {
+          if (!next.done.isCompleted) {
+            next.done.complete();
+          }
+        }
+      }
+    } finally {
+      _processingSendQueue = false;
+      if (!_isLoading && !_isStreaming) {
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _executeSend(String trimmed, {bool isVoice = false}) async {
     final turnId = ++_activeTurnId;
     final cancelToken = CancellationToken();
     _activeCancelToken = cancelToken;
@@ -458,6 +548,7 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
 
     final botId = _uuid.v4();
+    _activeBotId = botId;
     final trace = LatencyTracker.instance.startTrace(botId);
     _activeTrace = trace;
     int? botIndex;
@@ -469,13 +560,19 @@ class ChatProvider extends ChangeNotifier {
     try {
       final convId = await _db.ensureConversation(_conversationId);
       if (cancelToken.isCancelled || turnId != _activeTurnId) return;
+      _activeConvId = convId;
       if (_conversationId != convId) {
         _conversationId = convId;
         await _persistActiveId(convId);
       }
 
       final priorHistory = _messages
-          .where((m) => m.id != userMsg.id && m.id != 'welcome_1')
+          .where((m) =>
+              m.id != userMsg.id &&
+              m.id != botId &&
+              m.id != 'welcome_1' &&
+              !m.isIncomplete &&
+              !m.isStreaming)
           .toList();
 
       await _db.addMessage(conversationId: convId, message: userMsg);
@@ -558,6 +655,8 @@ class ChatProvider extends ChangeNotifier {
         isUser: false,
         timestamp: DateTime.now(),
         confirmation: finalResponse?.confirmation,
+        isIncomplete: finalResponse?.isIncomplete ?? false,
+        incompleteReason: finalResponse?.incompleteReason,
         actionType: finalResponse?.actionType,
         actionLabel: finalResponse?.actionLabel,
         secondaryActionType: finalResponse?.secondaryActionType,
@@ -599,8 +698,11 @@ class ChatProvider extends ChangeNotifier {
           ));
         }
       }
-    } catch (_) {
+    } catch (e, st) {
       if (cancelToken.isCancelled || turnId != _activeTurnId) return;
+      final safeErr = SafeLogger.redact('${e.runtimeType}: $e');
+      DiagnosticLogService.instance.log('Chat', 'sendMessage failed: $safeErr');
+      SafeLogger.warn('Chat', 'sendMessage exception: $safeErr\n$st');
       final n = _safeName();
       final who = n.isNotEmpty ? ', $n' : '';
       final errMsg = ChatMessage(
@@ -608,6 +710,8 @@ class ChatProvider extends ChangeNotifier {
         text: 'Something went wrong — please try again in a moment$who.',
         isUser: false,
         timestamp: DateTime.now(),
+        isIncomplete: true,
+        incompleteReason: 'Failed',
       );
       if (botIndex == null) {
         _messages.add(errMsg);
@@ -617,6 +721,8 @@ class ChatProvider extends ChangeNotifier {
     } finally {
       if (turnId == _activeTurnId) {
         _activeCancelToken = null;
+        _activeBotId = null;
+        _activeConvId = null;
         _isLoading = false;
         _isStreaming = false;
         _statusText = null;

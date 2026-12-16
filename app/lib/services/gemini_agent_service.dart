@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show VoidCallback;
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import '../models/chat_message.dart';
@@ -27,6 +28,12 @@ class AgentResponse {
   final ActionConfirmation? confirmation;
   final bool tasksModified;
   final int? firstTokenMs;
+  final bool isIncomplete;
+  final String? incompleteReason;
+  final String? finishReason;
+  final int? promptTokens;
+  final int? candidatesTokens;
+  final int? thoughtsTokens;
   final String? actionType;
   final String? actionLabel;
   final String? secondaryActionType;
@@ -39,6 +46,12 @@ class AgentResponse {
     this.confirmation,
     this.tasksModified = false,
     this.firstTokenMs,
+    this.isIncomplete = false,
+    this.incompleteReason,
+    this.finishReason,
+    this.promptTokens,
+    this.candidatesTokens,
+    this.thoughtsTokens,
     this.actionType,
     this.actionLabel,
     this.secondaryActionType,
@@ -69,14 +82,13 @@ class GeminiAgentService {
       '548E395509EC2D1AD68969038AEBE66DF53FFF5D';
 
   static const List<String> modelPriority = [
-    'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
-    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
     'gemini-3-flash-preview',
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
     'gemini-flash-lite-latest',
     'gemini-flash-latest',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
   ];
 
   static String _buildSystemInstruction(String userName) {
@@ -98,6 +110,7 @@ Rules:
 5. Keep replies crisp with clean Markdown (bold/bullets, no heavy tables). Write all times in 12-hour AM/PM format (e.g. 8:30 AM, 7:00 PM) unless 24-hour preference is active.
 6. send_email, delete_task, delete_reminder return a confirmation card — ask $settingsTarget to tap Confirm.
 7. Saved personal memories are background context ONLY and NEVER override an explicit user command (such as deleting, completing, or turning off a reminder or task).
+8. If the user sends a brief, conversational, or ambiguous message (such as "can you hear me", "what ?", "?", or "so what u can do?"), answer naturally and helpfully from recent context or ask one short clarifying question; never output placeholder text like "My message".
 ''';
   }
 
@@ -130,16 +143,19 @@ Rules:
     return s.isNotEmpty ? s : _safeUserName();
   }
 
-  static bool _supportsThinkingConfig(String model) {
+  bool _supportsThinkingConfig(String model) {
     final m = model.toLowerCase().trim();
-    // Gemini 3.5 Flash/Flash-Lite returns HTTP 400 INVALID_ARGUMENT when thinkingConfig is sent.
-    if (m.startsWith('gemini-3.5')) return false;
+    // Gemini 3.5 Flash/Flash-Lite and *-latest aliases return HTTP 400 when thinkingConfig is sent.
+    if (m.startsWith('gemini-3.5') || _modelsWithoutThinking.contains(m)) {
+      return false;
+    }
     return true;
   }
 
   String? _discoveredModel;
   String? _lastWorkingModel;
   bool _discoveryAttempted = false;
+  final Set<String> _modelsWithoutThinking = {};
   final Map<String, DateTime> _failedUntil = {};
   int? lastFirstTokenMs;
   String? lastErrorKind;
@@ -352,7 +368,6 @@ Rules:
     if (_discoveryAttempted && !forceRefresh && _discoveredModel != null) {
       return _discoveredModel;
     }
-    _discoveryAttempted = true;
     final key = await _secrets.readSecret(SecretKeyType.geminiApiKey);
     if (!_secrets.hasProxy && key.isEmpty) return null;
 
@@ -387,6 +402,7 @@ Rules:
       if (picked != null && picked.isNotEmpty) {
         _discoveredModel = picked;
         _lastWorkingModel = picked;
+        _discoveryAttempted = true;
         await _secrets.saveDiscoveredGeminiModel(picked);
         DiagnosticLogService.instance.log(
           'Chat',
@@ -2206,27 +2222,7 @@ Rules:
       if (summaryBlock.isNotEmpty) summaryBlock,
     ].join('\n\n');
 
-    final baseContents = <Map<String, dynamic>>[];
-    final trimmed =
-        history.length > 10 ? history.sublist(history.length - 10) : history;
-    for (final m in trimmed) {
-      if (m.text.trim().isEmpty) continue;
-      // Do NOT feed stale task/reminder lists from earlier chat turns into Gemini
-      final safeHistoryText = (!m.isUser &&
-              (m.text.contains('**Scheduled**') ||
-                  m.text.contains('**Reminders**') ||
-                  m.text.contains("what you have lined up") ||
-                  m.text.contains('Daily Morning Briefing') ||
-                  m.text.contains('Drink Water & Desk Stretch')))
-          ? '[Previous task snapshot omitted — always call list_tasks and list_reminders for live state.]'
-          : m.text;
-      baseContents.add({
-        'role': m.isUser ? 'user' : 'model',
-        'parts': [
-          {'text': safeHistoryText}
-        ],
-      });
-    }
+    final baseContents = buildCleanHistoryContents(history);
     baseContents.add({
       'role': 'user',
       'parts': [
@@ -2256,8 +2252,8 @@ Rules:
     if (candidates.isEmpty) {
       candidates.addAll([_secrets.geminiModel, ...modelPriority]);
     }
-    // Keep fast: try cached/discovered model + at most 1 fallback (no long dead-model walking)
-    final activeCandidates = candidates.take(2).toList();
+    // Try cached/discovered model + up to 2 fast fallbacks so deprecated/stalled models recover immediately.
+    final activeCandidates = candidates.take(3).toList();
 
     final tools = _toolsForIntent(userMessage, history: history);
     bool tasksModified = false;
@@ -2279,17 +2275,29 @@ Rules:
       String? lastWriteFailureReason;
       Map<String, dynamic>? createdCalendarEvent;
       Map<String, dynamic>? createdTodoPayload;
+      String? lastFinishReason;
+      int? lastPromptTokens;
+      int? lastCandidatesTokens;
+      int? lastThoughtsTokens;
+      int totalSseChunks = 0;
+      bool hadMalformedSse = false;
+      bool didAutoContinue = false;
 
-      for (int step = 0; step < 4; step++) {
+      for (int step = 0; step < 5; step++) {
         bool allowThinkingCfg = _supportsThinkingConfig(model);
         bool retryWithoutThinking = false;
         final fnCalls = <Map<String, dynamic>>[];
         final modelParts = <Map<String, dynamic>>[];
         bool hadHttpError = false;
+        String? stepFinishReason;
+        bool stepHadMalformedSse = false;
+        final stepPreLen = replyBuffer.length;
 
         do {
           retryWithoutThinking = false;
           hadHttpError = false;
+          stepFinishReason = null;
+          stepHadMalformedSse = false;
           fnCalls.clear();
           modelParts.clear();
 
@@ -2306,6 +2314,7 @@ Rules:
               ],
             'generationConfig': {
               'temperature': 0.35,
+              'maxOutputTokens': 2048,
               if (allowThinkingCfg) 'thinkingConfig': {'thinkingBudget': 0},
             },
           };
@@ -2318,6 +2327,7 @@ Rules:
             payload: payload,
             cancelToken: cancelToken,
             trace: trace,
+            retryOnTimeout: activeCandidates.length <= 1,
           )) {
             if (cancelToken?.isCancelled == true) {
               trace?.cancelled = true;
@@ -2326,6 +2336,7 @@ Rules:
             if (ev.error != null) {
               if (ev.error!.code == 400 && allowThinkingCfg) {
                 allowThinkingCfg = false;
+                _modelsWithoutThinking.add(model.toLowerCase().trim());
                 retryWithoutThinking = true;
                 DiagnosticLogService.instance.log(
                   'Chat',
@@ -2337,6 +2348,29 @@ Rules:
               finalError = ev.error;
               lastErrorKind = ev.error!.kind;
               break;
+            }
+            if (ev.finishReason != null && ev.finishReason!.isNotEmpty) {
+              stepFinishReason = ev.finishReason;
+              lastFinishReason = ev.finishReason;
+              trace?.finishReason = ev.finishReason;
+            }
+            if (ev.usage != null) {
+              lastPromptTokens = ev.usage!['promptTokenCount'] ?? lastPromptTokens;
+              lastCandidatesTokens =
+                  ev.usage!['candidatesTokenCount'] ?? lastCandidatesTokens;
+              lastThoughtsTokens =
+                  ev.usage!['thoughtsTokenCount'] ?? lastThoughtsTokens;
+              trace?.promptTokens = lastPromptTokens;
+              trace?.candidatesTokens = lastCandidatesTokens;
+              trace?.thoughtsTokens = lastThoughtsTokens;
+            }
+            if (ev.sseChunkCount != null) {
+              totalSseChunks = ev.sseChunkCount!;
+              trace?.sseChunks = totalSseChunks;
+            }
+            if (ev.malformedSse) {
+              stepHadMalformedSse = true;
+              hadMalformedSse = true;
             }
             if (ev.rawPart != null) {
               // Preserve verbatim Gemini part (including thoughtSignature & functionCall.id)
@@ -2365,7 +2399,65 @@ Rules:
           }
         } while (retryWithoutThinking);
 
+        final partialAfterStep = replyBuffer.toString().trim();
+        final stepProducedNewPartial = replyBuffer.length > stepPreLen;
+        final needsAutoContinue = !didAutoContinue &&
+            partialAfterStep.isNotEmpty &&
+            fnCalls.isEmpty &&
+            ((stepFinishReason != null && stepFinishReason != 'STOP') ||
+                hadHttpError ||
+                stepHadMalformedSse);
+
+        if (needsAutoContinue && stepProducedNewPartial) {
+          didAutoContinue = true;
+          DiagnosticLogService.instance.log(
+            'Chat',
+            'Auto-continuing partial reply on $model (finish=${stepFinishReason ?? 'none'}, err=${finalError?.kind ?? 'none'}, malformed=$stepHadMalformedSse)',
+          );
+          if (modelParts.isNotEmpty) {
+            contents.add({'role': 'model', 'parts': modelParts});
+          } else {
+            contents.add({
+              'role': 'model',
+              'parts': [
+                {'text': partialAfterStep}
+              ],
+            });
+          }
+          contents.add({
+            'role': 'user',
+            'parts': [
+              {
+                'text':
+                    'Continue from exactly where you stopped without repeating any earlier text.'
+              }
+            ],
+          });
+          continue;
+        }
+
         if (hadHttpError) {
+          if (partialAfterStep.isNotEmpty && fnCalls.isEmpty) {
+            trace?.finishReason ??= 'ERROR_INTERRUPTED';
+            yield AgentStreamEvent.done(AgentResponse(
+              reply: partialAfterStep,
+              toolCalls: executedTools,
+              confirmation: pendingConfirmations.isNotEmpty
+                  ? pendingConfirmations.first
+                  : null,
+              tasksModified: tasksModified,
+              firstTokenMs: ttftMs ?? totalSw.elapsedMilliseconds,
+              isIncomplete: true,
+              incompleteReason: finalError?.kind == 'timeout'
+                  ? 'Timed out'
+                  : 'Incomplete',
+              finishReason: lastFinishReason ?? 'ERROR_INTERRUPTED',
+              promptTokens: lastPromptTokens,
+              candidatesTokens: lastCandidatesTokens,
+              thoughtsTokens: lastThoughtsTokens,
+            ));
+            return;
+          }
           if (finalError?.kind == 'no_internet') {
             modelFailed = true;
             break;
@@ -2377,22 +2469,30 @@ Rules:
 
         if (fnCalls.isEmpty) {
           var finalReply = replyBuffer.toString().trim();
+          final stillIncomplete =
+              (stepFinishReason != null && stepFinishReason != 'STOP') ||
+                  stepHadMalformedSse ||
+                  hadMalformedSse && stepFinishReason != 'STOP';
           if (finalReply.isNotEmpty) {
             _lastWorkingModel = model;
             _failedUntil.remove(model);
 
-            // Phase B: Guard against false "added/done/saved" or stalling "let's check" replies!
-            if (_looksLikeStallingCheck(finalReply) ||
-                _isStatusVerificationQuestion(userMessage) &&
-                    !executedTools.any((t) =>
-                        t == 'list_todos' ||
-                        t == 'list_tasks' ||
-                        t == 'list_calendar_events' ||
-                        t == 'list_reminders')) {
+            // Phase B: Guard against false "added/done/saved" or stalling "let's check" ONLY on task queries!
+            if (!stillIncomplete &&
+                ((_isTaskOrCalendarQuery(userMessage) &&
+                        _looksLikeStallingCheck(finalReply)) ||
+                    (_isStatusVerificationQuestion(userMessage) &&
+                        !executedTools.any((t) =>
+                            t == 'list_todos' ||
+                            t == 'list_tasks' ||
+                            t == 'list_calendar_events' ||
+                            t == 'list_reminders')))) {
               final verifiedState = await _buildLiveTasksOverviewReply();
               finalReply = verifiedState.reply;
               executedTools.addAll(verifiedState.toolCalls);
-            } else if (_claimsWriteSuccess(finalReply) && !anyWriteSucceeded) {
+            } else if (!stillIncomplete &&
+                _claimsWriteSuccess(finalReply) &&
+                !anyWriteSucceeded) {
               if (lastWriteFailureReason != null) {
                 finalReply =
                     "I couldn't save that right now: $lastWriteFailureReason";
@@ -2477,6 +2577,16 @@ Rules:
                   : null,
               tasksModified: tasksModified,
               firstTokenMs: ttftMs ?? totalSw.elapsedMilliseconds,
+              isIncomplete: stillIncomplete,
+              incompleteReason: stillIncomplete
+                  ? (stepFinishReason == 'MAX_TOKENS'
+                      ? 'Cut off at length limit'
+                      : 'Incomplete')
+                  : null,
+              finishReason: lastFinishReason ?? 'STOP',
+              promptTokens: lastPromptTokens,
+              candidatesTokens: lastCandidatesTokens,
+              thoughtsTokens: lastThoughtsTokens,
               actionType: actType,
               actionLabel: actLabel,
               secondaryActionType: secType,
@@ -2716,10 +2826,323 @@ Rules:
     return finalRes ?? AgentResponse(reply: tokens.toString().trim());
   }
 
+  /// Builds clean alternating Gemini `contents` from saved chat history,
+  /// excluding streaming/incomplete/error/placeholder turns and orphan prompts.
+  @visibleForTesting
+  static List<Map<String, dynamic>> buildCleanHistoryContents(
+    List<ChatMessage> history, {
+    int maxMessages = 10,
+  }) {
+    final trimmed = history.length > maxMessages
+        ? history.sublist(history.length - maxMessages)
+        : history;
+    final raw = <({String role, String text})>[];
+    for (final m in trimmed) {
+      final text = m.text.trim();
+      if (text.isEmpty || m.isStreaming || m.isIncomplete) continue;
+      if (!m.isUser && _isBrokenAssistantHistoryMessage(text)) {
+        // Drop the preceding unanswered/broken user message too so Gemini
+        // never sees orphaned prompts paired with missing replies.
+        if (raw.isNotEmpty && raw.last.role == 'user') {
+          raw.removeLast();
+        }
+        continue;
+      }
+      final safeHistoryText = (!m.isUser &&
+              (text.contains('**Scheduled**') ||
+                  text.contains('**Reminders**') ||
+                  text.contains('what you have lined up') ||
+                  text.contains('Daily Morning Briefing') ||
+                  text.contains('Drink Water & Desk Stretch')))
+          ? '[Previous task snapshot omitted — always call list_tasks and list_reminders for live state.]'
+          : m.text;
+      final role = m.isUser ? 'user' : 'model';
+      if (raw.isNotEmpty && raw.last.role == role) {
+        final prev = raw.removeLast();
+        raw.add((role: role, text: '${prev.text}\n$safeHistoryText'));
+      } else {
+        raw.add((role: role, text: safeHistoryText));
+      }
+    }
+    return raw
+        .map((e) => <String, dynamic>{
+              'role': e.role,
+              'parts': [
+                {'text': e.text}
+              ],
+            })
+        .toList();
+  }
+
+  static bool _isBrokenAssistantHistoryMessage(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return true;
+    final low = trimmed.toLowerCase();
+    return low == 'my message' ||
+        low == 'stopped' ||
+        low == 'stopped.' ||
+        low.startsWith('something went wrong') ||
+        low.startsWith("i couldn't reach the assistant") ||
+        low.startsWith("you're offline right now") ||
+        low.startsWith('that took too long to come through') ||
+        low.startsWith("i couldn't handle that phrasing right now") ||
+        low.startsWith("assistant access isn't authorized") ||
+        low.startsWith('assistant service is refreshing') ||
+        low.startsWith('too many requests right now') ||
+        low.startsWith('the assistant service is temporarily busy') ||
+        low.startsWith('connection hit a snag right now') ||
+        low.contains('looks like a glitch');
+  }
+
+  /// Byte-buffered SSE parser that handles UTF-8 multi-byte characters and JSON
+  /// lines split arbitrarily across TCP chunks, surfacing finishReason & usage.
+  @visibleForTesting
+  static Stream<
+      ({
+        String? textDelta,
+        Map<String, dynamic>? rawPart,
+        String? finishReason,
+        Map<String, int>? usage,
+        bool malformedSse,
+        int sseChunkCount,
+      })> parseSseByteStream(Stream<List<int>> byteStream) async* {
+    final lineBytes = BytesBuilder(copy: false);
+    final sseDataBuf = StringBuffer();
+    var sseChunkCount = 0;
+
+    List<
+        ({
+          String? textDelta,
+          Map<String, dynamic>? rawPart,
+          String? finishReason,
+          Map<String, int>? usage,
+          bool malformedSse,
+          int sseChunkCount,
+        })> parseJsonChunk(String rawJson) {
+      final chunk = jsonDecode(rawJson) as Map<String, dynamic>;
+      sseChunkCount++;
+      final results = <({
+        String? textDelta,
+        Map<String, dynamic>? rawPart,
+        String? finishReason,
+        Map<String, int>? usage,
+        bool malformedSse,
+        int sseChunkCount,
+      })>[];
+
+      Map<String, int>? usage;
+      final usageRaw = chunk['usageMetadata'];
+      if (usageRaw is Map) {
+        final p = (usageRaw['promptTokenCount'] as num?)?.toInt();
+        final c = (usageRaw['candidatesTokenCount'] as num?)?.toInt();
+        final t = (usageRaw['thoughtsTokenCount'] as num?)?.toInt();
+        if (p != null || c != null || t != null) {
+          usage = {
+            if (p != null) 'promptTokenCount': p,
+            if (c != null) 'candidatesTokenCount': c,
+            if (t != null) 'thoughtsTokenCount': t,
+          };
+        }
+      }
+
+      final cands = chunk['candidates'] as List<dynamic>? ?? [];
+      if (cands.isEmpty) {
+        if (usage != null) {
+          results.add((
+            textDelta: null,
+            rawPart: null,
+            finishReason: null,
+            usage: usage,
+            malformedSse: false,
+            sseChunkCount: sseChunkCount,
+          ));
+        }
+        return results;
+      }
+
+      final firstCand = cands.first;
+      final finishReason = firstCand is Map
+          ? firstCand['finishReason']?.toString()
+          : null;
+      final content = firstCand is Map
+          ? firstCand['content'] as Map<String, dynamic>?
+          : null;
+      final parts = content?['parts'] as List<dynamic>? ?? [];
+
+      if (parts.isEmpty) {
+        if (finishReason != null || usage != null) {
+          results.add((
+            textDelta: null,
+            rawPart: null,
+            finishReason: finishReason,
+            usage: usage,
+            malformedSse: false,
+            sseChunkCount: sseChunkCount,
+          ));
+        }
+        return results;
+      }
+
+      var attachedMeta = false;
+      for (final part in parts) {
+        if (part is! Map) continue;
+        final partMap = Map<String, dynamic>.from(part);
+        final attachFinish = !attachedMeta ? finishReason : null;
+        final attachUsage = !attachedMeta ? usage : null;
+        attachedMeta = true;
+        if (partMap['text'] != null) {
+          results.add((
+            textDelta: partMap['text'].toString(),
+            rawPart: partMap,
+            finishReason: attachFinish,
+            usage: attachUsage,
+            malformedSse: false,
+            sseChunkCount: sseChunkCount,
+          ));
+        } else if (partMap['functionCall'] is Map || partMap.isNotEmpty) {
+          results.add((
+            textDelta: null,
+            rawPart: partMap,
+            finishReason: attachFinish,
+            usage: attachUsage,
+            malformedSse: false,
+            sseChunkCount: sseChunkCount,
+          ));
+        }
+      }
+      if (!attachedMeta && (finishReason != null || usage != null)) {
+        results.add((
+          textDelta: null,
+          rawPart: null,
+          finishReason: finishReason,
+          usage: usage,
+          malformedSse: false,
+          sseChunkCount: sseChunkCount,
+        ));
+      }
+      return results;
+    }
+
+    List<
+        ({
+          String? textDelta,
+          Map<String, dynamic>? rawPart,
+          String? finishReason,
+          Map<String, int>? usage,
+          bool malformedSse,
+          int sseChunkCount,
+        })> flushEventBuffer({required bool atEof}) {
+      final candidate = sseDataBuf.toString().trim();
+      sseDataBuf.clear();
+      if (candidate.isEmpty || candidate == '[DONE]') return const [];
+      try {
+        return parseJsonChunk(candidate);
+      } catch (e) {
+        DiagnosticLogService.instance.log(
+          'Chat',
+          'SSE JSON ${atEof ? 'truncated at EOF' : 'decode error'}: ${e.runtimeType}',
+        );
+        return [
+          (
+            textDelta: null,
+            rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: true,
+            sseChunkCount: sseChunkCount,
+          ),
+        ];
+      }
+    }
+
+    List<
+        ({
+          String? textDelta,
+          Map<String, dynamic>? rawPart,
+          String? finishReason,
+          Map<String, int>? usage,
+          bool malformedSse,
+          int sseChunkCount,
+        })> handleLine(String line) {
+      if (line.isEmpty) {
+        if (sseDataBuf.isNotEmpty) {
+          return flushEventBuffer(atEof: false);
+        }
+        return const [];
+      }
+      if (!line.startsWith('data:')) return const [];
+      final dataPart = line.substring(5).trimLeft();
+      if (dataPart == '[DONE]') {
+        sseDataBuf.clear();
+        return const [];
+      }
+      if (sseDataBuf.isNotEmpty) {
+        sseDataBuf.write('\n');
+      }
+      sseDataBuf.write(dataPart);
+      final candidate = sseDataBuf.toString().trim();
+      if (candidate.isEmpty) return const [];
+      try {
+        // Fast path: single-line SSE JSON parses cleanly without waiting for blank line.
+        final parsed = parseJsonChunk(candidate);
+        sseDataBuf.clear();
+        return parsed;
+      } on FormatException {
+        // Incomplete multi-line SSE payload; wait for remaining data: lines / blank line.
+        return const [];
+      }
+    }
+
+    await for (final chunk in byteStream) {
+      var start = 0;
+      for (var i = 0; i < chunk.length; i++) {
+        if (chunk[i] == 0x0A) {
+          if (i > start) {
+            lineBytes.add(chunk.sublist(start, i));
+          }
+          final raw = lineBytes.takeBytes();
+          final end = raw.isNotEmpty && raw.last == 0x0D ? raw.length - 1 : raw.length;
+          final line = utf8.decode(
+            end == raw.length ? raw : raw.sublist(0, end),
+            allowMalformed: true,
+          );
+          for (final item in handleLine(line)) {
+            yield item;
+          }
+          start = i + 1;
+        }
+      }
+      if (start < chunk.length) {
+        lineBytes.add(start == 0 ? chunk : chunk.sublist(start));
+      }
+    }
+
+    if (lineBytes.isNotEmpty) {
+      final raw = lineBytes.takeBytes();
+      final end = raw.isNotEmpty && raw.last == 0x0D ? raw.length - 1 : raw.length;
+      final line = utf8.decode(
+        end == raw.length ? raw : raw.sublist(0, end),
+        allowMalformed: true,
+      );
+      for (final item in handleLine(line)) {
+        yield item;
+      }
+    }
+    if (sseDataBuf.isNotEmpty) {
+      for (final item in flushEventBuffer(atEof: true)) {
+        yield item;
+      }
+    }
+  }
+
   Stream<
       ({
         String? textDelta,
         Map<String, dynamic>? rawPart,
+        String? finishReason,
+        Map<String, int>? usage,
+        bool malformedSse,
+        int? sseChunkCount,
         ({String kind, int? code, String? detail})? error,
       })>
       _streamGeminiSse({
@@ -2728,6 +3151,7 @@ Rules:
     required Map<String, dynamic> payload,
     CancellationToken? cancelToken,
     LatencyTrace? trace,
+    bool retryOnTimeout = true,
   }) async* {
     final useProxy = _secrets.hasProxy;
     final uri = useProxy
@@ -2769,48 +3193,23 @@ Rules:
             ..headers.addAll(reqHeaders)
             ..body = reqBody;
 
-          final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+          final streamed = await client.send(req).timeout(const Duration(seconds: 10));
           if (cancelToken?.isCancelled == true) return;
           if (streamed.statusCode == 200) {
             trace?.mark('first_gemini_byte');
-            final lineStream = streamed.stream
-                .transform(utf8.decoder)
-                .transform(const LineSplitter());
-            await for (final line in lineStream.timeout(const Duration(seconds: 20))) {
+            await for (final ev in parseSseByteStream(
+              streamed.stream.timeout(const Duration(seconds: 15)),
+            )) {
               if (cancelToken?.isCancelled == true) return;
-              if (!line.startsWith('data:')) continue;
-              final rawJson = line.substring(5).trim();
-              if (rawJson.isEmpty || rawJson == '[DONE]') continue;
-              try {
-                final chunk = jsonDecode(rawJson) as Map<String, dynamic>;
-                final cands = chunk['candidates'] as List<dynamic>? ?? [];
-                if (cands.isEmpty) continue;
-                final content = cands.first['content'] as Map<String, dynamic>?;
-                final parts = content?['parts'] as List<dynamic>? ?? [];
-                for (final part in parts) {
-                  if (part is! Map) continue;
-                  final partMap = Map<String, dynamic>.from(part);
-                  if (partMap['text'] != null) {
-                    yield (
-                      textDelta: partMap['text'].toString(),
-                      rawPart: partMap,
-                      error: null
-                    );
-                  } else if (partMap['functionCall'] is Map) {
-                    yield (
-                      textDelta: null,
-                      rawPart: partMap,
-                      error: null
-                    );
-                  } else if (partMap.isNotEmpty) {
-                    yield (
-                      textDelta: null,
-                      rawPart: partMap,
-                      error: null
-                    );
-                  }
-                }
-              } catch (_) {}
+              yield (
+                textDelta: ev.textDelta,
+                rawPart: ev.rawPart,
+                finishReason: ev.finishReason,
+                usage: ev.usage,
+                malformedSse: ev.malformedSse,
+                sseChunkCount: ev.sseChunkCount,
+                error: null,
+              );
             }
             return;
           }
@@ -2835,6 +3234,10 @@ Rules:
           yield (
             textDelta: null,
             rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: false,
+            sseChunkCount: null,
             error: (kind: 'http_$code', code: code, detail: 'HTTP $code'),
           );
           return;
@@ -2843,13 +3246,17 @@ Rules:
             'Chat',
             'Gemini $model timed out (attempt ${attempt + 1})',
           );
-          if (attempt == 0) {
+          if (attempt == 0 && retryOnTimeout) {
             await Future.delayed(const Duration(milliseconds: 350));
             continue;
           }
           yield (
             textDelta: null,
             rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: false,
+            sseChunkCount: null,
             error: (kind: 'timeout', code: null, detail: 'Timed out'),
           );
           return;
@@ -2861,6 +3268,10 @@ Rules:
           yield (
             textDelta: null,
             rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: false,
+            sseChunkCount: null,
             error: (kind: 'no_internet', code: null, detail: 'No internet'),
           );
           return;
@@ -2872,6 +3283,10 @@ Rules:
           yield (
             textDelta: null,
             rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: false,
+            sseChunkCount: null,
             error: (kind: 'no_internet', code: null, detail: 'Network/TLS issue'),
           );
           return;
@@ -2883,6 +3298,10 @@ Rules:
           yield (
             textDelta: null,
             rawPart: null,
+            finishReason: null,
+            usage: null,
+            malformedSse: false,
+            sseChunkCount: null,
             error: (kind: 'network', code: null, detail: '${e.runtimeType}'),
           );
           return;
@@ -3260,15 +3679,27 @@ Rules:
     return '$dateWord (all day)';
   }
 
+  @visibleForTesting
+  Future<AgentResponse?> tryInstantLocalIntentForTest(
+    String raw, {
+    List<ChatMessage> history = const [],
+  }) =>
+      _tryInstantLocalIntent(raw, history: history);
+
+  static bool _isTaskOrCalendarQuery(String raw) {
+    final low = raw.toLowerCase();
+    return RegExp(
+      r'\b(task|tasks|to-?do|to-?dos|reminder|reminders|routine|routines|calendar|schedule|agenda|plan|add|saved|added)\b',
+      caseSensitive: false,
+    ).hasMatch(low);
+  }
+
   static bool _isStatusVerificationQuestion(String raw) {
     final low = raw.toLowerCase().trim();
     return RegExp(
-      r'^(?:did (?:you|u) add(?: it| that)?|did it save|is it added|was it added|where can i see(?: that(?: you have added)?)?|where do i see(?: it)?|where is it)\??$',
+      r"^(?:did (?:you|u) add(?: it| that| the task)?|did it save|is it added|was it added|where can i see(?: (?:it|that|(?:that )?(?:you|u)(?:'ve| have)? added(?: it| that)?|what (?:you|u) added|my tasks|my to-?dos|my reminders))?|where do i see(?: (?:it|that))?|where is it)\??$",
       caseSensitive: false,
-    ).hasMatch(low) ||
-        low.contains('where can i see') ||
-        low.contains('did u add') ||
-        low.contains('did you add');
+    ).hasMatch(low);
   }
 
   static bool _looksLikeStallingCheck(String reply) {
