@@ -772,7 +772,7 @@ void main() {
       expect(AppUpdaterService.normalizeVersion('v2.0.4+204'), '2.0.4');
       expect(
         AppUpdaterService.releasesPageUrl,
-        'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
+        'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
       );
 
       Uri? launched;
@@ -786,7 +786,7 @@ void main() {
       expect(ok, isTrue);
       expect(
         launched.toString(),
-        'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
+        'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
       );
     });
 
@@ -843,7 +843,7 @@ void main() {
               'tag_name': 'v2.0.4',
               'body': 'Initial public release',
               'html_url':
-                  'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
+                  'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
               'assets': [],
             }),
             200,
@@ -1807,17 +1807,17 @@ void main() {
                 'tag_name': 'v2.1.0',
                 'body': '## Highlights\n- Faster replies\n- Security polish',
                 'html_url':
-                    'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.1.0',
+                    'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.1.0',
                 'assets': [
                   {
                     'name': 'IkyBot-2.1.0-arm64-v8a.apk',
                     'browser_download_url':
-                        'https://github.com/bk5859200-blip/Iky-Bot/releases/download/v2.1.0/IkyBot-2.1.0-arm64-v8a.apk',
+                        'https://github.com/bhargavakrishna2607/Iky-Bot/releases/download/v2.1.0/IkyBot-2.1.0-arm64-v8a.apk',
                   },
                   {
                     'name': 'SHA256SUMS.txt',
                     'browser_download_url':
-                        'https://github.com/bk5859200-blip/Iky-Bot/releases/download/v2.1.0/SHA256SUMS.txt',
+                        'https://github.com/bhargavakrishna2607/Iky-Bot/releases/download/v2.1.0/SHA256SUMS.txt',
                   },
                 ],
               }),
@@ -1931,12 +1931,12 @@ void main() {
             'tag_name': 'v2.9.0',
             'body': 'New version!',
             'html_url':
-                'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.9.0',
+                'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.9.0',
             'assets': [
               {
                 'name': 'IkyBot-2.9.0-arm64-v8a.apk',
                 'browser_download_url':
-                    'https://github.com/bk5859200-blip/Iky-Bot/releases/download/v2.9.0/IkyBot-2.9.0-arm64-v8a.apk',
+                    'https://github.com/bhargavakrishna2607/Iky-Bot/releases/download/v2.9.0/IkyBot-2.9.0-arm64-v8a.apk',
               },
             ],
           }),
@@ -3378,7 +3378,7 @@ void main() {
             jsonEncode({
               'tag_name': 'v2.0.8+209',
               'body': 'Update notes',
-              'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.0.8',
+              'html_url': 'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.0.8',
               'assets': [
                 {
                   'name': 'IkyBot-2.0.8-arm64-v8a.apk',
@@ -3446,7 +3446,7 @@ void main() {
             jsonEncode({
               'tag_name': activeTag,
               'body': 'New update',
-              'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
+              'html_url': 'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
               'assets': [],
             }),
             200,
@@ -3735,7 +3735,7 @@ void main() {
       );
       expect(
         AppUpdaterService.plainTextSummary(
-          '**Full Changelog**: https://github.com/bk5859200-blip/Iky-Bot/compare/v2.0.6...v2.0.7\nhttps://example.com/raw-link',
+          '**Full Changelog**: https://github.com/bhargavakrishna2607/Iky-Bot/compare/v2.0.6...v2.0.7\nhttps://example.com/raw-link',
         ),
         AppUpdaterService.fallbackReleaseNotes,
       );
@@ -4277,7 +4277,7 @@ void main() {
       final v208Json = {
         'tag_name': 'v2.0.8',
         'name': 'Iky v2.0.8',
-        'html_url': 'https://github.com/bk5859200-blip/Iky-Bot/releases/tag/v2.0.8',
+        'html_url': 'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.0.8',
         'body': '- Faster app start\n- Setup stays saved\n- Spoken reminders with voice and message together',
         'assets': [
           {

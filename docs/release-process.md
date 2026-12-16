@@ -26,8 +26,8 @@ What the script performs:
 
 ## 2. Manual Upload on GitHub Website (No Tokens Needed)
 
-1. Open your repository on GitHub and click **Releases** (right sidebar).
-2. Click **Draft a new release**.
+1. Open [bhargavakrishna2607/Iky-Bot on GitHub](https://github.com/bhargavakrishna2607/Iky-Bot/releases) and click **Draft a new release**.
+2. Choose or create a tag matching `v<version>` on `main` (for example `v2.0.9`).
 3. Under **Choose a tag**, select the pushed tag (e.g., `v2.0.7`) or create it on `main`.
 4. Set **Release title** (e.g., `Iky v2.0.7`) and paste the matching section from `CHANGELOG.md` (do not use GitHub's "Generate release notes" Full Changelog link).
 5. Drag and drop `IkyBot-<version>-arm64-v8a.apk`, `IkyBot-<version>-armeabi-v7a.apk`, and `SHA256SUMS.txt` into the **Attach binaries** dropzone.

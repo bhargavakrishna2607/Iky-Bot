@@ -102,13 +102,13 @@ class ReleaseInfo {
   }
 }
 
-/// Token-free GitHub Releases updater against `bk5859200-blip/Iky-Bot`.
+/// Token-free GitHub Releases updater against `bhargavakrishna2607/Iky-Bot`.
 /// Checks silently on startup (max once per 6h) and via 12h WorkManager task,
 /// deduplicates update notifications per version, downloads ABI-matched APKs
 /// with progress + SHA-256 verification against SHA256SUMS.txt, and installs
 /// via Android FileProvider.
 class AppUpdaterService extends ChangeNotifier {
-  static const String githubRepo = 'bk5859200-blip/Iky-Bot';
+  static const String githubRepo = 'bhargavakrishna2607/Iky-Bot';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$githubRepo/releases/latest';
   static const String releasesPageUrl =
@@ -156,8 +156,8 @@ class AppUpdaterService extends ChangeNotifier {
   final Future<bool> Function(String path)? _installApkOverride;
 
   String _currentVersion = '2.0.9';
-  String _buildNumber = '213';
-  int _rawInstalledBuild = 213;
+  String _buildNumber = '214';
+  int _rawInstalledBuild = 214;
   UpdateCheckStatus _status = UpdateCheckStatus.idle;
   ReleaseInfo? _latestRelease;
   String? _dismissedVersion;
@@ -636,13 +636,15 @@ class AppUpdaterService extends ChangeNotifier {
 
     final client = _httpClient ?? http.Client();
     try {
-      final resp = await client.get(
+      final resp = await _getFollowingRedirects(
+        client,
         Uri.parse(_apiUrlOverride ?? latestReleaseApiUrl),
         headers: {
           'Accept': 'application/vnd.github+json',
           'User-Agent': 'IkyBot-Android/$_currentVersion',
         },
-      ).timeout(const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
 
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -849,11 +851,24 @@ class AppUpdaterService extends ChangeNotifier {
       }
       destFile = File(p.join(updatesDir.path, p.basename(asset.name)));
 
-      final req = http.Request('GET', Uri.parse(asset.downloadUrl))
-        ..headers['User-Agent'] = 'IkyBot-Android/$_currentVersion'
-        ..headers['Accept'] = 'application/octet-stream';
-      final streamed =
-          await client.send(req).timeout(const Duration(seconds: 25));
+      var nextUri = Uri.parse(asset.downloadUrl);
+      late http.StreamedResponse streamed;
+      for (int hop = 0; hop < 5; hop++) {
+        final req = http.Request('GET', nextUri)
+          ..followRedirects = true
+          ..maxRedirects = 5
+          ..headers['User-Agent'] = 'IkyBot-Android/$_currentVersion'
+          ..headers['Accept'] = 'application/octet-stream';
+        streamed = await client.send(req).timeout(const Duration(seconds: 25));
+        if (_isRedirectStatus(streamed.statusCode)) {
+          final loc = streamed.headers['location'] ?? streamed.headers['Location'];
+          await streamed.stream.drain<void>();
+          if (loc == null || loc.trim().isEmpty) break;
+          nextUri = nextUri.resolve(loc.trim());
+          continue;
+        }
+        break;
+      }
       if (streamed.statusCode != 200) {
         throw HttpException('HTTP ${streamed.statusCode}');
       }
@@ -1005,16 +1020,47 @@ class AppUpdaterService extends ChangeNotifier {
     return _openUri(Uri.parse(releasesPageUrl));
   }
 
+  static bool _isRedirectStatus(int statusCode) =>
+      statusCode == 301 ||
+      statusCode == 302 ||
+      statusCode == 303 ||
+      statusCode == 307 ||
+      statusCode == 308;
+
+  Future<http.Response> _getFollowingRedirects(
+    http.Client client,
+    Uri initialUri, {
+    required Map<String, String> headers,
+    required Duration timeout,
+    int maxHops = 5,
+  }) async {
+    var uri = initialUri;
+    for (int hop = 0; hop <= maxHops; hop++) {
+      final resp = await client.get(uri, headers: headers).timeout(timeout);
+      if (!_isRedirectStatus(resp.statusCode)) {
+        return resp;
+      }
+      final loc = resp.headers['location'] ?? resp.headers['Location'];
+      if (loc == null || loc.trim().isEmpty) {
+        return resp;
+      }
+      uri = uri.resolve(loc.trim());
+    }
+    throw const HttpException('Too many redirects');
+  }
+
   Future<String?> fetchChecksumText() async {
     if (_cachedChecksumText != null) return _cachedChecksumText;
     final asset = checksumAsset;
     if (asset == null) return null;
     final client = _httpClient ?? http.Client();
     try {
-      final resp = await client.get(
+      final resp = await _getFollowingRedirects(
+        client,
         Uri.parse(asset.downloadUrl),
         headers: {'User-Agent': 'IkyBot-Android/$_currentVersion'},
-      ).timeout(const Duration(seconds: 8));
+        timeout: const Duration(seconds: 8),
+      );
       if (resp.statusCode == 200 && resp.body.trim().isNotEmpty) {
         _cachedChecksumText = resp.body.trim();
         return _cachedChecksumText;

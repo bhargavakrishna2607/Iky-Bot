@@ -3243,7 +3243,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.0.9 (213)';
+        : 'v2.0.9 (214)';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -3330,9 +3330,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                         width: double.infinity,
                         child: TextButton(
                           onPressed: () => launchUrl(
-                            Uri.parse(
-                              'https://github.com/bk5859200-blip/Iky-Bot/releases/latest',
-                            ),
+                            Uri.parse(AppUpdaterService.releasesPageUrl),
                             mode: LaunchMode.externalApplication,
                           ),
                           child: const Text('View Releases on GitHub'),

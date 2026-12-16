@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [2.0.9] - 2026-12-15
+## [2.0.9] - 2026-12-16
+
+### Fixed (build 214)
+- **Updated Repository Owner (`bhargavakrishna2607/Iky-Bot`)**: Updated in-app updater endpoints (`githubRepo`, `latestReleaseApiUrl`, `releasesPageUrl`), Settings Releases link, docs, and release script references to `bhargavakrishna2607/Iky-Bot` while preserving multi-hop HTTP redirect following in `AppUpdaterService` (`301`/`302`/`303`/`307`/`308`).
 
 ### Fixed (build 213 hotfix)
 - **Complete, Uncut Replies & Byte-Buffered SSE**: Added a byte-buffered SSE parser (`parseSseByteStream`) that handles split UTF-8 characters and split JSON lines, raised chat `maxOutputTokens` to `2048` (keeping `thinkingBudget: 0` where supported), tracked `finishReason` and token counts in `LatencyTrace`, and auto-continued on early cutoffs (`MAX_TOKENS`/stream drops) while marking unrecovered partial/stopped replies `Incomplete`/`Stopped` with a **Retry** button and excluding broken/incomplete turns from Gemini history.
@@ -84,7 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Optional ElevenLabs Voice Key**: Added optional voice key setup with Alice/Lily/Sarah voices locked behind `"Add a voice key to hear Iky"` until verified; text-only mode works quietly with standard notification sounds.
 - **Guided Email Without Google Sign-In**: Hid `"Continue with Google"` and `"Use my Google Calendar"` on public builds (`GOOGLE_WEB_CLIENT_ID` empty), added guided 3-step Gmail App Password flow (2-Step Verification link, App Passwords link, IMAP verification with specific plain-language error guidance + Gmail IMAP link), plus `"Other email provider"` custom IMAP/SMTP setup and clickable **Connect Email** prompt in Chat when unlinked.
 - **Settings → Connections & Security Hardening**: Unified **Connections** card (AI with masked key + Change/Remove, Voice with masked key + Add/Change/Remove, Email Connect/Disconnect, Calendar Allow/Refresh); SQLCipher database encryption (`sqflite_sqlcipher`), hardened `AndroidManifest.xml` (`allowBackup="false"`, `usesCleartextTraffic="false"`, `exported="false"` on Iky receivers/services), redacting `SafeLogger`, 30s App Lock timeout, `FLAG_SECURE` recent-apps cover, plain-language **What Iky shares** sheet, and **Delete all my data** full wipe.
-- **Token-Free GitHub Releases Updater**: Added automatic GitHub Releases check (`bk5859200-blip/Iky-Bot`, zero auth tokens, 6h cache, silent 24h launch check), semantic version compare, `device_info_plus` ABI APK matching (`arm64-v8a` / `armeabi-v7a`), `SHA256SUMS.txt` checksum copy, browser download install hint, Home dismissible update banner, and Settings tab indicator dot.
+- **Token-Free GitHub Releases Updater**: Added automatic GitHub Releases check (`bhargavakrishna2607/Iky-Bot`, zero auth tokens, 6h cache, silent 24h launch check), semantic version compare, `device_info_plus` ABI APK matching (`arm64-v8a` / `armeabi-v7a`), `SHA256SUMS.txt` checksum copy, browser download install hint, Home dismissible update banner, and Settings tab indicator dot.
 - **Repository & Release Guards**: Added `.gitleaks.toml`, pre-commit hook (`scripts/hooks/pre-commit`), CI `gitleaks` history scan job, `SECURITY.md`, Dependabot, and public-by-default split-ABI build + APK binary secret scanner in `scripts/release.ps1`.
 
 ## [2.0.3] - 2026-12-07

@@ -9,6 +9,7 @@ import 'package:iky_bot/models/chat_message.dart';
 import 'package:iky_bot/providers/chat_provider.dart';
 import 'package:iky_bot/providers/task_provider.dart';
 import 'package:iky_bot/screens/iky_live_screen.dart';
+import 'package:iky_bot/services/app_updater_service.dart';
 import 'package:iky_bot/services/calendar_service.dart';
 import 'package:iky_bot/services/email_service.dart';
 import 'package:iky_bot/services/gemini_agent_service.dart';
@@ -518,6 +519,101 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pump();
       expect(retried, isTrue);
+    });
+  });
+
+  group('v2.0.9+214 Updater — New repo owner & redirect handling', () {
+    test('AppUpdaterService queries bhargavakrishna2607/Iky-Bot by default', () async {
+      expect(AppUpdaterService.githubRepo, 'bhargavakrishna2607/Iky-Bot');
+      expect(
+        AppUpdaterService.latestReleaseApiUrl,
+        'https://api.github.com/repos/bhargavakrishna2607/Iky-Bot/releases/latest',
+      );
+      expect(
+        AppUpdaterService.releasesPageUrl,
+        'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
+      );
+
+      final seenUrls = <String>[];
+      final client = MockClient((req) async {
+        seenUrls.add(req.url.toString());
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v2.0.9',
+            'html_url':
+                'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.0.9',
+            'body': 'Hotfix notes (214)',
+            'assets': [],
+          }),
+          200,
+        );
+      });
+
+      final updater = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.9',
+        buildNumberOverride: 214,
+        httpClient: client,
+      );
+      final status = await updater.checkForUpdates(forceRefresh: true);
+      expect(status, UpdateCheckStatus.upToDate);
+      expect(
+        seenUrls,
+        [
+          'https://api.github.com/repos/bhargavakrishna2607/Iky-Bot/releases/latest',
+        ],
+      );
+    });
+
+    test('AppUpdaterService follows 301/308 redirects to new repo location', () async {
+      final visited = <String>[];
+      final client = MockClient((req) async {
+        visited.add(req.url.toString());
+        if (visited.length == 1) {
+          return http.Response(
+            '',
+            301,
+            headers: {
+              'location':
+                  'https://api.github.com/repos/bhargavakrishna2607/Iky-Bot/releases/latest',
+            },
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v2.1.0',
+            'html_url':
+                'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.1.0',
+            'body': 'New version after redirect',
+            'assets': [
+              {
+                'name': 'IkyBot-2.1.0-arm64-v8a.apk',
+                'browser_download_url':
+                    'https://github.com/bhargavakrishna2607/Iky-Bot/releases/download/v2.1.0/IkyBot-2.1.0-arm64-v8a.apk',
+                'size': 28000000,
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final updater = AppUpdaterService(
+        skipPlatformInit: true,
+        versionOverride: '2.0.9',
+        buildNumberOverride: 214,
+        apiUrlOverride:
+            'https://api.github.com/repos/bk5859200-blip/Iky-Bot/releases/latest',
+        httpClient: client,
+        supportedAbisOverride: const ['arm64-v8a'],
+      );
+      final status = await updater.checkForUpdates(forceRefresh: true);
+      expect(status, UpdateCheckStatus.updateAvailable);
+      expect(updater.latestRelease?.version, '2.1.0');
+      expect(visited, [
+        'https://api.github.com/repos/bk5859200-blip/Iky-Bot/releases/latest',
+        'https://api.github.com/repos/bhargavakrishna2607/Iky-Bot/releases/latest',
+      ]);
     });
   });
 }

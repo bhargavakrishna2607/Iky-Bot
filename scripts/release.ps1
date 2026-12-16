@@ -306,18 +306,21 @@ $SummaryNotes
 - ``$Armv7Name`` (${Armv7Mb} MB, SHA-256: ``$ShaArmv7``)
 "@
 
+$RepoSlug = "bhargavakrishna2607/Iky-Bot"
+$ReleasesUrl = "https://github.com/$RepoSlug/releases"
+
 # 9. Optional GitHub Release upload via gh CLI
 if ($SkipUpload) {
-    Write-Host "==> -SkipUpload set. Attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually on GitHub Releases."
+    Write-Host "==> -SkipUpload set. Attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually at $ReleasesUrl"
     exit 0
 }
 
 $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $GhCmd) {
-    Write-Host "==> GitHub CLI (gh) not installed — attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually on GitHub Releases."
+    Write-Host "==> GitHub CLI (gh) not installed — attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually at $ReleasesUrl"
     exit 0
 }
 
-$ReleaseUrl = gh release create $TagName "$Arm64Out" "$Armv7Out" "$SumsOut" --title "Iky $TagName" --notes $ReleaseBody
+$ReleaseUrl = gh release create $TagName "$Arm64Out" "$Armv7Out" "$SumsOut" --repo $RepoSlug --title "Iky $TagName" --notes $ReleaseBody
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 Write-Host "==> Published release: $ReleaseUrl"
