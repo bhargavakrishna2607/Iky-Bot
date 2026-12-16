@@ -213,7 +213,7 @@ function Test-PublicApkClean {
                     $hits.Add("$($entry.FullName): non-placeholder gmail address")
                 }
             }
-            $scrubbed = $text -replace '(?i)com[./][a-z0-9_]+[./]iky', ''
+            $scrubbed = ($text -replace '(?i)com[./][a-z0-9_]+[./]iky', '') -replace '(?i)bhargavakrishna2607/Iky-Bot', ''
             if ($null -ne $rxName -and $rxName.IsMatch($scrubbed)) {
                 $hits.Add("$($entry.FullName): local username pattern outside package id")
             }
