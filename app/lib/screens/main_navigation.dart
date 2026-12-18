@@ -156,6 +156,9 @@ class _MainNavigationState extends State<MainNavigation>
         final shouldOpenChat = await AlarmAudioService.consumeOpenChatIntent();
         if (shouldOpenChat && mounted) {
           _openChatFromNotification();
+          await context
+              .read<ChatProvider>()
+              .reloadActiveConversation(openLatestIfNone: true);
         }
       }
     } catch (_) {}
@@ -220,7 +223,11 @@ class _MainNavigationState extends State<MainNavigation>
 
   void _openChatFromNotification() {
     if (!mounted) return;
-    context.read<ChatProvider>().reloadActiveConversation();
+    unawaited(
+      context
+          .read<ChatProvider>()
+          .reloadActiveConversation(openLatestIfNone: true),
+    );
     context.read<TaskProvider>().loadTasks();
     _onTabSelected(1);
   }
@@ -263,18 +270,43 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      context.read<SettingsProvider>().refreshCalendarAccess();
-      unawaited(context.read<DeviceActionService?>()?.refreshStatus() ?? Future<void>.value());
-      unawaited(context.read<WakeWordService?>()?.refreshNativeStatus() ?? Future<void>.value());
-      unawaited(_syncNativeReminderState(openChatIfRequested: true));
-      unawaited(context.read<TaskProvider>().resyncReminderAudio());
-      context.read<ChatProvider>().reloadActiveConversation();
-      final secrets = context.read<SecretStoreService?>();
-      if (secrets != null && secrets.hasGoogleAuth) {
-        unawaited(context.read<GoogleAuthService?>()?.restoreSessionSilently());
-      }
-      _checkForegroundBriefing();
+      final settings = context.read<SettingsProvider>();
+      final chat = context.read<ChatProvider>();
+      final elapsed = settings.consumeResumeElapsedForNewChat();
+      unawaited(_handleAppResume(settings, chat, elapsed));
     }
+  }
+
+  Future<void> _handleAppResume(
+    SettingsProvider settings,
+    ChatProvider chat,
+    Duration? backgroundElapsed,
+  ) async {
+    settings.refreshCalendarAccess();
+    unawaited(
+      context.read<DeviceActionService?>()?.refreshStatus() ??
+          Future<void>.value(),
+    );
+    unawaited(
+      context.read<WakeWordService?>()?.refreshNativeStatus() ??
+          Future<void>.value(),
+    );
+    await _syncNativeReminderState(openChatIfRequested: true);
+    if (!mounted) return;
+    unawaited(context.read<TaskProvider>().resyncReminderAudio());
+    final resetToNew = await chat.applyNewChatOnReturnIfNeeded(
+      policy: settings.returnNewChatPolicy,
+      backgroundElapsed: backgroundElapsed,
+    );
+    if (!resetToNew && mounted) {
+      await chat.reloadActiveConversation();
+    }
+    if (!mounted) return;
+    final secrets = context.read<SecretStoreService?>();
+    if (secrets != null && secrets.hasGoogleAuth) {
+      unawaited(context.read<GoogleAuthService?>()?.restoreSessionSilently());
+    }
+    _checkForegroundBriefing();
   }
 
   Future<void> _checkForegroundBriefing() async {

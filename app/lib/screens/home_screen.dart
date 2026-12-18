@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -567,72 +569,365 @@ class HomeScreen extends StatelessWidget {
 
                 const SizedBox(height: 24),
 
-                // Recent Chats (isolated ChatProvider conversations slice)
-                Text(
-                  'Recent Activity',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: pal.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 12),
+                // Recent Chats (isolated ChatProvider + dismissedRecentIds slices)
                 Builder(
                   builder: (context) {
-                    final convs = context.select<ChatProvider, List<dynamic>>(
+                    final allConvs =
+                        context.select<ChatProvider, List<dynamic>>(
                       (c) => c.conversations,
                     );
-                    if (convs.isEmpty) {
-                      return ActivityCard(
-                        title: 'Ready when you are',
-                        subtitle: 'Start a conversation with Iky anytime',
-                        time: 'Now',
-                        icon: Icons.chat_bubble_outline_rounded,
-                        iconBg: pal.tealTint,
-                        onTap: () => onNavigateTab?.call(1),
-                      );
-                    }
+                    final dismissedIds =
+                        context.select<SettingsProvider, Set<String>>(
+                      (s) => s.dismissedRecentIds,
+                    );
+                    final visibleConvs = allConvs
+                        .where((c) =>
+                            (c.messageCount as int) > 0 &&
+                            !dismissedIds.contains(c.id.toString()))
+                        .toList();
+
                     return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ...convs.take(3).indexed.map(
-                          (entry) {
-                            final idx = entry.$1;
-                            final conv = entry.$2;
-                            final lastUser =
-                                (conv.lastUserMessage ?? '').toString().trim();
-                            final lastReply = (conv.lastAssistantMessage ??
-                                    conv.lastMessage ??
-                                    '')
-                                .toString()
-                                .trim();
-                            final exchangeTitle = lastUser.isNotEmpty
-                                ? _stripMarkdown(lastUser)
-                                : _stripMarkdown(conv.title.toString());
-                            final exchangeSubtitle = lastReply.isNotEmpty
-                                ? _stripMarkdown(lastReply)
-                                : '${conv.messageCount} messages';
-                            return StaggeredOnce(
-                              key: ValueKey<String>('home_act_${conv.id}'),
-                              index: idx,
-                              child: ActivityCard(
-                                title: exchangeTitle,
-                                subtitle: exchangeSubtitle,
-                                time: TimeFormatter.formatDateTimeTime(
-                                  conv.updatedAt as DateTime,
-                                  use24Hour: use24Hour,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Recent Activity',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.textPrimary,
                                 ),
-                                icon: Icons.chat_bubble_outline_rounded,
-                                iconBg: pal.yellowTint,
-                                onTap: () async {
+                              ),
+                            ),
+                            if (visibleConvs.isNotEmpty)
+                              TextButton(
+                                onPressed: () {
+                                  final ids = visibleConvs
+                                      .map((c) => c.id.toString())
+                                      .toList();
+                                  final settings =
+                                      context.read<SettingsProvider>();
+                                  unawaited(
+                                    settings.dismissAllRecentConversations(ids),
+                                  );
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: const Text(
+                                          'Cleared Recent Activity',
+                                        ),
+                                        duration: const Duration(seconds: 5),
+                                        action: SnackBarAction(
+                                          label: 'Undo',
+                                          onPressed: () {
+                                            for (final id in ids) {
+                                              unawaited(
+                                                settings
+                                                    .restoreRecentConversation(
+                                                  id,
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                    );
+                                },
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Clear',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.textSecondary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        if (visibleConvs.isEmpty)
+                          ActivityCard(
+                            title: 'Ready when you are',
+                            subtitle: 'Start a conversation with Iky anytime',
+                            time: 'Now',
+                            icon: Icons.chat_bubble_outline_rounded,
+                            iconBg: pal.tealTint,
+                            onTap: () => onNavigateTab?.call(1),
+                          )
+                        else
+                          ...visibleConvs.take(3).indexed.map(
+                            (entry) {
+                              final idx = entry.$1;
+                              final conv = entry.$2;
+                              final convId = conv.id.toString();
+                              final lastUser =
+                                  (conv.lastUserMessage ?? '').toString().trim();
+                              final lastReply = (conv.lastAssistantMessage ??
+                                      conv.lastMessage ??
+                                      '')
+                                  .toString()
+                                  .trim();
+                              final exchangeTitle = lastUser.isNotEmpty
+                                  ? _stripMarkdown(lastUser)
+                                  : _stripMarkdown(conv.title.toString());
+                              final exchangeSubtitle = lastReply.isNotEmpty
+                                  ? _stripMarkdown(lastReply)
+                                  : '${conv.messageCount} messages';
+                              final timeText = TimeFormatter.formatDateTimeTime(
+                                conv.updatedAt as DateTime,
+                                use24Hour: use24Hour,
+                              );
+
+                              void hideFromRecent() {
+                                final settings =
+                                    context.read<SettingsProvider>();
+                                unawaited(
+                                  settings.dismissRecentConversation(convId),
+                                );
+                                ScaffoldMessenger.of(context)
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(
+                                    SnackBar(
+                                      content: const Text(
+                                        'Removed from Recent Activity',
+                                      ),
+                                      duration: const Duration(seconds: 5),
+                                      action: SnackBarAction(
+                                        label: 'Undo',
+                                        onPressed: () {
+                                          unawaited(
+                                            settings.restoreRecentConversation(
+                                              convId,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  );
+                              }
+
+                              Future<void> confirmPermanentDelete() async {
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: pal.card,
+                                    title: const Text('Delete this chat?'),
+                                    content: const Text(
+                                      'This permanently deletes the conversation from your chat history.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, true),
+                                        child: const Text(
+                                          'Delete',
+                                          style: TextStyle(
+                                            color: AppColors.danger,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok == true && context.mounted) {
                                   await context
                                       .read<ChatProvider>()
-                                      .selectConversation(conv.id.toString());
-                                  onNavigateTab?.call(1);
-                                },
-                              ),
-                            );
-                          },
-                        ),
+                                      .deleteConversation(convId);
+                                }
+                              }
+
+                              return StaggeredOnce(
+                                key: ValueKey<String>('home_act_$convId'),
+                                index: idx,
+                                child: Dismissible(
+                                  key: ValueKey<String>(
+                                    'recent_dismiss_$convId',
+                                  ),
+                                  direction: DismissDirection.endToStart,
+                                  background: Container(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    padding: const EdgeInsets.only(right: 20),
+                                    alignment: Alignment.centerRight,
+                                    decoration: BoxDecoration(
+                                      color: pal.cardSubtle,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.visibility_off_outlined,
+                                          size: 18,
+                                          color: pal.textSecondary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Remove',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: pal.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  onDismissed: (_) => hideFromRecent(),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    decoration: BoxDecoration(
+                                      color: pal.card,
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(color: pal.border),
+                                    ),
+                                    child: Pressable(
+                                      borderRadius: BorderRadius.circular(20),
+                                      onTap: () async {
+                                        await context
+                                            .read<ChatProvider>()
+                                            .selectConversation(convId);
+                                        onNavigateTab?.call(1);
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          14,
+                                          12,
+                                          8,
+                                          12,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 40,
+                                              height: 40,
+                                              decoration: BoxDecoration(
+                                                color: pal.yellowTint,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Icon(
+                                                Icons.chat_bubble_outline_rounded,
+                                                size: 18,
+                                                color: pal.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    exchangeTitle,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 14.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: pal.textPrimary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    exchangeSubtitle,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      color: pal.textSecondary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.end,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  timeText,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: pal.textTertiary,
+                                                  ),
+                                                ),
+                                                PopupMenuButton<String>(
+                                                  key: ValueKey<String>(
+                                                    'recent_menu_$convId',
+                                                  ),
+                                                  tooltip: 'Recent actions',
+                                                  padding: EdgeInsets.zero,
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                    minWidth: 40,
+                                                    minHeight: 36,
+                                                  ),
+                                                  icon: Icon(
+                                                    Icons.more_horiz_rounded,
+                                                    size: 19,
+                                                    color: pal.textSecondary,
+                                                  ),
+                                                  color: pal.card,
+                                                  onSelected: (choice) {
+                                                    if (choice == 'remove') {
+                                                      hideFromRecent();
+                                                    } else if (choice ==
+                                                        'delete') {
+                                                      unawaited(
+                                                        confirmPermanentDelete(),
+                                                      );
+                                                    }
+                                                  },
+                                                  itemBuilder: (ctx) => [
+                                                    const PopupMenuItem<String>(
+                                                      value: 'remove',
+                                                      child: Text(
+                                                        'Remove from recent',
+                                                      ),
+                                                    ),
+                                                    const PopupMenuItem<String>(
+                                                      value: 'delete',
+                                                      child: Text(
+                                                        'Delete chat',
+                                                        style: TextStyle(
+                                                          color:
+                                                              AppColors.danger,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                       ],
                     );
                   },

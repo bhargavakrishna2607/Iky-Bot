@@ -2815,6 +2815,65 @@ class AppearanceSettingsScreen extends StatelessWidget {
 class PrivacySettingsScreen extends StatelessWidget {
   const PrivacySettingsScreen({super.key});
 
+  void _showReturnPolicyPicker(
+    BuildContext context,
+    IkyPalette pal,
+    SettingsProvider settings,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: pal.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+            Text(
+              'Start a new chat when I return',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: pal.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Previous chats stay saved under Conversations. Active voice or live sessions are never interrupted.',
+              style: TextStyle(fontSize: 13, color: pal.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            for (final policy in ReturnNewChatPolicy.values)
+              RadioListTile<ReturnNewChatPolicy>(
+                value: policy,
+                groupValue: settings.returnNewChatPolicy,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  policy.label,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                onChanged: (val) async {
+                  if (val == null) return;
+                  await settings.setReturnNewChatPolicy(val);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showWhatIkySharesSheet(BuildContext context, IkyPalette pal) {
     showModalBottomSheet<void>(
       context: context,
@@ -2976,6 +3035,31 @@ class PrivacySettingsScreen extends StatelessWidget {
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () => _showWhatIkySharesSheet(context, pal),
+                        ),
+                      ),
+                      Divider(color: pal.border, height: 18),
+                      Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.forum_outlined),
+                          title: Text(
+                            'Start a new chat when I return',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            settings.returnNewChatPolicy.label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () =>
+                              _showReturnPolicyPicker(context, pal, settings),
                         ),
                       ),
                       Divider(color: pal.border, height: 18),

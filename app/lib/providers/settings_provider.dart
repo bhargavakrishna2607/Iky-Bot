@@ -439,6 +439,8 @@ class SettingsProvider extends ChangeNotifier {
       await _persistDurableProfile(mirrorDb: false);
     }
 
+    await _loadReturnAndRecentPrefs();
+
     StartupTrace.instance.mark(
       'settings_profile_load',
       detail: 'source=$source, done=$_onboardingDone',
@@ -513,6 +515,114 @@ class SettingsProvider extends ChangeNotifier {
         {'enable': hideRecentsPreview},
       );
     } catch (_) {}
+  }
+
+  ReturnNewChatPolicy _returnNewChatPolicy = ReturnNewChatPolicy.after2Minutes;
+  DateTime? _chatBackgroundedAt;
+  Duration? _pendingResumeElapsed;
+  final Set<String> _dismissedRecentIds = <String>{};
+
+  ReturnNewChatPolicy get returnNewChatPolicy => _returnNewChatPolicy;
+  Set<String> get dismissedRecentIds => Set<String>.unmodifiable(_dismissedRecentIds);
+
+  static ReturnNewChatPolicy _parseReturnNewChatPolicy(String? raw) {
+    switch ((raw ?? '').trim()) {
+      case 'immediately':
+        return ReturnNewChatPolicy.immediately;
+      case 'after15Minutes':
+        return ReturnNewChatPolicy.after15Minutes;
+      case 'never':
+        return ReturnNewChatPolicy.never;
+      default:
+        return ReturnNewChatPolicy.after2Minutes;
+    }
+  }
+
+  Future<void> _loadReturnAndRecentPrefs() async {
+    if (_skipPlatformInit && prefsOverride == null) return;
+    try {
+      final prefs = await _getPrefs();
+      final rawPolicy = prefs.getString('iky_return_new_chat_policy');
+      if (rawPolicy != null) {
+        _returnNewChatPolicy = _parseReturnNewChatPolicy(rawPolicy);
+      }
+      final rawDismissed = prefs.getStringList('iky_dismissed_recent_ids');
+      if (rawDismissed != null) {
+        _dismissedRecentIds
+          ..clear()
+          ..addAll(rawDismissed.where((e) => e.trim().isNotEmpty));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setReturnNewChatPolicy(ReturnNewChatPolicy policy) async {
+    _returnNewChatPolicy = policy;
+    notifyListeners();
+    if (!_skipPlatformInit || prefsOverride != null) {
+      try {
+        final prefs = await _getPrefs();
+        await prefs.setString('iky_return_new_chat_policy', policy.name);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _persistDismissedRecentIds() async {
+    if (_skipPlatformInit && prefsOverride == null) return;
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setStringList(
+        'iky_dismissed_recent_ids',
+        _dismissedRecentIds.toList(),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> dismissRecentConversation(String convId) async {
+    if (convId.isEmpty) return;
+    if (_dismissedRecentIds.add(convId)) {
+      notifyListeners();
+      await _persistDismissedRecentIds();
+    }
+  }
+
+  Future<void> dismissAllRecentConversations(Iterable<String> convIds) async {
+    bool changed = false;
+    for (final id in convIds) {
+      if (id.isNotEmpty && _dismissedRecentIds.add(id)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyListeners();
+      await _persistDismissedRecentIds();
+    }
+  }
+
+  Future<void> restoreRecentConversation(String convId) async {
+    if (_dismissedRecentIds.remove(convId)) {
+      notifyListeners();
+      await _persistDismissedRecentIds();
+    }
+  }
+
+  Future<void> unhideRecentOnNewActivity(String convId) async {
+    if (_dismissedRecentIds.remove(convId)) {
+      notifyListeners();
+      await _persistDismissedRecentIds();
+    }
+  }
+
+  bool shouldStartNewChatForElapsed(Duration? elapsed) {
+    switch (_returnNewChatPolicy) {
+      case ReturnNewChatPolicy.immediately:
+        return elapsed != null;
+      case ReturnNewChatPolicy.after2Minutes:
+        return elapsed != null && elapsed >= const Duration(minutes: 2);
+      case ReturnNewChatPolicy.after15Minutes:
+        return elapsed != null && elapsed >= const Duration(minutes: 15);
+      case ReturnNewChatPolicy.never:
+        return false;
+    }
   }
 
   ThemeMode _parseThemeMode(String raw) {
@@ -803,15 +913,38 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   void markAppBackgrounded({DateTime? nowOverride}) {
+    final now = nowOverride ?? DateTime.now();
+    _pendingResumeElapsed = null;
+    if (_onboardingDone) {
+      _chatBackgroundedAt ??= now;
+    }
     if (!_appLockEnabled || !_onboardingDone) return;
-    _backgroundedAt ??= nowOverride ?? DateTime.now();
+    _backgroundedAt ??= now;
+  }
+
+  Duration? consumeResumeElapsedForNewChat({DateTime? nowOverride}) {
+    if (_chatBackgroundedAt != null) {
+      final elapsed =
+          (nowOverride ?? DateTime.now()).difference(_chatBackgroundedAt!);
+      _chatBackgroundedAt = null;
+      _pendingResumeElapsed = null;
+      return elapsed;
+    }
+    final pending = _pendingResumeElapsed;
+    _pendingResumeElapsed = null;
+    return pending;
   }
 
   void onAppResumed({DateTime? nowOverride}) {
+    final now = nowOverride ?? DateTime.now();
+    if (_chatBackgroundedAt != null) {
+      _pendingResumeElapsed = now.difference(_chatBackgroundedAt!);
+      _chatBackgroundedAt = null;
+    }
     final bgAt = _backgroundedAt;
     _backgroundedAt = null;
     if (!_appLockEnabled || !_onboardingDone || bgAt == null) return;
-    final elapsed = (nowOverride ?? DateTime.now()).difference(bgAt);
+    final elapsed = now.difference(bgAt);
     if (elapsed >= appLockBackgroundTimeout) {
       _isAppLocked = true;
       notifyListeners();
@@ -855,6 +988,10 @@ class SettingsProvider extends ChangeNotifier {
     _hideRecentsPreview = false;
     _isAppLocked = false;
     _backgroundedAt = null;
+    _chatBackgroundedAt = null;
+    _pendingResumeElapsed = null;
+    _returnNewChatPolicy = ReturnNewChatPolicy.after2Minutes;
+    _dismissedRecentIds.clear();
     _onboardingDone = false;
     _hasSetupMarker = false;
     _initError = null;
@@ -940,5 +1077,27 @@ class SettingsProvider extends ChangeNotifier {
       spokenName: cleanSpoken,
       userName: cleanDisplay,
     );
+  }
+}
+
+enum ReturnNewChatPolicy {
+  immediately,
+  after2Minutes,
+  after15Minutes,
+  never,
+}
+
+extension ReturnNewChatPolicyDisplay on ReturnNewChatPolicy {
+  String get label {
+    switch (this) {
+      case ReturnNewChatPolicy.immediately:
+        return 'Immediately';
+      case ReturnNewChatPolicy.after2Minutes:
+        return 'After 2 minutes';
+      case ReturnNewChatPolicy.after15Minutes:
+        return 'After 15 minutes';
+      case ReturnNewChatPolicy.never:
+        return 'Never';
+    }
   }
 }

@@ -13,6 +13,7 @@ import '../services/voice_service.dart';
 import '../utils/latency_tracker.dart';
 import '../utils/performance_tracker.dart';
 import '../utils/startup_trace.dart';
+import 'settings_provider.dart' show ReturnNewChatPolicy;
 import 'task_provider.dart';
 
 class ChatProvider extends ChangeNotifier {
@@ -26,6 +27,8 @@ class ChatProvider extends ChangeNotifier {
   final _uuid = const Uuid();
   final bool _skipPlatformInit;
   String Function()? getUserName;
+  ReturnNewChatPolicy Function()? getReturnNewChatPolicy;
+  void Function(String conversationId)? onConversationActivity;
 
   final List<ChatMessage> _messages = [];
   List<ConversationSummary> _conversations = [];
@@ -41,6 +44,9 @@ class ChatProvider extends ChangeNotifier {
   bool _processingSendQueue = false;
   bool _isInitializing = true;
   String? _conversationId;
+  String? _lastResumableConversationId;
+  bool _isLiveSessionActive = false;
+  bool _openedExplicitConversation = false;
   Future<void>? _initInFlight;
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
@@ -49,6 +55,21 @@ class ChatProvider extends ChangeNotifier {
   bool get isStreaming => _isStreaming;
   bool get canStop => _isLoading || _isStreaming || _processingSendQueue;
   String? get statusText => _statusText;
+  bool get isLiveSessionActive => _isLiveSessionActive;
+
+  void setLiveSessionActive(bool active) {
+    _isLiveSessionActive = active;
+  }
+
+  String? get lastResumableConversationId {
+    final id = _lastResumableConversationId;
+    if (id != null &&
+        id != _conversationId &&
+        _conversations.any((c) => c.id == id && c.messageCount > 0)) {
+      return id;
+    }
+    return null;
+  }
 
   /// Immediately aborts any in-flight Gemini stream, drains queued prompts,
   /// and converts an active turn into a visible "Stopped" incomplete bubble.
@@ -165,13 +186,30 @@ class ChatProvider extends ChangeNotifier {
         savedId = prefs.getString(_prefConvKey);
       }
 
-      _conversations = await _db.listConversations();
+      _conversations = (await _db.listConversations())
+          .where((c) => c.messageCount > 0)
+          .toList();
+      unawaited(_db.pruneEmptyConversations());
 
-      if (savedId != null && _conversations.any((c) => c.id == savedId)) {
-        _conversationId = savedId;
-      } else if (_conversations.isNotEmpty) {
-        _conversationId = _conversations.first.id;
-        await _persistActiveId(_conversationId!);
+      final policy =
+          getReturnNewChatPolicy?.call() ?? ReturnNewChatPolicy.after2Minutes;
+      final hasSaved =
+          savedId != null && _conversations.any((c) => c.id == savedId);
+      final candidatePrevId = hasSaved
+          ? savedId
+          : (_conversations.isNotEmpty ? _conversations.first.id : null);
+
+      if (policy == ReturnNewChatPolicy.never || _openedExplicitConversation) {
+        if (candidatePrevId != null) {
+          _conversationId = candidatePrevId;
+          if (!hasSaved) {
+            await _persistActiveId(_conversationId!);
+          }
+        }
+      } else {
+        // Fresh app launch starts a new empty chat without inserting a DB row.
+        _conversationId = null;
+        _lastResumableConversationId = candidatePrevId;
       }
 
       _messages.clear();
@@ -247,26 +285,43 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> refreshConversations() async {
-    _conversations = await _db.listConversations();
+    _conversations = (await _db.listConversations())
+        .where((c) => c.messageCount > 0)
+        .toList();
+    if (_lastResumableConversationId != null &&
+        !_conversations.any((c) => c.id == _lastResumableConversationId)) {
+      _lastResumableConversationId = null;
+    }
     notifyListeners();
   }
 
   /// Reloads the active conversation from SQLite (e.g. to show background reminder logs).
-  Future<void> reloadActiveConversation() async {
+  Future<void> reloadActiveConversation({bool openLatestIfNone = false}) async {
     if (_isLoading || _isStreaming) return;
     try {
-      String? savedId = _conversationId;
-      if (!_skipPlatformInit) {
-        final prefs = await SharedPreferences.getInstance();
-        savedId = prefs.getString(_prefConvKey) ?? savedId;
+      String? targetId = _conversationId;
+      if (openLatestIfNone) {
+        _openedExplicitConversation = true;
+        if (!_skipPlatformInit) {
+          final prefs = await SharedPreferences.getInstance();
+          targetId ??= prefs.getString(_prefConvKey);
+        }
       }
-      _conversations = await _db.listConversations();
-      if ((savedId == null || savedId.isEmpty) && _conversations.isNotEmpty) {
-        savedId = _conversations.first.id;
+      _conversations = (await _db.listConversations())
+          .where((c) => c.messageCount > 0)
+          .toList();
+      if (openLatestIfNone &&
+          (targetId == null ||
+              targetId.isEmpty ||
+              !_conversations.any((c) => c.id == targetId)) &&
+          _conversations.isNotEmpty) {
+        targetId = _conversations.first.id;
       }
-      if (savedId != null && savedId.isNotEmpty) {
-        _conversationId = savedId;
-        final history = await _db.getConversationMessages(savedId);
+      if (targetId != null &&
+          targetId.isNotEmpty &&
+          _conversations.any((c) => c.id == targetId)) {
+        _conversationId = targetId;
+        final history = await _db.getConversationMessages(targetId);
         if (history.isNotEmpty) {
           _messages
             ..clear()
@@ -277,8 +332,9 @@ class ChatProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> selectConversation(String convId) async {
+  Future<void> selectConversation(String convId, {bool explicit = true}) async {
     cancelActiveRequest();
+    if (explicit) _openedExplicitConversation = true;
     _conversationId = convId;
     _isLoading = true;
     notifyListeners();
@@ -296,6 +352,65 @@ class ChatProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> continueLastChat() async {
+    final target = lastResumableConversationId;
+    if (target == null) return;
+    await selectConversation(target);
+  }
+
+  Future<bool> applyNewChatOnReturnIfNeeded({
+    required ReturnNewChatPolicy policy,
+    Duration? backgroundElapsed,
+    bool hasPendingNotificationOpen = false,
+  }) async {
+    if (canStop ||
+        _voiceService.isListening ||
+        _isLiveSessionActive ||
+        hasPendingNotificationOpen ||
+        _openedExplicitConversation) {
+      return false;
+    }
+
+    final shouldReset = switch (policy) {
+      ReturnNewChatPolicy.immediately => backgroundElapsed != null,
+      ReturnNewChatPolicy.after2Minutes =>
+        backgroundElapsed != null && backgroundElapsed >= const Duration(minutes: 2),
+      ReturnNewChatPolicy.after15Minutes =>
+        backgroundElapsed != null && backgroundElapsed >= const Duration(minutes: 15),
+      ReturnNewChatPolicy.never => false,
+    };
+    if (!shouldReset) return false;
+
+    final hasContent = _conversationId != null ||
+        _messages.any((m) => m.id != 'welcome_1');
+    if (!hasContent) return false;
+
+    final prevConvId = _conversationId;
+    final prevMsgs = List<ChatMessage>.from(_messages);
+    if (prevMsgs.where((m) => m.isUser).length >= 2) {
+      unawaited(_extractFromMessages(prevConvId, prevMsgs));
+    }
+    if (prevConvId != null) {
+      await refreshConversations();
+      if (_conversations.any((c) => c.id == prevConvId && c.messageCount > 0)) {
+        _lastResumableConversationId = prevConvId;
+      }
+    }
+
+    _conversationId = null;
+    _openedExplicitConversation = false;
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_prefConvKey);
+      } catch (_) {}
+    }
+    _messages.clear();
+    _addWelcomeGreeting();
+    notifyListeners();
+    return true;
   }
 
   Future<void> _extractFromMessages(
@@ -320,7 +435,12 @@ class ChatProvider extends ChangeNotifier {
     if (prevMsgs.where((m) => m.isUser).length >= 2) {
       unawaited(_extractFromMessages(prevConvId, prevMsgs));
     }
+    if (prevConvId != null &&
+        _conversations.any((c) => c.id == prevConvId && c.messageCount > 0)) {
+      _lastResumableConversationId = prevConvId;
+    }
     _conversationId = null;
+    _openedExplicitConversation = false;
     if (!_skipPlatformInit) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -438,10 +558,13 @@ class ChatProvider extends ChangeNotifier {
   Future<void> deleteConversation(String convId) async {
     await _db.deleteConversation(convId);
     _conversations.removeWhere((c) => c.id == convId);
+    if (_lastResumableConversationId == convId) {
+      _lastResumableConversationId = null;
+    }
 
     if (_conversationId == convId) {
       if (_conversations.isNotEmpty) {
-        await selectConversation(_conversations.first.id);
+        await selectConversation(_conversations.first.id, explicit: false);
       } else {
         _conversationId = null;
         if (!_skipPlatformInit) {
@@ -577,6 +700,8 @@ class ChatProvider extends ChangeNotifier {
           .toList();
 
       await _db.addMessage(conversationId: convId, message: userMsg);
+      _openedExplicitConversation = false;
+      onConversationActivity?.call(convId);
       if (cancelToken.isCancelled || turnId != _activeTurnId) return;
 
       AgentResponse? finalResponse;

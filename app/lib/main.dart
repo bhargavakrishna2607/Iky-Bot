@@ -137,6 +137,11 @@ void main() {
     autoInit: false,
   );
   memoryService.isLearnEnabled = () => settingsProvider.learnFromChats;
+  chatProvider.getReturnNewChatPolicy =
+      () => settingsProvider.returnNewChatPolicy;
+  chatProvider.onConversationActivity = (convId) {
+    unawaited(settingsProvider.unhideRecentOnNewActivity(convId));
+  };
 
   settingsProvider.onProfileNameChanged = () {
     chatProvider.refreshGreetingIfApplicable();

@@ -98,6 +98,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
   bool _wasSpeaking = false;
   int _turnCounter = 0;
   WakeWordService? _wakeWordService;
+  ChatProvider? _chatProvider;
 
   @override
   void initState() {
@@ -119,6 +120,8 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
       _voiceService = context.read<VoiceService>();
       _voiceService?.addListener(_onVoiceChanged);
       final chat = context.read<ChatProvider>();
+      _chatProvider = chat;
+      chat.setLiveSessionActive(true);
       final lastBot = chat.messages.where((m) => !m.isUser).lastOrNull;
       if (lastBot != null && lastBot.id != 'welcome_1') {
         _lastReply = IkyLiveScreen.plainTextForDisplay(lastBot.text);
@@ -240,6 +243,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
   @override
   void dispose() {
     _disposed = true;
+    _chatProvider?.setLiveSessionActive(false);
     WidgetsBinding.instance.removeObserver(this);
     _phraseRevealTimer?.cancel();
     _captionScroll.dispose();

@@ -796,6 +796,32 @@ class _ChatScreenState extends State<ChatScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 children: [
+                  if (chatProvider.lastResumableConversationId != null &&
+                      chatProvider.messages.length <= 1)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        avatar: Icon(
+                          Icons.history_rounded,
+                          size: 16,
+                          color: pal.textPrimary,
+                        ),
+                        label: Text(
+                          'Continue last chat',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                        backgroundColor: pal.tealTint,
+                        side: BorderSide(color: pal.border),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        onPressed: () => chatProvider.continueLastChat(),
+                      ),
+                    ),
                   _suggestionChip(pal, 'What are my tasks?'),
                   _suggestionChip(pal, "Today's schedule"),
                   _suggestionChip(
