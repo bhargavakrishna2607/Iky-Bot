@@ -332,7 +332,11 @@ void main() {
       await voice.finishListening(emitFinal: true);
       await tester.pump(const Duration(milliseconds: 200));
       expect(
-        find.text('Iky is speaking — tap orb to interrupt'),
+        find.text('Iky is speaking'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Tap the orb to interrupt'),
         findsOneWidget,
       );
 
@@ -343,15 +347,14 @@ void main() {
       if (!elevenLabsDelay.isCompleted) elevenLabsDelay.complete();
       expect(find.text('Listening...'), findsOneWidget);
 
-      expect(find.text('Mute'), findsOneWidget);
-      await tester.tap(find.text('Mute'));
+      await tester.tap(find.byKey(const Key('iky_live_mute_btn')));
       await tester.pump();
-      expect(find.text('Unmute'), findsOneWidget);
+      expect(find.byTooltip('Unmute'), findsOneWidget);
 
-      // Switch to text pops cleanly
-      expect(find.text('Switch to text'), findsOneWidget);
+      // Keyboard button (Switch to text) pops cleanly
+      expect(find.byTooltip('Switch to text'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Switch to text'));
+      await tester.tap(find.byKey(const Key('iky_live_keyboard_btn')));
       await tester.pumpAndSettle();
 
       await db.close();

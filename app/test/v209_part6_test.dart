@@ -167,7 +167,7 @@ void main() {
       await tester.tap(find.byType(IkyOrb));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 650));
-      expect(find.text('Switch to text'), findsOneWidget);
+      expect(find.byKey(const Key('iky_live_keyboard_btn')), findsOneWidget);
 
       await db.close();
     });
