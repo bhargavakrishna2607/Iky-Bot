@@ -1,70 +1,38 @@
 {
-  "version": "2.0.9",
-  "title": "What's new in 2.0.9",
+  "version": "2.1.0",
+  "title": "What's new in 2.1.0",
   "highlights": [
     {
-      "id": "iky_live",
+      "id": "iky_live_redesign",
       "icon": "mic",
-      "title": "Iky Live",
-      "description": "Talk to Iky hands-free in a full-screen voice conversation with a live waveform, tap-to-interrupt, and natural replies.",
+      "title": "Redesigned Iky Live",
+      "description": "A fullscreen voice stage with a large living orb, clear Listening and Thinking states, live captions under the orb, and easy Mute, Stop, and Keyboard controls.",
       "tryItLabel": "Open Iky Live",
       "tryItAction": "open_live"
     },
     {
-      "id": "chat_actions",
-      "icon": "edit",
-      "title": "Edit, copy & regenerate",
-      "description": "Edit any message you sent to resend from that point, copy replies cleanly, or regenerate an answer with one tap.",
-      "tryItLabel": "Go to Chat",
-      "tryItAction": "open_chat"
-    },
-    {
-      "id": "reminders_tab",
-      "icon": "notifications",
-      "title": "Reminders that stay deleted",
-      "description": "A new Reminders list in Tasks shows every saved reminder cleanly and makes sure deleted reminders never come back.",
-      "tryItLabel": "View Reminders",
-      "tryItAction": "open_reminders"
-    },
-    {
-      "id": "faster_replies",
-      "icon": "bolt",
-      "title": "Faster replies & short speech",
-      "description": "See instant progress when Iky checks your inbox or calendar, plus concise spoken summaries with a Read full answer option.",
-      "tryItLabel": "Try in Chat",
-      "tryItAction": "open_chat"
-    },
-    {
-      "id": "fresh_design",
-      "icon": "sparkles",
-      "title": "Fresh look & smoother motion",
-      "description": "Refined midnight charcoal and light themes with a living breathing orb and unhurried launch choreography.",
+      "id": "recent_activity_manage",
+      "icon": "swipe",
+      "title": "Manage Recent Activity",
+      "description": "Swipe any card away or tap Clear to tidy Recent Activity with quick Undo — your full history stays safe unless you choose Delete chat.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "lock_screen",
-      "icon": "lock",
-      "title": "Lock the screen by voice",
-      "description": "Ask Iky to lock your phone hands-free after a quick one-time device permission setup.",
-      "tryItLabel": "Set up screen lock",
-      "tryItAction": "open_device_actions"
+      "id": "fresh_chat_return",
+      "icon": "chat",
+      "title": "Fresh chat when you return",
+      "description": "Coming back after a break opens a clean chat with a one-tap Continue last chat chip, customizable in Privacy & Data.",
+      "tryItLabel": "Open Chat",
+      "tryItAction": "open_chat"
     },
     {
-      "id": "wake_word",
-      "icon": "hearing",
-      "title": "Optional \"Hey Iky\" wake word",
-      "description": "Hands-free on-device wake word detection you can turn on anytime in Settings with your own keyword setup.",
-      "tryItLabel": "Wake word settings",
-      "tryItAction": "open_wake_word"
-    },
-    {
-      "id": "better_mic",
-      "icon": "waveform",
-      "title": "Smarter microphone",
-      "description": "Your mic waits comfortably until you finish speaking and fills the text box instead of sending half-finished sentences.",
-      "tryItLabel": "Voice settings",
-      "tryItAction": "open_voice_settings"
+      "id": "smooth_mode",
+      "icon": "bolt",
+      "title": "Smoother scrolling & Smooth mode",
+      "description": "Faster chat streaming, single-layer orb painting, Auto Smooth mode when frames drop, and an improved UI polish pass across every tab.",
+      "tryItLabel": "Appearance settings",
+      "tryItAction": "open_appearance"
     }
   ]
 }

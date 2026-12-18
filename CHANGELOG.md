@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-18
+
+### Added
+- **Redesigned Iky Live**: Rebuilt the fullscreen voice experience around a deep midnight background, a large audio-reactive single-painter orb (mint listening, lavender speaking, warm amber thinking shimmer, soft red error), state labels & hints above/below the orb, 22-24sp fading live captions, top Alice/Lily/Sarah voice switcher + settings sheet, and accessible 48dp+ circular bottom controls (Mute, Stop/Talk, Keyboard).
+- **Recent Activity Management**: Added swipe-to-remove and header **Clear** with a 5-second **Undo** snackbar (hides cards without erasing DB history) alongside an overflow **...** menu separating **Remove from recent** from confirmation-protected **Delete chat**.
+- **New Chat on Return**: Added configurable **Start a new chat when I return** policy (`Immediately`, `After 2 minutes` [default], `After 15 minutes`, `Never`) in **Privacy & Data**, **Continue last chat** chip on fresh chats, and lifecycle guards so active streaming replies, dictation, notification opens, and Iky Live sessions are never interrupted.
+- **Smooth Mode & Performance Telemetry**: Added release-enabled `PerformanceTracker` (`Performance` tab in hidden diagnostics with per-screen build/raster p50/p90/p99, >16.7ms/>33ms percentages, Hz, and copyable report) and **Smooth mode** (`Auto` / `On` / `Off`) in Appearance.
+
+### Changed
+- **Smoothness & Streaming**: Converted `VoiceOrbWidget` to a single `CustomPainter` inside a `RepaintBoundary`, throttled streaming chat UI updates (~24ms), memoized Markdown entity linkification, replaced `Opacity` saveLayers in `StaggeredOnce` with `FadeTransition`, and scoped `Provider` rebuilds with `context.select`.
+- **UI Polish**: Unified 22dp card corner radii, 48dp minimum icon/menu touch targets, 260ms Smooth-gated bubble entrance animations, Markdown spacing, and 0-message conversation filtering across Recent Activity and Conversations.
+
 ## [2.0.9] - 2026-12-16
 
 ### Fixed (build 214)
