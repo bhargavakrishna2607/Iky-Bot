@@ -19,6 +19,7 @@ import '../services/voice_service.dart';
 import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/perf_probe.dart';
+import '../utils/performance_tracker.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/whats_new_sheet.dart';
@@ -309,14 +310,24 @@ class _MainNavigationState extends State<MainNavigation>
   }
 
   void _onTabSelected(int index, {bool openCreateTask = false}) {
+    const screenNames = ['Home', 'Chat', 'Tasks', 'Settings'];
     if (_currentIndex != index) {
       HapticFeedback.selectionClick();
       Stopwatch? sw;
       if (kProfileMode) {
         sw = Stopwatch()..start();
       }
+      final smoothActive =
+          context.read<SettingsProvider?>()?.isSmoothModeActive ?? false;
       final disableAnims =
-          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+          smoothActive || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+      PerformanceTracker.instance.setScreen(
+        index >= 0 && index < screenNames.length ? screenNames[index] : 'Home',
+      );
+      PerformanceTracker.instance.setInteraction(
+        'tab_switch',
+        ttl: const Duration(milliseconds: 350),
+      );
       setState(() => _currentIndex = index);
       if (!disableAnims) {
         _tabFadeCtrl.forward(from: 0.72);
@@ -343,7 +354,11 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
-    final disableAnims = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final disableAnims =
+        (context.select<SettingsProvider?, bool>(
+              (s) => s?.isSmoothModeActive ?? false,
+            )) ||
+            (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     final showUpdateDot = context.select<AppUpdaterService?, bool>(
       (u) => u?.showSettingsDot ?? false,
     );

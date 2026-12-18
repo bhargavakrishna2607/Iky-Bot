@@ -12,6 +12,7 @@ import '../services/calendar_service.dart';
 import '../services/voice_service.dart';
 import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/performance_tracker.dart';
 import '../widgets/api_key_setup_cards.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/email_setup_card.dart';
@@ -445,7 +446,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
     final chatProvider = context.watch<ChatProvider>();
-    final voiceService = context.watch<VoiceService>();
+    final voiceIsSpeaking = context.select<VoiceService, bool>(
+      (v) => v.isSpeaking,
+    );
+    final voiceIsListening = context.select<VoiceService, bool>(
+      (v) => v.isListening,
+    );
 
     final tailText = chatProvider.messages.isEmpty
         ? ''
@@ -537,7 +543,17 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? const Center(child: CircularProgressIndicator())
                     : EdgeFadeOverlay(
                         bgColor: pal.bg,
-                        child: ListView.builder(
+                      child: NotificationListener<ScrollNotification>(
+                          onNotification: (n) {
+                            if (n is ScrollUpdateNotification) {
+                              PerformanceTracker.instance.setInteraction(
+                                'scroll',
+                                ttl: const Duration(milliseconds: 250),
+                              );
+                            }
+                            return false;
+                          },
+                          child: ListView.builder(
                           controller: _scrollController,
                           physics: const BouncingScrollPhysics(
                             parent: AlwaysScrollableScrollPhysics(),
@@ -692,17 +708,19 @@ class _ChatScreenState extends State<ChatScreen> {
                                   }
                                 },
                                 onSpeak: () {
-                                  if (voiceService.isSpeaking) {
-                                    voiceService.stopSpeaking();
+                                  final vs = context.read<VoiceService>();
+                                  if (vs.isSpeaking) {
+                                    vs.stopSpeaking();
                                   } else {
-                                    voiceService.speak(message.text);
+                                    vs.speak(message.text);
                                   }
                                 },
                                 onSpeakFull: () {
-                                  if (voiceService.isSpeaking) {
-                                    voiceService.stopSpeaking();
+                                  final vs = context.read<VoiceService>();
+                                  if (vs.isSpeaking) {
+                                    vs.stopSpeaking();
                                   } else {
-                                    voiceService.speak(
+                                    vs.speak(
                                       message.text,
                                       forceFull: true,
                                     );
@@ -714,6 +732,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             );
                           },
                         ),
+                      ),
                       ),
                 Positioned(
                   right: 16,
@@ -832,7 +851,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
 
           // Slim speaking/listening pill placed cleanly above the composer (never covers content)
-          if (voiceService.isSpeaking || voiceService.isListening)
+          if (voiceIsSpeaking || voiceIsListening)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
               child: Container(
@@ -842,7 +861,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   color: pal.card,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: (voiceService.isListening
+                    color: (voiceIsListening
                             ? AppColors.danger
                             : AppColors.pastelTeal)
                         .withValues(alpha: 0.6),
@@ -852,15 +871,15 @@ class _ChatScreenState extends State<ChatScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     VoiceOrbWidget(
-                      isListening: voiceService.isListening,
-                      isSpeaking: voiceService.isSpeaking,
+                      isListening: voiceIsListening,
+                      isSpeaking: voiceIsSpeaking,
                       size: 20,
                       showLabel: false,
                       showIdleOrb: true,
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      voiceService.isListening
+                      voiceIsListening
                           ? 'Listening...'
                           : 'Iky is speaking...',
                       style: TextStyle(
@@ -872,11 +891,12 @@ class _ChatScreenState extends State<ChatScreen> {
                     const SizedBox(width: 10),
                     GestureDetector(
                       onTap: () {
-                        if (voiceService.isSpeaking) {
-                          voiceService.stopSpeaking();
+                        final vs = context.read<VoiceService>();
+                        if (vs.isSpeaking) {
+                          vs.stopSpeaking();
                         }
-                        if (voiceService.isListening) {
-                          voiceService.stopListening();
+                        if (vs.isListening) {
+                          vs.stopListening();
                         }
                       },
                       child: Container(
@@ -961,6 +981,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         ? () => _sendPrompt()
                         : () async {
                             _cancelAutoSendCountdown();
+                            final voiceService = context.read<VoiceService>();
                             final wakeWord = context.read<WakeWordService?>();
                             if (voiceService.isListening) {
                               await voiceService.stopListening();
@@ -1005,7 +1026,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: (!_hasDraftText && voiceService.isListening)
+                        color: (!_hasDraftText && voiceIsListening)
                             ? AppColors.danger
                             : pal.pillBg,
                         shape: BoxShape.circle,
@@ -1023,17 +1044,17 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Icon(
                           _hasDraftText
                               ? Icons.arrow_upward_rounded
-                              : (voiceService.isListening
+                              : (voiceIsListening
                                   ? Icons.mic_rounded
                                   : Icons.mic_none_rounded),
                           key: ValueKey<String>(
                             _hasDraftText
                                 ? 'send'
-                                : (voiceService.isListening
+                                : (voiceIsListening
                                     ? 'listening'
                                     : 'mic'),
                           ),
-                          color: (!_hasDraftText && voiceService.isListening)
+                          color: (!_hasDraftText && voiceIsListening)
                               ? Colors.white
                               : pal.pillFg,
                           size: 20,

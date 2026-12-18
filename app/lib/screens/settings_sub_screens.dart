@@ -21,6 +21,7 @@ import '../services/voice_service.dart';
 import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/latency_tracker.dart';
+import '../utils/performance_tracker.dart';
 import '../utils/startup_trace.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/api_key_setup_cards.dart';
@@ -69,7 +70,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) => DefaultTabController(
-      length: 6,
+      length: 7,
       child: SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.72,
         child: Column(
@@ -114,6 +115,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                 Tab(text: 'Scheduled alarms'),
                 Tab(text: 'Fire log'),
                 Tab(text: 'Latency report'),
+                Tab(text: 'Performance'),
               ],
             ),
             Divider(height: 1, color: pal.border),
@@ -395,6 +397,103 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                             ),
                           );
                         },
+                      );
+                    },
+                  ),
+                  AnimatedBuilder(
+                    animation: PerformanceTracker.instance,
+                    builder: (_, __) {
+                      final tracker = PerformanceTracker.instance;
+                      final settings = ctx.read<SettingsProvider?>();
+                      final buckets = tracker.snapshotBuckets();
+                      final overall = tracker.overallStats();
+                      final smoothLabel = settings?.smoothModeLabel ?? 'Auto';
+                      final reportText =
+                          tracker.formatReport(smoothModeLabel: smoothLabel);
+                      return ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: reportText),
+                                  );
+                                  if (ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Performance report copied',
+                                        ),
+                                        duration: Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 16),
+                                label: const Text('Copy/share report'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: tracker.resetStats,
+                                icon: const Icon(Icons.refresh_rounded, size: 16),
+                                label: const Text('Reset stats'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: pal.cardSubtle,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: pal.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SelectableText(
+                                  'Device: ${tracker.deviceModel}\n'
+                                  'Display: ${tracker.refreshRateHz.toStringAsFixed(0)} Hz '
+                                  '(budget ${tracker.frameBudgetMs.toStringAsFixed(1)} ms)\n'
+                                  'Smooth mode: $smoothLabel',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                SelectableText(
+                                  overall.frameCount == 0
+                                      ? 'No frame timings captured yet.'
+                                      : overall.formatLine(),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: pal.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          for (final b in buckets) ...[
+                            SelectableText(
+                              b.formatLine(),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.35,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                            Divider(
+                              height: 12,
+                              color: pal.border.withValues(alpha: 0.6),
+                            ),
+                          ],
+                        ],
                       );
                     },
                   ),
@@ -2610,6 +2709,93 @@ class AppearanceSettingsScreen extends StatelessWidget {
                           value: settings.use24HourFormat,
                           onChanged: settings.setUse24HourFormat,
                         ),
+                      ),
+                      Divider(color: pal.border, height: 22),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Smooth mode',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          settings.isSmoothModeActive
+                              ? 'Simplified orb, glows and secondary animations active (${settings.smoothModeLabel}).'
+                              : 'Auto detects frame drops (>20% over 3s) and simplifies heavy visuals automatically.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: pal.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          for (final opt in [
+                            (
+                              mode: SmoothModePreference.auto,
+                              label: 'Auto',
+                            ),
+                            (
+                              mode: SmoothModePreference.on,
+                              label: 'On',
+                            ),
+                            (
+                              mode: SmoothModePreference.off,
+                              label: 'Off',
+                            ),
+                          ])
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  right: opt.mode == SmoothModePreference.off
+                                      ? 0
+                                      : 8,
+                                ),
+                                child: Pressable(
+                                  onTap: () => settings.setSmoothMode(opt.mode),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 11,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: settings.smoothMode == opt.mode
+                                          ? pal.pillBg
+                                          : pal.cardSubtle,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: settings.smoothMode == opt.mode
+                                            ? pal.pillBg
+                                            : pal.border,
+                                      ),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        opt.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: settings.smoothMode == opt.mode
+                                              ? pal.pillFg
+                                              : pal.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),

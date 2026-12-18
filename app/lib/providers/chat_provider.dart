@@ -11,6 +11,7 @@ import '../services/memory_service.dart';
 import '../services/safe_logger.dart';
 import '../services/voice_service.dart';
 import '../utils/latency_tracker.dart';
+import '../utils/performance_tracker.dart';
 import '../utils/startup_trace.dart';
 import 'task_provider.dart';
 
@@ -580,6 +581,12 @@ class ChatProvider extends ChangeNotifier {
 
       AgentResponse? finalResponse;
       bool resetVoiceQueue = true;
+      final streamNotifySw = Stopwatch()..start();
+      int lastStreamUiNotifyMs = -100;
+      PerformanceTracker.instance.setInteraction(
+        'streaming',
+        ttl: const Duration(seconds: 3),
+      );
 
       await for (final ev in _agent.streamMessage(
         userMessage: trimmed,
@@ -599,7 +606,12 @@ class ChatProvider extends ChangeNotifier {
           _isLoading = false;
           _isStreaming = true;
           _statusText = null;
+          PerformanceTracker.instance.setInteraction(
+            'streaming',
+            ttl: const Duration(seconds: 3),
+          );
 
+          final isFirstToken = botIndex == null;
           final streamingMsg = ChatMessage(
             id: botId,
             text: tokenBuf.toString(),
@@ -607,13 +619,20 @@ class ChatProvider extends ChangeNotifier {
             timestamp: DateTime.now(),
             isStreaming: true,
           );
-          if (botIndex == null) {
+          if (isFirstToken) {
             _messages.add(streamingMsg);
             botIndex = _messages.length - 1;
+            lastStreamUiNotifyMs = streamNotifySw.elapsedMilliseconds;
+            notifyListeners();
           } else {
             _messages[botIndex] = streamingMsg;
+            final nowMs = streamNotifySw.elapsedMilliseconds;
+            // Throttle intermediate Markdown rebuilds to ~40 fps (24ms) so scrolling & rendering stay smooth.
+            if (nowMs - lastStreamUiNotifyMs >= 24) {
+              lastStreamUiNotifyMs = nowMs;
+              notifyListeners();
+            }
           }
-          notifyListeners();
 
           // Stream finished sentences straight into ElevenLabs audio playback!
           if (shouldSpeak &&

@@ -8,6 +8,7 @@ import '../services/app_updater_service.dart';
 import '../services/briefing_service.dart';
 import '../services/voice_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/performance_tracker.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/activity_card.dart';
 import '../widgets/iky_motion.dart';
@@ -57,15 +58,21 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
-    final taskProvider = context.watch<TaskProvider>();
-    final voiceService = context.watch<VoiceService>();
-    final updater = context.watch<AppUpdaterService?>();
-    final settings = context.watch<SettingsProvider>();
-    final chatProvider = context.watch<ChatProvider>();
+    final displayName = context.select<SettingsProvider, String>(
+      (s) => s.userName.trim(),
+    );
+    final emailConnected = context.select<SettingsProvider, bool>(
+      (s) => s.emailConnected,
+    );
+    final use24Hour = context.select<SettingsProvider, bool>(
+      (s) => s.use24HourFormat,
+    );
+    final showHomeBanner = context.select<AppUpdaterService?, bool>(
+      (u) => u?.showHomeBanner ?? false,
+    );
     final today = DateTime.now();
     final bigDateNum = DateFormat('dd.MM').format(today);
     final bigDayAbbr = DateFormat('EEE').format(today).toUpperCase();
-    final displayName = settings.userName.trim();
     final initial = displayName.isNotEmpty
         ? displayName[0].toUpperCase()
         : 'I';
@@ -79,14 +86,24 @@ class HomeScreen extends StatelessWidget {
           strokeWidth: 2.4,
           onRefresh: () async {
             await Future.wait([
-              taskProvider.loadTasks(),
-              chatProvider.refreshConversations(),
+              context.read<TaskProvider>().loadTasks(),
+              context.read<ChatProvider>().refreshConversations(),
             ]);
           },
           child: EdgeFadeOverlay(
             bgColor: pal.bg,
-            child: CustomScrollView(
-              key: const PageStorageKey<String>('home_scroll'),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n is ScrollUpdateNotification) {
+                  PerformanceTracker.instance.setInteraction(
+                    'scroll',
+                    ttl: const Duration(milliseconds: 250),
+                  );
+                }
+                return false;
+              },
+              child: CustomScrollView(
+                key: const PageStorageKey<String>('home_scroll'),
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
@@ -192,84 +209,94 @@ class HomeScreen extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(20, 2, 20, 20),
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
-                      if (updater != null && updater.showHomeBanner) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: pal.tealTint,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: AppColors.pastelTeal),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.system_update_rounded,
-                                    size: 18,
-                                    color: pal.textPrimary,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'Iky ${updater.latestRelease?.version ?? ''} is available',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: pal.textPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    tooltip: 'Dismiss',
-                                    icon: Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                      color: pal.textSecondary,
-                                    ),
-                                    onPressed: updater.dismissHomeBanner,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  FilledButton.tonal(
-                                    onPressed: () {
-                                      Navigator.of(context).push(
-                                        IkyRoute.push(
-                                          context,
-                                          const UpdatesAboutScreen(),
+                      if (showHomeBanner)
+                        Builder(
+                          builder: (context) {
+                            final updater = context.watch<AppUpdaterService?>();
+                            if (updater == null || !updater.showHomeBanner) {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: pal.tealTint,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                      color: AppColors.pastelTeal),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.system_update_rounded,
+                                          size: 18,
+                                          color: pal.textPrimary,
                                         ),
-                                      );
-                                    },
-                                    child: const Text('Update'),
-                                  ),
-                                  TextButton(
-                                    onPressed: updater.remindMeLater,
-                                    child: const Text('Remind me later'),
-                                  ),
-                                  TextButton(
-                                    onPressed: updater.skipThisVersion,
-                                    child: const Text('Skip'),
-                                  ),
-                                ],
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Iky ${updater.latestRelease?.version ?? ''} is available',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: pal.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                          tooltip: 'Dismiss',
+                                          icon: Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                            color: pal.textSecondary,
+                                          ),
+                                          onPressed: updater.dismissHomeBanner,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        FilledButton.tonal(
+                                          onPressed: () {
+                                            Navigator.of(context).push(
+                                              IkyRoute.push(
+                                                context,
+                                                const UpdatesAboutScreen(),
+                                              ),
+                                            );
+                                          },
+                                          child: const Text('Update'),
+                                        ),
+                                        TextButton(
+                                          onPressed: updater.remindMeLater,
+                                          child: const Text('Remind me later'),
+                                        ),
+                                        TextButton(
+                                          onPressed: updater.skipThisVersion,
+                                          child: const Text('Skip'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
-                      ],
 
-                if (!settings.emailConnected) ...[
+                if (!emailConnected) ...[
                   const SizedBox(height: 12),
                   Pressable(
                     onTap: () => onNavigateTab?.call(3),
@@ -307,151 +334,171 @@ class HomeScreen extends StatelessWidget {
 
                 const SizedBox(height: 16),
 
-                // Assistant Orb + Briefing Card
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: pal.card,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: pal.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          VoiceOrbWidget(
-                            heroTag: 'iky_live_orb_hero',
-                            isListening: voiceService.isListening,
-                            isSpeaking: voiceService.isSpeaking,
-                            soundLevel: voiceService.soundLevel,
-                            size: 40,
-                            showLabel: false,
-                            showIdleOrb: true,
-                            onTap: () {
-                              Navigator.of(context).push(
-                                IkyRoute.push(context, const IkyLiveScreen()),
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Daily Briefing',
-                                  style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w700,
-                                    color: pal.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  voiceService.isSpeaking
-                                      ? 'Speaking as ${voiceService.selectedVoiceProfile.name}...'
-                                      : 'Mail, schedule & top reminders aloud',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: pal.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                // Assistant Orb + Briefing Card (isolated rebuild scope via Builder/select)
+                Builder(
+                  builder: (context) {
+                    final voiceIsListening = context.select<VoiceService, bool>(
+                      (v) => v.isListening,
+                    );
+                    final voiceIsSpeaking = context.select<VoiceService, bool>(
+                      (v) => v.isSpeaking,
+                    );
+                    final voiceSoundLevel =
+                        context.select<VoiceService, double>(
+                      (v) => v.soundLevel,
+                    );
+                    final voiceName = context.select<VoiceService, String>(
+                      (v) => v.selectedVoiceProfile.name,
+                    );
+                    return Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: pal.card,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: pal.border),
                       ),
-                      const SizedBox(height: 16),
-                      Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Pressable(
-                              onTap: () => _toggleBriefing(context),
-                              borderRadius: BorderRadius.circular(28),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 13),
-                                decoration: BoxDecoration(
-                                  color: pal.pillBg,
-                                  borderRadius: BorderRadius.circular(28),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                          Row(
+                            children: [
+                              VoiceOrbWidget(
+                                heroTag: 'iky_live_orb_hero',
+                                isListening: voiceIsListening,
+                                isSpeaking: voiceIsSpeaking,
+                                soundLevel: voiceSoundLevel,
+                                size: 40,
+                                showLabel: false,
+                                showIdleOrb: true,
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    IkyRoute.push(
+                                        context, const IkyLiveScreen()),
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(
-                                      voiceService.isSpeaking
-                                          ? Icons.stop_rounded
-                                          : Icons.play_arrow_rounded,
-                                      size: 20,
-                                      color: pal.pillFg,
+                                    Text(
+                                      'Daily Briefing',
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        color: pal.textPrimary,
+                                      ),
                                     ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          voiceService.isSpeaking
-                                              ? 'Stop'
-                                              : 'Play Briefing',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            color: pal.pillFg,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 14,
-                                          ),
-                                        ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      voiceIsSpeaking
+                                          ? 'Speaking as $voiceName...'
+                                          : 'Mail, schedule & top reminders aloud',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: pal.textSecondary,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 10),
-                          Pressable(
-                            onTap: () {
-                              Navigator.of(context).push(
-                                IkyRoute.push(context, const IkyLiveScreen()),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(26),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 13),
-                              decoration: BoxDecoration(
-                                color: pal.lavenderTint,
-                                borderRadius: BorderRadius.circular(26),
-                                border: Border.all(
-                                  color: AppColors.pastelPurple
-                                      .withValues(alpha: 0.45),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.graphic_eq_rounded,
-                                      size: 17, color: pal.textPrimary),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Iky Live',
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                      color: pal.textPrimary,
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Pressable(
+                                  onTap: () => _toggleBriefing(context),
+                                  borderRadius: BorderRadius.circular(28),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 13),
+                                    decoration: BoxDecoration(
+                                      color: pal.pillBg,
+                                      borderRadius: BorderRadius.circular(28),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          voiceIsSpeaking
+                                              ? Icons.stop_rounded
+                                              : Icons.play_arrow_rounded,
+                                          size: 20,
+                                          color: pal.pillFg,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              voiceIsSpeaking
+                                                  ? 'Stop'
+                                                  : 'Play Briefing',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              style: TextStyle(
+                                                color: pal.pillFg,
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 10),
+                              Pressable(
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    IkyRoute.push(
+                                        context, const IkyLiveScreen()),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(26),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 13),
+                                  decoration: BoxDecoration(
+                                    color: pal.lavenderTint,
+                                    borderRadius: BorderRadius.circular(26),
+                                    border: Border.all(
+                                      color: AppColors.pastelPurple
+                                          .withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.graphic_eq_rounded,
+                                          size: 17, color: pal.textPrimary),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Iky Live',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14,
+                                          color: pal.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 22),
@@ -500,7 +547,7 @@ class HomeScreen extends StatelessWidget {
                       label: 'My routines',
                       bgColor: pal.coralTint,
                       onTap: () {
-                        taskProvider.setSegment('routines');
+                        context.read<TaskProvider>().setSegment('routines');
                         onNavigateTab?.call(2);
                       },
                     ),
@@ -509,12 +556,18 @@ class HomeScreen extends StatelessWidget {
 
                 const SizedBox(height: 20),
 
-                // Single unified "Today" card (to-dos, calendar events, and routines)
-                _buildTodayCard(context, pal, taskProvider, settings),
+                // Single unified "Today" card (isolated TaskProvider slice)
+                Builder(
+                  builder: (context) {
+                    final taskProvider = context.watch<TaskProvider>();
+                    final settings = context.read<SettingsProvider>();
+                    return _buildTodayCard(context, pal, taskProvider, settings);
+                  },
+                ),
 
                 const SizedBox(height: 24),
 
-                // Recent Chats
+                // Recent Chats (isolated ChatProvider conversations slice)
                 Text(
                   'Recent Activity',
                   style: TextStyle(
@@ -524,54 +577,71 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (chatProvider.conversations.isEmpty)
-                  ActivityCard(
-                    title: 'Ready when you are',
-                    subtitle: 'Start a conversation with Iky anytime',
-                    time: 'Now',
-                    icon: Icons.chat_bubble_outline_rounded,
-                    iconBg: pal.tealTint,
-                    onTap: () => onNavigateTab?.call(1),
-                  )
-                else
-                  ...chatProvider.conversations.take(3).indexed.map(
-                        (entry) {
-                          final idx = entry.$1;
-                          final conv = entry.$2;
-                          final lastUser = (conv.lastUserMessage ?? '').trim();
-                          final lastReply =
-                              (conv.lastAssistantMessage ?? conv.lastMessage ?? '')
-                                  .trim();
-                          final exchangeTitle = lastUser.isNotEmpty
-                              ? _stripMarkdown(lastUser)
-                              : _stripMarkdown(conv.title);
-                          final exchangeSubtitle = lastReply.isNotEmpty
-                              ? _stripMarkdown(lastReply)
-                              : '${conv.messageCount} messages';
-                          return StaggeredOnce(
-                            key: ValueKey<String>('home_act_${conv.id}'),
-                            index: idx,
-                            child: ActivityCard(
-                              title: exchangeTitle,
-                              subtitle: exchangeSubtitle,
-                              time: TimeFormatter.formatDateTimeTime(
-                                conv.updatedAt,
-                                use24Hour: settings.use24HourFormat,
+                Builder(
+                  builder: (context) {
+                    final convs = context.select<ChatProvider, List<dynamic>>(
+                      (c) => c.conversations,
+                    );
+                    if (convs.isEmpty) {
+                      return ActivityCard(
+                        title: 'Ready when you are',
+                        subtitle: 'Start a conversation with Iky anytime',
+                        time: 'Now',
+                        icon: Icons.chat_bubble_outline_rounded,
+                        iconBg: pal.tealTint,
+                        onTap: () => onNavigateTab?.call(1),
+                      );
+                    }
+                    return Column(
+                      children: [
+                        ...convs.take(3).indexed.map(
+                          (entry) {
+                            final idx = entry.$1;
+                            final conv = entry.$2;
+                            final lastUser =
+                                (conv.lastUserMessage ?? '').toString().trim();
+                            final lastReply = (conv.lastAssistantMessage ??
+                                    conv.lastMessage ??
+                                    '')
+                                .toString()
+                                .trim();
+                            final exchangeTitle = lastUser.isNotEmpty
+                                ? _stripMarkdown(lastUser)
+                                : _stripMarkdown(conv.title.toString());
+                            final exchangeSubtitle = lastReply.isNotEmpty
+                                ? _stripMarkdown(lastReply)
+                                : '${conv.messageCount} messages';
+                            return StaggeredOnce(
+                              key: ValueKey<String>('home_act_${conv.id}'),
+                              index: idx,
+                              child: ActivityCard(
+                                title: exchangeTitle,
+                                subtitle: exchangeSubtitle,
+                                time: TimeFormatter.formatDateTimeTime(
+                                  conv.updatedAt as DateTime,
+                                  use24Hour: use24Hour,
+                                ),
+                                icon: Icons.chat_bubble_outline_rounded,
+                                iconBg: pal.yellowTint,
+                                onTap: () async {
+                                  await context
+                                      .read<ChatProvider>()
+                                      .selectConversation(conv.id.toString());
+                                  onNavigateTab?.call(1);
+                                },
                               ),
-                              icon: Icons.chat_bubble_outline_rounded,
-                              iconBg: pal.yellowTint,
-                              onTap: () async {
-                                await chatProvider.selectConversation(conv.id);
-                                onNavigateTab?.call(1);
-                              },
-                            ),
-                          );
-                        },
-                      ),
+                            );
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
                     ]),
                   ),
                 ),
               ],
+            ),
             ),
           ),
         ),

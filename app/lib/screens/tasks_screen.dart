@@ -10,6 +10,7 @@ import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
 import '../services/local_notification_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/performance_tracker.dart';
 import '../utils/time_formatter.dart';
 import '../widgets/celebration_burst.dart';
 import '../widgets/iky_motion.dart';
@@ -139,7 +140,17 @@ class _TasksScreenState extends State<TasksScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n is ScrollUpdateNotification) {
+            PerformanceTracker.instance.setInteraction(
+              'scroll',
+              ttl: const Duration(milliseconds: 250),
+            );
+          }
+          return false;
+        },
+        child: Column(
         children: [
           if (_celebrationText != null)
             CelebrationOverlay(message: _celebrationText!),
@@ -424,6 +435,7 @@ class _TasksScreenState extends State<TasksScreen> {
           ),
           ],
         ],
+        ),
       ),
     );
   }

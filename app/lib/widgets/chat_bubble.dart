@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -15,6 +16,9 @@ import 'pressable.dart';
 
 class ChatBubble extends StatelessWidget {
   static final Set<String> _animatedMessageIds = <String>{};
+  static final LinkedHashMap<String, String> _linkifyCache =
+      LinkedHashMap<String, String>();
+  static const int _maxLinkifyCacheEntries = 96;
 
   final ChatMessage message;
   final Function(String actionId, bool confirm)? onConfirmAction;
@@ -198,7 +202,11 @@ class ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
     final isUser = message.isUser;
-    final disableAnims = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final smoothActive = context.select<SettingsProvider?, bool>(
+      (s) => s?.isSmoothModeActive ?? false,
+    );
+    final disableAnims =
+        smoothActive || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     final shouldAnimate = !disableAnims && _animatedMessageIds.add(message.id);
     if (_animatedMessageIds.length > 400) {
       _animatedMessageIds.remove(_animatedMessageIds.first);
@@ -239,13 +247,15 @@ class ChatBubble extends StatelessWidget {
                       bottomRight: Radius.circular(isUser ? 6 : 20),
                     ),
                     border: isUser ? null : Border.all(color: pal.border),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: AppColors.shadowSubtle,
-                        blurRadius: 8,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
+                    boxShadow: smoothActive
+                        ? null
+                        : const [
+                            BoxShadow(
+                              color: AppColors.shadowSubtle,
+                              blurRadius: 8,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,10 +271,11 @@ class ChatBubble extends StatelessWidget {
                         )
                       else
                         MarkdownBody(
-                          data: linkifyPlainEntities(
+                          data: _cachedLinkify(
                             message.isStreaming
                                 ? cleanStreamingMarkdown(message.text)
                                 : message.text,
+                            cacheResult: !message.isStreaming,
                           ),
                           shrinkWrap: true,
                           selectable: false,
@@ -648,6 +659,23 @@ class ChatBubble extends StatelessWidget {
           .fadeIn(duration: 180.ms, curve: Curves.easeOut)
           .slideY(begin: 0.05, end: 0, duration: 190.ms, curve: Curves.easeOut),
     );
+  }
+
+  static String _cachedLinkify(String input, {required bool cacheResult}) {
+    if (!cacheResult || input.length > 4000) {
+      return linkifyPlainEntities(input);
+    }
+    final hit = _linkifyCache.remove(input);
+    if (hit != null) {
+      _linkifyCache[input] = hit;
+      return hit;
+    }
+    final computed = linkifyPlainEntities(input);
+    _linkifyCache[input] = computed;
+    if (_linkifyCache.length > _maxLinkifyCacheEntries) {
+      _linkifyCache.remove(_linkifyCache.keys.first);
+    }
+    return computed;
   }
 
   static IconData _iconForAction(String actionType) {

@@ -26,6 +26,7 @@ import 'services/wake_word_service.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'utils/perf_probe.dart';
+import 'utils/performance_tracker.dart';
 import 'utils/startup_trace.dart';
 import 'widgets/iky_intro_overlay.dart';
 import 'widgets/iky_logo.dart';
@@ -148,6 +149,9 @@ void main() {
   Future<void> bootstrapApp() async {
     await Future.wait<void>([
       SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
+      () async {
+        PerformanceTracker.instance.ensureStarted();
+      }(),
       DiagnosticLogService.instance.initialize(),
       secretStore.initialize(),
       settingsProvider.initialize(),

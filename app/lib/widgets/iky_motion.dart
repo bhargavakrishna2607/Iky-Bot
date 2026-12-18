@@ -23,20 +23,14 @@ class IkyRoute {
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
-        final outFade = Tween<double>(begin: 1.0, end: 0.94).animate(
-          CurvedAnimation(
-            parent: secondaryAnimation,
-            curve: Curves.easeOutCubic,
-          ),
-        );
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0.05, 0),
+              begin: const Offset(0.04, 0),
               end: Offset.zero,
             ).animate(curved),
-            child: ScaleTransition(scale: outFade, child: child),
+            child: child,
           ),
         );
       },
@@ -123,6 +117,8 @@ class StaggeredOnce extends StatefulWidget {
 class _StaggeredOnceState extends State<StaggeredOnce>
     with SingleTickerProviderStateMixin {
   AnimationController? _ctrl;
+  Animation<double>? _opacity;
+  Animation<Offset>? _slide;
   bool _started = false;
 
   @override
@@ -135,8 +131,17 @@ class _StaggeredOnceState extends State<StaggeredOnce>
     final delayMs = math.min(widget.index, 6) * 28;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 260),
     );
+    final curved = CurvedAnimation(
+      parent: _ctrl!,
+      curve: Curves.easeOutCubic,
+    );
+    _opacity = curved;
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.04),
+      end: Offset.zero,
+    ).animate(curved);
     if (delayMs == 0) {
       _ctrl!.forward();
     } else {
@@ -154,22 +159,16 @@ class _StaggeredOnceState extends State<StaggeredOnce>
 
   @override
   Widget build(BuildContext context) {
-    final ctrl = _ctrl;
-    if (ctrl == null) return widget.child;
+    final opacity = _opacity;
+    final slide = _slide;
+    if (opacity == null || slide == null) return widget.child;
     return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: ctrl,
-        child: widget.child,
-        builder: (_, child) {
-          final t = Curves.easeOutCubic.transform(ctrl.value);
-          return Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, (1 - t) * 10),
-              child: child,
-            ),
-          );
-        },
+      child: FadeTransition(
+        opacity: opacity,
+        child: SlideTransition(
+          position: slide,
+          child: widget.child,
+        ),
       ),
     );
   }

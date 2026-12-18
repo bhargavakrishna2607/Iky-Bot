@@ -17,8 +17,11 @@ import '../services/local_notification_service.dart';
 import '../services/safe_logger.dart';
 import '../services/secret_store_service.dart';
 import '../services/voice_service.dart';
+import '../utils/performance_tracker.dart';
 import '../utils/startup_trace.dart';
 import '../utils/time_formatter.dart';
+
+enum SmoothModePreference { auto, on, off }
 
 class SettingsProvider extends ChangeNotifier {
   final SecretStoreService _secrets;
@@ -80,6 +83,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _prefsLoaded = false;
   String? _initError;
   ThemeMode _themeMode = ThemeMode.system;
+  SmoothModePreference _smoothMode = SmoothModePreference.auto;
   bool _appLockEnabled = false;
   bool _hideRecentsPreview = false;
   bool _isAppLocked = false;
@@ -109,6 +113,7 @@ class SettingsProvider extends ChangeNotifier {
         _notifications = notifications,
         _skipPlatformInit = skipPlatformInit {
     TimeFormatter.defaultUse24Hour = _use24HourFormat;
+    PerformanceTracker.instance.addListener(_onPerfTrackerChanged);
     if (skipPlatformInit) {
       _prefsLoaded = true;
       _onboardingDone = true;
@@ -128,6 +133,35 @@ class SettingsProvider extends ChangeNotifier {
   bool get prefsLoaded => _prefsLoaded;
   String? get initError => _initError;
   ThemeMode get themeMode => _themeMode;
+  SmoothModePreference get smoothMode => _smoothMode;
+  bool get isSmoothModeActive =>
+      _smoothMode == SmoothModePreference.on ||
+      (_smoothMode == SmoothModePreference.auto &&
+          PerformanceTracker.instance.autoSmoothEngaged);
+  String get smoothModeLabel {
+    switch (_smoothMode) {
+      case SmoothModePreference.auto:
+        return PerformanceTracker.instance.autoSmoothEngaged
+            ? 'Auto (simplified)'
+            : 'Auto';
+      case SmoothModePreference.on:
+        return 'On';
+      case SmoothModePreference.off:
+        return 'Off';
+    }
+  }
+
+  void _onPerfTrackerChanged() {
+    if (_smoothMode == SmoothModePreference.auto) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    PerformanceTracker.instance.removeListener(_onPerfTrackerChanged);
+    super.dispose();
+  }
   bool get appLockEnabled => _appLockEnabled;
   bool get hideRecentsToggle => _hideRecentsPreview;
   bool get hideRecentsPreview => _appLockEnabled || _hideRecentsPreview;
@@ -181,6 +215,7 @@ class SettingsProvider extends ChangeNotifier {
       'user_name': _userName,
       'user_pronunciation': _userPronunciation,
       'theme_mode': themeVal,
+      'smooth_mode': _smoothMode.name,
       'app_lock': _appLockEnabled,
       'hide_recents': _hideRecentsPreview,
       'use_24h': _use24HourFormat,
@@ -207,6 +242,9 @@ class SettingsProvider extends ChangeNotifier {
     }
     if (m['theme_mode'] != null) {
       _themeMode = _parseThemeMode(m['theme_mode'].toString());
+    }
+    if (m['smooth_mode'] != null) {
+      _smoothMode = _parseSmoothMode(m['smooth_mode'].toString());
     }
     if (m['app_lock'] is bool) _appLockEnabled = m['app_lock'] as bool;
     if (m['hide_recents'] is bool) {
@@ -343,6 +381,8 @@ class SettingsProvider extends ChangeNotifier {
       _hasSetupMarker = markerPref || donePref;
       final themeStr = prefs!.getString('iky_theme_mode') ?? 'system';
       _themeMode = _parseThemeMode(themeStr);
+      _smoothMode =
+          _parseSmoothMode(prefs!.getString('iky_smooth_mode') ?? 'auto');
       _appLockEnabled = prefs!.getBool('iky_app_lock') ?? false;
       _hideRecentsPreview = prefs!.getBool('iky_hide_recents') ?? false;
       _isAppLocked = _appLockEnabled && _onboardingDone;
@@ -489,6 +529,29 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
     notifyListeners();
+    await _persistDurableProfile();
+  }
+
+  static SmoothModePreference _parseSmoothMode(String raw) {
+    switch (raw.trim().toLowerCase()) {
+      case 'on':
+        return SmoothModePreference.on;
+      case 'off':
+        return SmoothModePreference.off;
+      default:
+        return SmoothModePreference.auto;
+    }
+  }
+
+  Future<void> setSmoothMode(SmoothModePreference mode) async {
+    _smoothMode = mode;
+    notifyListeners();
+    if (!_skipPlatformInit || prefsOverride != null) {
+      try {
+        final prefs = await _getPrefs();
+        await prefs.setString('iky_smooth_mode', mode.name);
+      } catch (_) {}
+    }
     await _persistDurableProfile();
   }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../models/chat_message.dart';
+import '../providers/settings_provider.dart';
 import '../theme/app_colors.dart';
 import 'pressable.dart';
 
@@ -21,6 +23,9 @@ class ConfirmationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
     final decided = confirmation.isConfirmed || confirmation.isCancelled;
+    final smoothActive = context.select<SettingsProvider?, bool>(
+      (s) => s?.isSmoothModeActive ?? false,
+    );
 
     return Container(
       margin: const EdgeInsets.only(top: 10, bottom: 4),
@@ -32,13 +37,15 @@ class ConfirmationCard extends StatelessWidget {
           color: AppColors.pastelYellow.withValues(alpha: 0.75),
           width: 1.5,
         ),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.shadowSubtle,
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
+        boxShadow: smoothActive
+            ? null
+            : const [
+                BoxShadow(
+                  color: AppColors.shadowSubtle,
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

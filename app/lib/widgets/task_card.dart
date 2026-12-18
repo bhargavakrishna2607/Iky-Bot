@@ -73,6 +73,9 @@ class TaskCard extends StatelessWidget {
     final use24Hour = context.select<SettingsProvider?, bool>(
       (s) => s?.use24HourFormat ?? TimeFormatter.defaultUse24Hour,
     );
+    final smoothActive = context.select<SettingsProvider?, bool>(
+      (s) => s?.isSmoothModeActive ?? false,
+    );
     final voiceReady = (task.triggerType == 'time' && !task.isCompleted)
         ? context.select<TaskProvider?, bool?>(
             (tp) => tp?.isReminderVoiceReady(task.title),
@@ -94,13 +97,15 @@ class TaskCard extends StatelessWidget {
             color: tint,
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: pal.border),
-            boxShadow: const [
-              BoxShadow(
-                color: AppColors.shadowSubtle,
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
+            boxShadow: smoothActive
+                ? null
+                : const [
+                    BoxShadow(
+                      color: AppColors.shadowSubtle,
+                      blurRadius: 10,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -182,13 +187,15 @@ class TaskCard extends StatelessWidget {
               ? pal.border
               : pal.border.withValues(alpha: 0.45),
         ),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.shadowSubtle,
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
+        boxShadow: smoothActive
+            ? null
+            : const [
+                BoxShadow(
+                  color: AppColors.shadowSubtle,
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
+                ),
+              ],
       ),
       child: Pressable(
         onTap: onTap,
