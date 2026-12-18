@@ -299,11 +299,11 @@ class ChatBubble extends StatelessWidget {
                           styleSheet: MarkdownStyleSheet(
                             p: TextStyle(
                               fontSize: 14.8,
-                              height: 1.32,
+                              height: 1.38,
                               color: pal.textPrimary,
                             ),
-                            pPadding: const EdgeInsets.only(bottom: 6),
-                            blockSpacing: 6,
+                            pPadding: const EdgeInsets.only(bottom: 7),
+                            blockSpacing: 8,
                             listIndent: 18,
                             listBulletPadding: const EdgeInsets.only(right: 6),
                             a: const TextStyle(
@@ -474,10 +474,10 @@ class ChatBubble extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
+                                  horizontal: 10, vertical: 5),
                               decoration: BoxDecoration(
                                 color: pal.tealTint,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -509,10 +509,10 @@ class ChatBubble extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
+                                  horizontal: 10, vertical: 5),
                               decoration: BoxDecoration(
                                 color: pal.cardSubtle,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: pal.border),
                               ),
                               child: Row(
@@ -602,10 +602,10 @@ class ChatBubble extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
+                                  horizontal: 10, vertical: 5),
                               decoration: BoxDecoration(
                                 color: pal.cardSubtle,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: pal.border),
                               ),
                               child: Row(
@@ -656,8 +656,8 @@ class ChatBubble extends StatelessWidget {
     return RepaintBoundary(
       child: content
           .animate()
-          .fadeIn(duration: 180.ms, curve: Curves.easeOut)
-          .slideY(begin: 0.05, end: 0, duration: 190.ms, curve: Curves.easeOut),
+          .fadeIn(duration: 260.ms, curve: Curves.easeOutCubic)
+          .slideY(begin: 0.04, end: 0, duration: 260.ms, curve: Curves.easeOutCubic),
     );
   }
 

@@ -252,9 +252,11 @@ class HomeScreen extends StatelessWidget {
                                           ),
                                         ),
                                         IconButton(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(),
+                                          padding: const EdgeInsets.all(10),
+                                          constraints: const BoxConstraints(
+                                            minWidth: 48,
+                                            minHeight: 48,
+                                          ),
                                           tooltip: 'Dismiss',
                                           icon: Icon(
                                             Icons.close_rounded,
@@ -766,7 +768,7 @@ class HomeScreen extends StatelessWidget {
                                     alignment: Alignment.centerRight,
                                     decoration: BoxDecoration(
                                       color: pal.cardSubtle,
-                                      borderRadius: BorderRadius.circular(20),
+                                      borderRadius: BorderRadius.circular(22),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -793,11 +795,11 @@ class HomeScreen extends StatelessWidget {
                                     margin: const EdgeInsets.only(bottom: 10),
                                     decoration: BoxDecoration(
                                       color: pal.card,
-                                      borderRadius: BorderRadius.circular(20),
+                                      borderRadius: BorderRadius.circular(22),
                                       border: Border.all(color: pal.border),
                                     ),
                                     child: Pressable(
-                                      borderRadius: BorderRadius.circular(20),
+                                      borderRadius: BorderRadius.circular(22),
                                       onTap: () async {
                                         await context
                                             .read<ChatProvider>()
@@ -879,8 +881,8 @@ class HomeScreen extends StatelessWidget {
                                                   padding: EdgeInsets.zero,
                                                   constraints:
                                                       const BoxConstraints(
-                                                    minWidth: 40,
-                                                    minHeight: 36,
+                                                    minWidth: 48,
+                                                    minHeight: 48,
                                                   ),
                                                   icon: Icon(
                                                     Icons.more_horiz_rounded,

@@ -500,7 +500,7 @@ class _TasksScreenState extends State<TasksScreen> {
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
                 color: pal.card,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: pal.border),
               ),
               child: Column(
@@ -827,7 +827,7 @@ class _TasksScreenState extends State<TasksScreen> {
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
                 color: pal.card,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: pal.border),
               ),
               child: Column(
