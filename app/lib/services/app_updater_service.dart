@@ -223,7 +223,18 @@ class AppUpdaterService extends ChangeNotifier {
 
   String get currentVersion => _currentVersion;
   String get buildNumber => _buildNumber;
+  int get rawInstalledBuild => _rawInstalledBuild;
   int get currentBuildInt => int.tryParse(_buildNumber.trim()) ?? 0;
+  String _lastCheckSource = 'none';
+  int? _lastCheckStatusCode;
+  int? _lastCheckDurationMs;
+  final List<String> _lastCheckDetails = [];
+  String get lastCheckSource => _lastCheckSource;
+  int? get lastCheckStatusCode => _lastCheckStatusCode;
+  int? get lastCheckDurationMs => _lastCheckDurationMs;
+  String get lastCheckDetailsText => _lastCheckDetails.isEmpty
+      ? 'No update check recorded yet.'
+      : _lastCheckDetails.join('\n');
   UpdateCheckStatus get status => _status;
   ReleaseInfo? get latestRelease => _latestRelease;
   String? get downloadHint => _downloadHint;

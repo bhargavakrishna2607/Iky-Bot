@@ -8,9 +8,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.os.StatFs
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.provider.CalendarContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -20,6 +26,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.TimeZone
 
@@ -27,10 +34,12 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val REQ_DEVICE_ADMIN = 9101
         private const val REQ_PICK_PPN = 9102
+        private const val REQ_PICK_SCREENSHOT = 9103
     }
 
     private var pendingAdminResult: MethodChannel.Result? = null
     private var pendingPpnResult: MethodChannel.Result? = null
+    private var pendingScreenshotResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -468,6 +477,135 @@ class MainActivity : FlutterFragmentActivity() {
                             "stoppedBySystem" to WakeWordForegroundService.wasStoppedBySystem(this)
                         ))
                     }
+                    "getDeviceEnvSnapshot" -> {
+                        try {
+                            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                            val networkType = try {
+                                val net = cm.activeNetwork
+                                val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                                when {
+                                    caps == null -> "none"
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                                    else -> "other"
+                                }
+                            } catch (_: Throwable) {
+                                "unknown"
+                            }
+                            val freeBytes = try {
+                                val stat = StatFs(filesDir.absolutePath)
+                                stat.availableBytes
+                            } catch (_: Throwable) {
+                                -1L
+                            }
+                            val installer = try {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    packageManager.getInstallSourceInfo(packageName).installingPackageName
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    packageManager.getInstallerPackageName(packageName)
+                                }
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            val installSource = when {
+                                installer.isNullOrBlank() -> "GitHub / direct install"
+                                installer.contains("vending", ignoreCase = true) -> "Play Store"
+                                else -> "Sideload ($installer)"
+                            }
+                            val tzOffsetMin = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000
+                            val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"
+                            result.success(mapOf(
+                                "brand" to Build.BRAND,
+                                "model" to Build.MODEL,
+                                "androidRelease" to Build.VERSION.RELEASE,
+                                "sdkInt" to Build.VERSION.SDK_INT,
+                                "abi" to abi,
+                                "batterySaver" to pm.isPowerSaveMode,
+                                "networkType" to networkType,
+                                "freeStorageBytes" to freeBytes,
+                                "installSource" to installSource,
+                                "timezoneOffsetMinutes" to tzOffsetMin,
+                                "ignoringBatteryOptimizations" to pm.isIgnoringBatteryOptimizations(packageName)
+                            ))
+                        } catch (_: Throwable) {
+                            result.success(mapOf<String, Any>())
+                        }
+                    }
+                    "pickImageCompressed" -> {
+                        pendingScreenshotResult?.success(null)
+                        pendingScreenshotResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "image/*"
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_SCREENSHOT)
+                    }
+                    "shareReportFile" -> {
+                        try {
+                            val title = call.argument<String>("title") ?: "Iky feedback report"
+                            val body = call.argument<String>("body") ?: ""
+                            val fileName = (call.argument<String>("fileName") ?: "iky_report.txt")
+                                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            val fileContent = call.argument<String>("fileContent") ?: ""
+                            val mimeType = call.argument<String>("mimeType") ?: "text/plain"
+                            val imagePath = call.argument<String>("imagePath")
+
+                            val shareDir = File(cacheDir, "feedback_share").apply { mkdirs() }
+                            val reportFile = File(shareDir, fileName)
+                            reportFile.writeText(fileContent, Charsets.UTF_8)
+                            val reportUri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                reportFile
+                            )
+
+                            val uris = ArrayList<Uri>()
+                            uris.add(reportUri)
+                            if (!imagePath.isNullOrBlank()) {
+                                val imgFile = File(imagePath)
+                                if (imgFile.exists()) {
+                                    val copiedImg = File(shareDir, imgFile.name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                                    if (imgFile.canonicalPath != copiedImg.canonicalPath) {
+                                        imgFile.copyTo(copiedImg, overwrite = true)
+                                    }
+                                    uris.add(
+                                        FileProvider.getUriForFile(
+                                            this,
+                                            "$packageName.fileprovider",
+                                            copiedImg
+                                        )
+                                    )
+                                }
+                            }
+
+                            val intent = if (uris.size > 1) {
+                                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                    type = "*/*"
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                    putExtra(Intent.EXTRA_SUBJECT, title)
+                                    putExtra(Intent.EXTRA_TEXT, body)
+                                }
+                            } else {
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = mimeType
+                                    putExtra(Intent.EXTRA_STREAM, reportUri)
+                                    putExtra(Intent.EXTRA_SUBJECT, title)
+                                    putExtra(Intent.EXTRA_TEXT, body)
+                                }
+                            }
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            val chooser = Intent.createChooser(intent, "Send Iky report")
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(chooser)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -513,6 +651,68 @@ class MainActivity : FlutterFragmentActivity() {
             } catch (e: Throwable) {
                 res?.success(mapOf("ok" to false, "reason" to "Could not read selected file."))
             }
+            return
+        }
+        if (requestCode == REQ_PICK_SCREENSHOT) {
+            val res = pendingScreenshotResult
+            pendingScreenshotResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                res?.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                val rawBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (rawBytes == null || rawBytes.isEmpty()) {
+                    res?.success(mapOf("ok" to false, "reason" to "Could not read selected image."))
+                    return
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                var sample = 1
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxDim / sample > 1280) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                if (bmp == null) {
+                    res?.success(mapOf("ok" to false, "reason" to "Selected file is not a supported image."))
+                    return
+                }
+                val outBytes = ByteArrayOutputStream()
+                var quality = 82
+                var scaled = bmp
+                if (maxOf(bmp.width, bmp.height) > 1280) {
+                    val scale = 1280f / maxOf(bmp.width, bmp.height).toFloat()
+                    scaled = Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * scale).toInt().coerceAtLeast(1),
+                        (bmp.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                }
+                do {
+                    outBytes.reset()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, outBytes)
+                    quality -= 10
+                } while (outBytes.size() > 1_000_000 && quality >= 30)
+
+                val shareDir = File(cacheDir, "feedback_share").apply { mkdirs() }
+                val dest = File(shareDir, "iky_screenshot_${System.currentTimeMillis()}.jpg")
+                dest.writeBytes(outBytes.toByteArray())
+                if (scaled !== bmp) scaled.recycle()
+                bmp.recycle()
+                res?.success(mapOf(
+                    "ok" to true,
+                    "path" to dest.absolutePath,
+                    "name" to dest.name,
+                    "bytes" to outBytes.size()
+                ))
+            } catch (_: Throwable) {
+                res?.success(mapOf("ok" to false, "reason" to "Could not process screenshot."))
+            }
+            return
         }
     }
 }

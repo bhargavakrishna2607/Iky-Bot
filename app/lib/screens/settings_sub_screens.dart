@@ -4,6 +4,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'help_feedback_screen.dart';
 import 'iky_live_screen.dart';
 
 import '../providers/chat_provider.dart';
@@ -14,6 +15,7 @@ import '../services/app_updater_service.dart';
 import '../services/calendar_service.dart';
 import '../services/device_action_service.dart';
 import '../services/diagnostic_log_service.dart';
+import '../services/feedback_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
@@ -3578,6 +3580,36 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                         ],
                       ),
                       const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => openHelpFeedbackScreen(context),
+                          icon: const Icon(Icons.help_outline_rounded, size: 18),
+                          label: const Text('Help & feedback'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final svc = context.read<FeedbackService?>() ??
+                                FeedbackService();
+                            final info = await svc.buildAppInfoSummary(
+                              updater: updater,
+                            );
+                            await Clipboard.setData(ClipboardData(text: info));
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Copied: $info')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                          label: const Text('Copy app info'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(

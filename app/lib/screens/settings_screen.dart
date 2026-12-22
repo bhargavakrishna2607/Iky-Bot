@@ -11,6 +11,7 @@ import '../theme/app_colors.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import 'memory_screen.dart';
+import 'help_feedback_screen.dart';
 import 'settings_sub_screens.dart';
 
 /// Clean grouped Settings hub (Phase 3): opens lightweight sub-screens with
@@ -273,6 +274,16 @@ class SettingsScreen extends StatelessWidget {
                       ? 'App Lock on · Clear or erase data'
                       : 'App Lock, sharing summary & data',
                   destination: (_) => const PrivacySettingsScreen(),
+                ),
+                _hubRow(
+                  context: context,
+                  pal: pal,
+                  icon: Icons.help_outline_rounded,
+                  iconBg: pal.tealTint,
+                  iconColor: pal.textPrimary,
+                  title: 'Help & feedback',
+                  subtitle: 'Report a bug, slow reply, or share an idea',
+                  destination: (_) => const HelpFeedbackScreen(),
                 ),
                 _hubRow(
                   context: context,

@@ -11,6 +11,7 @@ import '../services/alarm_audio_service.dart';
 import '../services/app_updater_service.dart';
 import '../services/briefing_service.dart';
 import '../services/device_action_service.dart';
+import '../services/feedback_service.dart';
 import '../services/google_auth_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
@@ -24,6 +25,7 @@ import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
 import '../widgets/whats_new_sheet.dart';
 import 'chat_screen.dart';
+import 'help_feedback_screen.dart';
 import 'home_screen.dart';
 import 'iky_live_screen.dart';
 import 'settings_screen.dart';
@@ -129,6 +131,7 @@ class _MainNavigationState extends State<MainNavigation>
           );
       };
       _maybeShowWhatsNewSheet();
+      _maybePromptPendingCrash();
       unawaited(_syncNativeReminderState(openChatIfRequested: true));
     });
   }
@@ -169,6 +172,39 @@ class _MainNavigationState extends State<MainNavigation>
     Navigator.of(context).push(
       IkyRoute.push(context, const UpdatesAboutScreen()),
     );
+  }
+
+  Future<void> _maybePromptPendingCrash() async {
+    if (!mounted) return;
+    final crash = await CrashReportStore.instance.loadPending();
+    if (crash == null || !mounted) return;
+    final pal = IkyPalette.of(context);
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: pal.card,
+        title: const Text('Iky closed unexpectedly'),
+        content: const Text(
+          'Would you like to preview and send a crash report? Nothing is sent automatically.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Dismiss'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Preview & send'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (send == true) {
+      openHelpFeedbackScreen(context, fromCrashPrompt: true);
+    } else if (send == false) {
+      await CrashReportStore.instance.clearPending();
+    }
   }
 
   Future<void> _maybeShowWhatsNewSheet() async {

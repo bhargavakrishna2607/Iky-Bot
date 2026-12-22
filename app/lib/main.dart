@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'services/feedback_service.dart';
 import 'package:provider/provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/settings_provider.dart';
@@ -41,6 +42,8 @@ void main() {
 
   final secretStore = SecretStoreService();
   final updaterService = AppUpdaterService();
+  final feedbackService = FeedbackService();
+  CrashReportStore.instance.installGlobalHandlers();
   final dbService = LocalDbService(secrets: secretStore);
   final googleAuthService = GoogleAuthService(secretStore);
   final emailService =
@@ -220,6 +223,7 @@ void main() {
       providers: [
         ChangeNotifierProvider.value(value: secretStore),
         ChangeNotifierProvider.value(value: updaterService),
+        Provider.value(value: feedbackService),
         Provider.value(value: agentService),
         Provider.value(value: dbService),
         Provider.value(value: googleAuthService),

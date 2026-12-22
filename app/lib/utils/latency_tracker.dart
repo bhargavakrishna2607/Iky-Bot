@@ -56,6 +56,8 @@ class LatencyTrace {
   int? firstTokenMs;
   int? firstAudioByteMs;
   int? audioEndMs;
+  int? totalMs;
+  int? httpStatus;
 
   LatencyTrace({
     required this.turnId,
@@ -150,7 +152,103 @@ class LatencyTracker extends ChangeNotifier {
     notifyListeners();
   }
 
+  int? _http200Count;
+  int _count200 = 0;
+  int _count429 = 0;
+  int _count5xx = 0;
+  int _countTimeout = 0;
+  int _countOtherError = 0;
+  String? _lastModelUsed;
+  Map<String, dynamic>? _lastSpeedCheck;
+
+  int get http200Count => _http200Count ?? _count200;
+  int get http429Count => _count429;
+  int get http5xxCount => _count5xx;
+  int get timeoutCount => _countTimeout;
+  String? get lastModelUsed => _lastModelUsed;
+  Map<String, dynamic>? get lastSpeedCheck => _lastSpeedCheck;
+
+  void recordGeminiStatus({required int? statusCode, bool isTimeout = false, String? model}) {
+    if (model != null && model.trim().isNotEmpty) {
+      _lastModelUsed = model.trim();
+    }
+    if (isTimeout) {
+      _countTimeout++;
+    } else if (statusCode == 200) {
+      _count200++;
+      _http200Count = _count200;
+    } else if (statusCode == 429) {
+      _count429++;
+    } else if (statusCode != null && statusCode >= 500 && statusCode <= 599) {
+      _count5xx++;
+    } else if (statusCode != null && statusCode >= 400) {
+      _countOtherError++;
+    }
+    notifyListeners();
+  }
+
+  void recordSpeedCheck(Map<String, dynamic> summary) {
+    _lastSpeedCheck = Map<String, dynamic>.from(summary);
+    notifyListeners();
+  }
+
+  Map<String, dynamic> buildDiagnosticsSummary({int maxReplies = 20}) {
+    final completed = _traces.reversed.take(maxReplies).toList();
+    final firstTokens = completed
+        .map((t) => t.firstTokenMs)
+        .whereType<int>()
+        .toList()
+      ..sort();
+    final totals = completed
+        .map((t) => t.totalMs ?? t.firstTokenMs)
+        .whereType<int>()
+        .toList()
+      ..sort();
+
+    int? pct(List<int> sorted, double p) {
+      if (sorted.isEmpty) return null;
+      final idx = ((sorted.length - 1) * p).round().clamp(0, sorted.length - 1);
+      return sorted[idx];
+    }
+
+    return {
+      'sample_count': completed.length,
+      'first_text_p50_ms': pct(firstTokens, 0.50),
+      'first_text_p90_ms': pct(firstTokens, 0.90),
+      'total_p50_ms': pct(totals, 0.50),
+      'total_p90_ms': pct(totals, 0.90),
+      'last_model': _lastModelUsed,
+      'http_counts': {
+        '200': _count200,
+        '429': _count429,
+        '5xx': _count5xx,
+        'timeouts': _countTimeout,
+        'other_4xx': _countOtherError,
+      },
+      if (_lastSpeedCheck != null) 'speed_check': _lastSpeedCheck,
+    };
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _traces.clear();
+    _active = null;
+    _http200Count = null;
+    _count200 = 0;
+    _count429 = 0;
+    _count5xx = 0;
+    _countTimeout = 0;
+    _countOtherError = 0;
+    _lastModelUsed = null;
+    _lastSpeedCheck = null;
+    notifyListeners();
+  }
+
   void finishTrace(LatencyTrace trace, {bool logSummary = true}) {
+    trace.totalMs ??= trace._sw.elapsedMilliseconds;
+    if (trace.model != null && trace.model!.trim().isNotEmpty) {
+      _lastModelUsed = trace.model!.trim();
+    }
     if (_active?.turnId == trace.turnId) {
       _active = null;
     }

@@ -6,4 +6,7 @@
     <files-path
         name="tts_cache"
         path="tts_cache/" />
+    <cache-path
+        name="feedback_share"
+        path="feedback_share/" />
 </paths>

@@ -9,6 +9,7 @@ import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
 import '../services/calendar_service.dart';
+import '../services/feedback_service.dart';
 import '../services/voice_service.dart';
 import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
@@ -22,6 +23,7 @@ import '../widgets/pressable.dart';
 import '../widgets/typing_dots.dart';
 import '../widgets/voice_orb_widget.dart';
 import 'chat_history_screen.dart';
+import 'help_feedback_screen.dart';
 import 'iky_live_screen.dart';
 import 'settings_sub_screens.dart';
 
@@ -726,6 +728,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                     );
                                   }
                                 },
+                                onReport: () => openHelpFeedbackScreen(
+                                  context,
+                                  initialType: FeedbackType.wrongOrCutoffReply,
+                                  reportedReplyText: message.text,
+                                ),
                               ),
                                 ],
                               ),

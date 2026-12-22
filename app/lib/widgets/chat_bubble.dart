@@ -29,6 +29,7 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onRegenerate;
   final VoidCallback? onRetry;
   final VoidCallback? onDelete;
+  final VoidCallback? onReport;
   final bool showRegenerate;
   final void Function(String href)? onLinkTapOverride;
 
@@ -43,6 +44,7 @@ class ChatBubble extends StatelessWidget {
     this.onRegenerate,
     this.onRetry,
     this.onDelete,
+    this.onReport,
     this.showRegenerate = false,
     this.onLinkTapOverride,
   });
@@ -177,6 +179,15 @@ class ChatBubble extends StatelessWidget {
                   onTap: () {
                     Navigator.pop(ctx);
                     onSpeak!();
+                  },
+                ),
+              if (onReport != null)
+                ListTile(
+                  leading: const Icon(Icons.flag_outlined),
+                  title: const Text('Report this reply'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onReport!();
                   },
                 ),
               if (onDelete != null)

@@ -1,0 +1,7 @@
+name = "iky-feedback-worker"
+main = "src/index.js"
+compatibility_date = "2025-12-01"
+
+[vars]
+RATE_LIMIT_PER_HOUR = "10"
+MAX_BODY_BYTES = "1572864"
