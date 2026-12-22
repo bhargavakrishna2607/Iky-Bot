@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/chat_message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
@@ -698,6 +699,13 @@ class _ChatScreenState extends State<ChatScreen> {
                                       actionType == 'open_app_settings') {
                                     await _handleCalendarPermissionAction(
                                       context,
+                                    );
+                                  } else if (actionType ==
+                                      'open_gemini_usage') {
+                                    await launchUrl(
+                                      Uri.parse(
+                                          'https://aistudio.google.com/apikey'),
+                                      mode: LaunchMode.externalApplication,
                                     );
                                   } else if (actionType ==
                                       'open_device_actions') {

@@ -2252,8 +2252,8 @@ Rules:
     if (candidates.isEmpty) {
       candidates.addAll([_secrets.geminiModel, ...modelPriority]);
     }
-    // Try cached/discovered model + up to 2 fast fallbacks so deprecated/stalled models recover immediately.
-    final activeCandidates = candidates.take(3).toList();
+    // Try cached/discovered model + at most 1 fast fallback so failing keys fail fast.
+    final activeCandidates = candidates.take(2).toList();
 
     final tools = _toolsForIntent(userMessage, history: history);
     bool tasksModified = false;
@@ -2458,7 +2458,10 @@ Rules:
             ));
             return;
           }
-          if (finalError?.kind == 'no_internet') {
+          if (finalError?.kind == 'no_internet' ||
+              finalError?.kind == 'http_401' ||
+              finalError?.kind == 'http_403' ||
+              finalError?.kind == 'http_429') {
             modelFailed = true;
             break;
           }
@@ -2747,7 +2750,12 @@ Rules:
         ));
         return;
       }
-      if (finalError?.kind == 'no_internet') break;
+      if (finalError?.kind == 'no_internet' ||
+          finalError?.kind == 'http_401' ||
+          finalError?.kind == 'http_403' ||
+          finalError?.kind == 'http_429') {
+        break;
+      }
     }
 
     // Fallback offline plain-language parser for tasks/to-dos if network was slow/down
@@ -2757,6 +2765,20 @@ Rules:
     );
     if (offlineTask != null) {
       yield AgentStreamEvent.done(offlineTask);
+      return;
+    }
+
+    if (finalError?.kind == 'http_429') {
+      yield AgentStreamEvent.done(AgentResponse(
+        reply:
+            'Your Gemini free limit is used up for now. It resets daily. Tap for options.',
+        isIncomplete: true,
+        incompleteReason: 'Daily limit',
+        actionType: 'open_gemini_usage',
+        actionLabel: 'Check usage',
+        secondaryActionType: 'open_ai_setup',
+        secondaryActionLabel: 'Change key',
+      ));
       return;
     }
 
@@ -2798,7 +2820,7 @@ Rules:
       case 'http_404':
         return "Assistant service is refreshing. Restart Iky or try again shortly.";
       case 'http_429':
-        return "Too many requests right now. Wait a few seconds and try again.";
+        return 'Your Gemini free limit is used up for now. It resets daily. Tap for options.';
       case 'http_500':
       case 'http_502':
       case 'http_503':
@@ -3196,6 +3218,10 @@ Rules:
           final streamed = await client.send(req).timeout(const Duration(seconds: 10));
           if (cancelToken?.isCancelled == true) return;
           if (streamed.statusCode == 200) {
+            LatencyTracker.instance.recordGeminiStatus(
+              statusCode: 200,
+              model: model,
+            );
             trace?.mark('first_gemini_byte');
             await for (final ev in parseSseByteStream(
               streamed.stream.timeout(const Duration(seconds: 15)),
@@ -3215,6 +3241,10 @@ Rules:
           }
 
           final code = streamed.statusCode;
+          LatencyTracker.instance.recordGeminiStatus(
+            statusCode: code,
+            model: model,
+          );
           String errSnippet = '';
           try {
             final errBody = await streamed.stream.bytesToString().timeout(const Duration(seconds: 3));
@@ -3227,8 +3257,9 @@ Rules:
             'Gemini $model HTTP $code${errSnippet.isNotEmpty ? ': $errSnippet' : ''}',
           );
 
-          if ((code == 429 || code == 503) && attempt == 0) {
-            await Future.delayed(const Duration(milliseconds: 450));
+          // Do not retry slowly on 429 quota limits; only allow 1 quick retry on 503.
+          if (code == 503 && attempt == 0) {
+            await Future.delayed(const Duration(milliseconds: 250));
             continue;
           }
           yield (
@@ -3242,6 +3273,11 @@ Rules:
           );
           return;
         } on TimeoutException {
+          LatencyTracker.instance.recordGeminiStatus(
+            statusCode: null,
+            isTimeout: true,
+            model: model,
+          );
           DiagnosticLogService.instance.log(
             'Chat',
             'Gemini $model timed out (attempt ${attempt + 1})',

@@ -19,6 +19,7 @@ import '../services/feedback_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
+import '../services/speed_check_service.dart';
 import '../services/voice_service.dart';
 import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
@@ -1210,6 +1211,68 @@ class ConnectionsSettingsScreen extends StatefulWidget {
 class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
     with WidgetsBindingObserver {
   bool _calendarBusy = false;
+  bool _speedChecking = false;
+  SpeedCheckReport? _speedReport;
+
+  Future<void> _runSpeedCheck(SecretStoreService? secrets) async {
+    if (_speedChecking || secrets == null) return;
+    setState(() => _speedChecking = true);
+    final report = await SpeedCheckService(secrets).run();
+    if (!mounted) return;
+    setState(() {
+      _speedChecking = false;
+      _speedReport = report;
+    });
+  }
+
+  Widget _buildSpeedCheckRow(IkyPalette pal, SpeedCheckItem item) {
+    final color = switch (item.status) {
+      'good' => AppColors.statusActive,
+      'warn' => AppColors.statusPaused,
+      'error' => AppColors.danger,
+      _ => pal.textTertiary,
+    };
+    final icon = switch (item.status) {
+      'good' => Icons.check_circle_rounded,
+      'warn' => Icons.speed_rounded,
+      'error' => Icons.error_outline_rounded,
+      _ => Icons.remove_circle_outline_rounded,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                Text(
+                  item.summary,
+                  style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                ),
+                if (item.fixHint != null && item.fixHint!.isNotEmpty)
+                  Text(
+                    item.fixHint!,
+                    style: TextStyle(fontSize: 12, color: pal.textTertiary),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -2111,6 +2174,70 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                             ),
                           ),
                         ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            size: 20,
+                            color: pal.textPrimary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Speed check',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Checks internet latency, Gemini reply speed, and voice reachability.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _speedChecking
+                              ? null
+                              : () => _runSpeedCheck(secrets),
+                          icon: _speedChecking
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.network_check_rounded,
+                                  size: 18),
+                          label: Text(
+                            _speedChecking ? 'Checking...' : 'Run speed check',
+                          ),
+                        ),
+                      ),
+                      if (_speedReport != null) ...[
+                        _buildSpeedCheckRow(pal, _speedReport!.internet),
+                        _buildSpeedCheckRow(pal, _speedReport!.gemini),
+                        _buildSpeedCheckRow(pal, _speedReport!.elevenLabs),
                       ],
                     ],
                   ),
