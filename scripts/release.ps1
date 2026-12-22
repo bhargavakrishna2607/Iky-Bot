@@ -169,6 +169,7 @@ $Armv7Name = "IkyBot-$CleanVer-armeabi-v7a.apk"
 $Arm64Out = Join-Path $RootDir $Arm64Name
 $Armv7Out = Join-Path $RootDir $Armv7Name
 $SumsOut = Join-Path $RootDir "SHA256SUMS.txt"
+$LatestJsonOut = Join-Path $RootDir "latest.json"
 
 Copy-Item -Path $Arm64Built -Destination $Arm64Out -Force
 Copy-Item -Path $Armv7Built -Destination $Armv7Out -Force
@@ -238,12 +239,42 @@ $ShaArmv7 = (Get-FileHash -Path $Armv7Out -Algorithm SHA256).Hash.ToLowerInvaria
 $SumsContent = "$ShaArm64  $Arm64Name`n$ShaArmv7  $Armv7Name`n"
 [System.IO.File]::WriteAllText($SumsOut, $SumsContent, (New-Object System.Text.UTF8Encoding($false)))
 
+# Generate latest.json manifest for API-free update checks
+$WhatsNewPath = Join-Path $AppDir "assets\whats_new.json"
+$NotesBullets = @()
+if (Test-Path $WhatsNewPath) {
+    $WnObj = Get-Content -Path $WhatsNewPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($h in $WnObj.highlights) {
+        if ($h.title) {
+            $NotesBullets += "- $($h.title): $($h.description)"
+        }
+    }
+}
+$LatestNotes = if ($NotesBullets.Count -gt 0) { $NotesBullets -join "`n" } else { "Bug fixes and improvements." }
+$LatestObj = [ordered]@{
+    versionName = $CleanVer
+    build = $BuildNumber
+    notes = $LatestNotes
+    apks = [ordered]@{
+        "arm64-v8a" = [ordered]@{
+            name = $Arm64Name
+            sha256 = $ShaArm64
+        }
+        "armeabi-v7a" = [ordered]@{
+            name = $Armv7Name
+            sha256 = $ShaArmv7
+        }
+    }
+}
+$LatestJsonContent = $LatestObj | ConvertTo-Json -Depth 5
+[System.IO.File]::WriteAllText($LatestJsonOut, $LatestJsonContent + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
 $Arm64Mb = [Math]::Round(((Get-Item $Arm64Out).Length) / 1MB, 2)
 $Armv7Mb = [Math]::Round(((Get-Item $Armv7Out).Length) / 1MB, 2)
 Write-Host "==> Public artifacts ready:"
 Write-Host "    $Arm64Name (${Arm64Mb} MB) SHA-256: $ShaArm64"
 Write-Host "    $Armv7Name (${Armv7Mb} MB) SHA-256: $ShaArmv7"
-Write-Host "    SHA256SUMS.txt written cleanly."
+Write-Host "    SHA256SUMS.txt & latest.json written cleanly."
 
 if ($DryRun) {
     Write-Host "==> DryRun enabled: skipping git commit, tag, push, and optional upload"
@@ -311,16 +342,16 @@ $ReleasesUrl = "https://github.com/$RepoSlug/releases"
 
 # 9. Optional GitHub Release upload via gh CLI
 if ($SkipUpload) {
-    Write-Host "==> -SkipUpload set. Attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually at $ReleasesUrl"
+    Write-Host "==> -SkipUpload set. Attach $Arm64Name, $Armv7Name, SHA256SUMS.txt, and latest.json manually at $ReleasesUrl"
     exit 0
 }
 
 $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $GhCmd) {
-    Write-Host "==> GitHub CLI (gh) not installed — attach $Arm64Name, $Armv7Name, and SHA256SUMS.txt manually at $ReleasesUrl"
+    Write-Host "==> GitHub CLI (gh) not installed — attach $Arm64Name, $Armv7Name, SHA256SUMS.txt, and latest.json manually at $ReleasesUrl"
     exit 0
 }
 
-$ReleaseUrl = gh release create $TagName "$Arm64Out" "$Armv7Out" "$SumsOut" --repo $RepoSlug --title "Iky $TagName" --notes $ReleaseBody
+$ReleaseUrl = gh release create $TagName "$Arm64Out" "$Armv7Out" "$SumsOut" "$LatestJsonOut" --repo $RepoSlug --title "Iky $TagName" --notes $ReleaseBody
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 Write-Host "==> Published release: $ReleaseUrl"

@@ -73,7 +73,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (ctx) => DefaultTabController(
-      length: 7,
+      length: 8,
       child: SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.72,
         child: Column(
@@ -119,6 +119,7 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                 Tab(text: 'Fire log'),
                 Tab(text: 'Latency report'),
                 Tab(text: 'Performance'),
+                Tab(text: 'Update check'),
               ],
             ),
             Divider(height: 1, color: pal.border),
@@ -496,6 +497,37 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                               color: pal.border.withValues(alpha: 0.6),
                             ),
                           ],
+                        ],
+                      );
+                    },
+                  ),
+                  Builder(
+                    builder: (c) {
+                      final upd = c.watch<AppUpdaterService?>();
+                      return ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: pal.cardSubtle,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: pal.border),
+                            ),
+                            child: SelectableText(
+                              'Source: ${upd?.lastCheckSource ?? 'none'}\n'
+                              'HTTP status: ${upd?.lastCheckStatusCode ?? '-'}\n'
+                              'Duration: ${upd?.lastCheckDurationMs ?? '-'} ms\n'
+                              'Status: ${upd?.status.name ?? 'unknown'}\n\n'
+                              '${upd?.lastCheckDetailsText ?? 'No update check recorded yet.'}',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11.5,
+                                height: 1.4,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                          ),
                         ],
                       );
                     },
@@ -3623,11 +3655,23 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                   icon: const Icon(Icons.copy_rounded, size: 16),
                   label: const Text('Copy checksum'),
                 ),
-              if (stage == ApkDownloadStage.error)
-                TextButton(
-                  onPressed: updater.openReleasesPage,
-                  child: const Text('Open GitHub Releases'),
-                ),
+              OutlinedButton.icon(
+                onPressed: updater.openReleasesPage,
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Open release page'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final link = updater.bestDownloadUrl;
+                  await Clipboard.setData(ClipboardData(text: link));
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Download link copied')),
+                  );
+                },
+                icon: const Icon(Icons.link_rounded, size: 16),
+                label: const Text('Copy download link'),
+              ),
             ],
           ),
         ],
