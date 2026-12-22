@@ -160,9 +160,9 @@ class AppUpdaterService extends ChangeNotifier {
   final Future<bool> Function()? _openInstallSettingsOverride;
   final Future<bool> Function(String path)? _installApkOverride;
 
-  String _currentVersion = '2.1.0';
-  String _buildNumber = '215';
-  int _rawInstalledBuild = 215;
+  String _currentVersion = '2.1.1';
+  String _buildNumber = '216';
+  int _rawInstalledBuild = 216;
   UpdateCheckStatus _status = UpdateCheckStatus.idle;
   ReleaseInfo? _latestRelease;
   String? _dismissedVersion;

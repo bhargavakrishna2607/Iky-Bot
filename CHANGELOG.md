@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-22
+
+### Added
+- **Help & Feedback (`Settings → Help & feedback`)**: Added bug, slowness, wrong/cut-off reply, idea, and other report types with optional compressed screenshots (~1 MB), privacy-scrubbed diagnostics JSON (<=16 KB, never keys/emails/names/phones/chats/to-dos) with an exact preview sheet, `"Report this reply"` in the message long-press menu (reply text OFF by default), crash-on-next-launch prompt, `"Copy app info"` in Updates & About, Android share sheet delivery, optional `FEEDBACK_ENDPOINT` POST with offline queue + reference ID (`IKY-XXXX`), and optional `feedback-worker/` Cloudflare Worker + `docs/feedback-setup.md`.
+- **Speed Check (`Settings → Connections`)**: Added one-tap connectivity, Gemini TTFB/total speed, and ElevenLabs reachability check with plain-language results, fix hints, and diagnostics integration.
+- **API-free Update Check**: Switched `AppUpdaterService` to check `HEAD /releases/latest` (without following redirects) + `latest.json` before falling back to the GitHub REST API, added hidden **Update check** details tab (7-tap diagnostics), always-visible **Open release page** / **Copy download link** buttons, and `latest.json` generation in `scripts/release.ps1` (4 release assets).
+
+### Changed
+- **Faster 429 / Daily Limit Feedback**: Removed slow retries and reduced model fallback depth on failing keys so HTTP 429 fails fast with `"Your Gemini free limit is used up for now. It resets daily. Tap for options."` and a **Check usage** button.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added

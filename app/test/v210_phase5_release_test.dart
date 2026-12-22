@@ -16,18 +16,17 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses v2.1.0 with 4 highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.1.1 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.1.0');
-      expect(manifest.title, "What's new in 2.1.0");
-      expect(manifest.highlights.length, greaterThanOrEqualTo(4));
+      expect(manifest.version, '2.1.1');
+      expect(manifest.title, "What's new in 2.1.1");
+      expect(manifest.highlights.length, greaterThanOrEqualTo(3));
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'iky_live_redesign',
-          'recent_activity_manage',
-          'fresh_chat_return',
-          'smooth_mode',
+          'help_feedback',
+          'speed_check',
+          'robust_updater',
         ]),
       );
     });

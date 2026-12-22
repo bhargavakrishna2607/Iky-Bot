@@ -1,38 +1,30 @@
 {
-  "version": "2.1.0",
-  "title": "What's new in 2.1.0",
+  "version": "2.1.1",
+  "title": "What's new in 2.1.1",
   "highlights": [
     {
-      "id": "iky_live_redesign",
-      "icon": "mic",
-      "title": "Redesigned Iky Live",
-      "description": "A fullscreen voice stage with a large living orb, clear Listening and Thinking states, live captions under the orb, and easy Mute, Stop, and Keyboard controls.",
-      "tryItLabel": "Open Iky Live",
-      "tryItAction": "open_live"
+      "id": "help_feedback",
+      "icon": "chat",
+      "title": "Send feedback or report a problem from Settings",
+      "description": "Report bugs, slow replies, or ideas with optional compressed screenshots, privacy-safe diagnostics you can preview first, Report this reply, and crash prompts on next launch.",
+      "tryItLabel": "Open Settings",
+      "tryItAction": "open_settings"
     },
     {
-      "id": "recent_activity_manage",
-      "icon": "swipe",
-      "title": "Manage Recent Activity",
-      "description": "Swipe any card away or tap Clear to tidy Recent Activity with quick Undo — your full history stays safe unless you choose Delete chat.",
+      "id": "speed_check",
+      "icon": "bolt",
+      "title": "Speed check",
+      "description": "Test internet latency, Gemini reply speed, and voice reachability from Settings → Connections, with clear daily-limit messages when a free key runs out.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "fresh_chat_return",
-      "icon": "chat",
-      "title": "Fresh chat when you return",
-      "description": "Coming back after a break opens a clean chat with a one-tap Continue last chat chip, customizable in Privacy & Data.",
-      "tryItLabel": "Open Chat",
-      "tryItAction": "open_chat"
-    },
-    {
-      "id": "smooth_mode",
-      "icon": "bolt",
-      "title": "Smoother scrolling & Smooth mode",
-      "description": "Faster chat streaming, single-layer orb painting, Auto Smooth mode when frames drop, and an improved UI polish pass across every tab.",
-      "tryItLabel": "Appearance settings",
-      "tryItAction": "open_appearance"
+      "id": "robust_updater",
+      "icon": "download",
+      "title": "More reliable update check",
+      "description": "Checks GitHub Releases directly via redirect and latest.json before falling back to the API, plus always-available Open release page and Copy download link buttons.",
+      "tryItLabel": null,
+      "tryItAction": null
     }
   ]
 }

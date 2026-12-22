@@ -349,7 +349,7 @@ void main() {
       );
       expect(hRate.agent.discoveredModel, 'gemini-3.5-flash-lite');
       expect(hRate.agent.lastErrorKind, 'http_429');
-      expect(rateRes.reply, contains('Too many requests'));
+      expect(rateRes.reply, contains('free limit is used up'));
       expect(rateRes.reply.toLowerCase(), isNot(contains('timed out')));
 
       // 3. Streaming SSE preserves thoughtSignature & auto-omits thinkingConfig on gemini-3.5
@@ -1847,6 +1847,7 @@ void main() {
 
       final u = AppUpdaterService(
         versionOverride: '2.0.4',
+        apiUrlOverride: AppUpdaterService.latestReleaseApiUrl,
         httpClient: client,
         supportedAbisOverride: const ['arm64-v8a'],
         nowOverride: () => fakeNow,
@@ -1881,12 +1882,13 @@ void main() {
       mode = '404';
       expect(await u.checkForUpdates(forceRefresh: true),
           UpdateCheckStatus.noReleases);
-      expect(u.statusMessage, 'No releases found yet.');
+      expect(u.statusMessage, 'Release not found yet.');
 
       mode = '403';
       expect(await u.checkForUpdates(forceRefresh: true),
           UpdateCheckStatus.rateLimited);
-      expect(u.statusMessage, 'Too many checks. Try again in a little while.');
+      expect(u.statusMessage,
+          'GitHub rate limit reached. Open the release page or try again shortly.');
 
       mode = '429';
       expect(await u.checkForUpdates(forceRefresh: true),
@@ -1895,7 +1897,8 @@ void main() {
       mode = 'offline';
       expect(await u.checkForUpdates(forceRefresh: true),
           UpdateCheckStatus.offline);
-      expect(u.statusMessage, "Couldn't reach GitHub. Check your connection.");
+      expect(u.statusMessage,
+          "You're offline or GitHub couldn't be reached. Check your connection.");
 
       mode = 'timeout';
       expect(await u.checkForUpdates(forceRefresh: true),
@@ -4338,6 +4341,7 @@ void main() {
       final u208 = AppUpdaterService(
         versionOverride: '2.0.7',
         buildNumberOverride: 2208,
+        apiUrlOverride: AppUpdaterService.latestReleaseApiUrl,
         httpClient: client,
         supportedAbisOverride: const ['arm64-v8a', 'armeabi-v7a'],
         nowOverride: () => now,

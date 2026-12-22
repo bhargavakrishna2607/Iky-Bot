@@ -560,6 +560,8 @@ void main() {
       expect(
         seenUrls,
         [
+          'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest',
+          'https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest/download/latest.json',
           'https://api.github.com/repos/bhargavakrishna2607/Iky-Bot/releases/latest',
         ],
       );
