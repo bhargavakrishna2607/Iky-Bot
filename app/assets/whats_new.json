@@ -1,28 +1,28 @@
 {
-  "version": "2.1.1",
-  "title": "What's new in 2.1.1",
+  "version": "2.1.2",
+  "title": "Fixes: clearer error messages, reports now go to the developer, more reliable update check",
   "highlights": [
     {
-      "id": "help_feedback",
-      "icon": "chat",
-      "title": "Send feedback or report a problem from Settings",
-      "description": "Report bugs, slow replies, or ideas with optional compressed screenshots, privacy-safe diagnostics you can preview first, Report this reply, and crash prompts on next launch.",
-      "tryItLabel": "Open Settings",
-      "tryItAction": "open_settings"
-    },
-    {
-      "id": "speed_check",
+      "id": "accurate_crash_clear_errors",
       "icon": "bolt",
-      "title": "Speed check",
-      "description": "Test internet latency, Gemini reply speed, and voice reachability from Settings → Connections, with clear daily-limit messages when a free key runs out.",
+      "title": "No false crash alarms & clearer AI errors",
+      "description": "Crash prompts now appear only for real crashes or ANRs, local shortcuts like \"What are my tasks?\" keep working even offline, and Gemini key errors explain exactly what to fix plus a Test key button.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "robust_updater",
+      "id": "send_to_developer",
+      "icon": "chat",
+      "title": "Reports go straight to the developer",
+      "description": "Help & feedback adds a Send to developer button for direct uploads or pre-addressed email drafts while keeping Share another way and full privacy preview.",
+      "tryItLabel": "Open Settings",
+      "tryItAction": "open_settings"
+    },
+    {
+      "id": "reliable_updater",
       "icon": "download",
       "title": "More reliable update check",
-      "description": "Checks GitHub Releases directly via redirect and latest.json before falling back to the API, plus always-available Open release page and Copy download link buttons.",
+      "description": "Compares the release tag directly if latest.json or the GitHub API is unavailable, and shows the Last checked time right in Updates & About.",
       "tryItLabel": null,
       "tryItAction": null
     }

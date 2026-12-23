@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-23
+
+### Fixed
+- **Crash Dialog Accuracy**: Switched crash prompts to check Android `ApplicationExitInfo` (API 30+) so only real crashes (`REASON_CRASH`, `REASON_CRASH_NATIVE`, `REASON_ANR`) or fatal uncaught Dart errors prompt on next launch — never swipe-aways, low-memory kills, force-stops, updates, or layout warnings. Added up to 30 sanitized navigation breadcrumbs to crash reports.
+- **Resilient Local Shortcuts & Clearer Gemini Errors**: Ensured `LocalDbService.ensureConversation` initializes before use and wrapped DB persistence inside chat turns so `"What are my tasks?"` always works offline or with a rejected key. Replaced generic `"Something went wrong"` errors with specific HTTP/reason messages (including Google Cloud `API_KEY_ANDROID_APP_BLOCKED` steps), added key health + **Test key** in **Settings → Connections**, and avoided repeated calls with a known-rejected key.
+- **Tag-Only Update Check Fallback**: When `latest.json` and the GitHub REST API fail or return errors, `AppUpdaterService` now compares the `HEAD /releases/latest` redirect tag directly (avoiding false errors when an older release is published), builds direct download URLs, and shows **Last checked** time in **Updates & About**.
+
+### Added
+- **Developer Report Destinations (`FEEDBACK_EMAIL` & `FEEDBACK_ENDPOINT`)**: Added optional `FEEDBACK_EMAIL` build config alongside `FEEDBACK_ENDPOINT` with **Send to developer** (direct HTTPS POST or pre-addressed email draft with `mailto:` fallback) and **Share another way**, a hidden **Send test report** button in Diagnostics, and `scripts/deploy_feedback_worker.ps1`.
+
 ## [2.1.1] - 2026-12-22
 
 ### Added

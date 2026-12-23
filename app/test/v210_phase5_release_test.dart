@@ -16,17 +16,20 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.1.1 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.1.2 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.1.1');
-      expect(manifest.title, "What's new in 2.1.1");
+      expect(manifest.version, '2.1.2');
+      expect(
+        manifest.title,
+        'Fixes: clearer error messages, reports now go to the developer, more reliable update check',
+      );
       expect(manifest.highlights.length, greaterThanOrEqualTo(3));
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'help_feedback',
-          'speed_check',
-          'robust_updater',
+          'accurate_crash_clear_errors',
+          'send_to_developer',
+          'reliable_updater',
         ]),
       );
     });

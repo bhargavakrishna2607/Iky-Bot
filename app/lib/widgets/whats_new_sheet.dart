@@ -73,8 +73,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.1.1').toString(),
-      title: (decoded['title'] ?? "What's new in 2.1.1").toString(),
+      version: (decoded['version'] ?? '2.1.2').toString(),
+      title: (decoded['title'] ?? "What's new in 2.1.2").toString(),
       highlights: list,
     );
   }
@@ -85,8 +85,8 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.1.1',
-        title: "What's new in 2.1.1",
+        version: '2.1.2',
+        title: "What's new in 2.1.2",
         highlights: [
           WhatsNewHighlight(
             id: 'iky_live',

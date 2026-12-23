@@ -568,8 +568,8 @@ class FeedbackService {
     AppUpdaterService? updater,
   }) async {
     final env = await _readDeviceEnv();
-    final ver = updater?.currentVersion ?? '2.1.1';
-    final build = updater?.buildNumber ?? '216';
+    final ver = updater?.currentVersion ?? '2.1.2';
+    final build = updater?.buildNumber ?? '217';
     final brand = (env['brand'] ?? '').toString().trim();
     final model = (env['model'] ?? 'Android').toString().trim();
     final rel = (env['androidRelease'] ?? '').toString().trim();
@@ -620,9 +620,9 @@ class FeedbackService {
       'schema': 'iky_diagnostics_v1',
       'generated_at': DateTime.now().toUtc().toIso8601String(),
       'app': {
-        'version': updater?.currentVersion ?? '2.1.1',
-        'build': updater?.buildNumber ?? '216',
-        'version_code': updater?.rawInstalledBuild ?? 216,
+        'version': updater?.currentVersion ?? '2.1.2',
+        'build': updater?.buildNumber ?? '217',
+        'version_code': updater?.rawInstalledBuild ?? 217,
         'install_source':
             (env['installSource'] ?? 'GitHub / direct install').toString(),
       },
