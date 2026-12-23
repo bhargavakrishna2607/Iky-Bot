@@ -86,27 +86,89 @@ class FeedbackSubmitResult {
   });
 }
 
-/// Captures uncaught Flutter/platform crashes to a local file (trimmed stack trace,
-/// no personal data). Never sends automatically — prompts the user on next launch.
+/// Captures ONLY fatal crashes (`REASON_CRASH`, `REASON_CRASH_NATIVE`,
+/// `REASON_ANR`, or fatal uncaught Dart errors) plus the last 30 safe
+/// breadcrumbs (screen names & action names only — never text content).
+/// Never sends automatically — prompts the user on next launch.
 class CrashReportStore {
   static final CrashReportStore instance = CrashReportStore._();
+  static const MethodChannel _systemChannel = MethodChannel('iky/system');
   static const String _fileName = 'pending_crash_report.json';
+  static const String _prefHandledExitTs = 'iky_last_handled_exit_ts_ms';
   static const int _maxStackChars = 2400;
+  static const int _maxBreadcrumbs = 30;
 
   CrashReportStore._();
 
   Directory? _dirOverride;
+  Future<Map<String, dynamic>> Function()? _exitInfoOverride;
   Map<String, dynamic>? _pending;
+  int? _pendingExitTs;
   bool _loaded = false;
+  final List<String> _breadcrumbs = [];
 
   Map<String, dynamic>? get pendingCrash => _pending;
   bool get hasPendingCrash => _pending != null;
+  List<String> get breadcrumbs => List.unmodifiable(_breadcrumbs);
 
   @visibleForTesting
   void setDirOverrideForTest(Directory? dir) {
     _dirOverride = dir;
     _loaded = false;
     _pending = null;
+    _pendingExitTs = null;
+    _breadcrumbs.clear();
+  }
+
+  @visibleForTesting
+  void setExitInfoOverrideForTest(
+    Future<Map<String, dynamic>> Function()? fn,
+  ) {
+    _exitInfoOverride = fn;
+    _loaded = false;
+    _pending = null;
+    _pendingExitTs = null;
+  }
+
+  /// Records a safe navigation/action breadcrumb (screen & action names only).
+  void recordBreadcrumb(String screen, String action) {
+    final s = screen.replaceAll(RegExp(r'[^A-Za-z0-9_./\- ]'), '').trim();
+    final a = action.replaceAll(RegExp(r'[^A-Za-z0-9_./\- ]'), '').trim();
+    if (s.isEmpty && a.isEmpty) return;
+    final ts = DateTime.now().toUtc().toIso8601String().substring(11, 19);
+    _breadcrumbs.add('$ts $s:$a');
+    if (_breadcrumbs.length > _maxBreadcrumbs) {
+      _breadcrumbs.removeAt(0);
+    }
+  }
+
+  /// Returns true only when an exit reason string represents a real fatal exit.
+  static bool isFatalExitReason(String? reasonName) {
+    return reasonName == 'REASON_CRASH' ||
+        reasonName == 'REASON_CRASH_NATIVE' ||
+        reasonName == 'REASON_ANR';
+  }
+
+  /// Filters out benign non-fatal Flutter framework warnings (layout overflows,
+  /// image hiccups, disposed widget setState) that must never trigger a crash dialog.
+  static bool isFatalDartError(Object error, {String? library}) {
+    final msg = error.toString().toLowerCase();
+    if (msg.contains('renderflex overflowed') ||
+        msg.contains('setstate() called after dispose') ||
+        msg.contains('widget was disposed') ||
+        msg.contains('socketexception') ||
+        msg.contains('timeoutexception') ||
+        msg.contains('clientexception') ||
+        msg.contains('handshakeexception') ||
+        msg.contains('networkimageloadexception') ||
+        msg.contains('missingpluginexception') ||
+        msg.contains('platformexception')) {
+      return false;
+    }
+    if ((library ?? '').toLowerCase().contains('rendering library')) {
+      return false;
+    }
+    return true;
   }
 
   Future<File?> _crashFile() async {
@@ -139,14 +201,21 @@ class CrashReportStore {
     Object error,
     StackTrace? stack, {
     String source = 'flutter',
+    bool fatal = true,
+    String? exitReason,
   }) async {
+    if (!fatal) return;
     try {
       final file = await _crashFile();
       if (file == null) return;
       final payload = <String, dynamic>{
         'timestamp': DateTime.now().toUtc().toIso8601String(),
         'source': source,
+        'fatal': true,
+        'exit_reason': exitReason ?? 'FATAL_DART_ERROR',
         'summary': sanitizeStack(error, stack),
+        if (_breadcrumbs.isNotEmpty)
+          'breadcrumbs': List<String>.from(_breadcrumbs),
       };
       await file.writeAsString(jsonEncode(payload));
       _pending = payload;
@@ -154,24 +223,109 @@ class CrashReportStore {
     } catch (_) {}
   }
 
+  Future<Map<String, dynamic>> _readLastExitInfo() async {
+    if (_exitInfoOverride != null) return _exitInfoOverride!();
+    if (kIsWeb || !Platform.isAndroid) {
+      return const {'supported': false, 'isFatal': false};
+    }
+    try {
+      final raw = await _systemChannel
+          .invokeMapMethod<String, dynamic>('getLastExitInfo');
+      if (raw != null) return Map<String, dynamic>.from(raw);
+    } catch (_) {}
+    return const {'supported': false, 'isFatal': false};
+  }
+
+  /// Checks Android ApplicationExitInfo (API 30+) plus any saved fatal Dart crash.
+  /// Clears stale non-fatal files so swipe-away, force-stop, low-memory background
+  /// kills, and app updates NEVER show a false "closed unexpectedly" dialog.
   Future<Map<String, dynamic>?> loadPending() async {
     if (_loaded) return _pending;
     _loaded = true;
+
+    Map<String, dynamic>? savedDart;
     try {
       final file = await _crashFile();
-      if (file == null || !file.existsSync()) return null;
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is Map<String, dynamic>) {
-        _pending = decoded;
-        return _pending;
+      if (file != null && file.existsSync()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map<String, dynamic> && decoded['fatal'] == true) {
+          savedDart = decoded;
+        } else {
+          await file.delete();
+        }
       }
     } catch (_) {}
-    return null;
+
+    final exitInfo = await _readLastExitInfo();
+    final supported = exitInfo['supported'] == true;
+    final exitFatal = exitInfo['isFatal'] == true;
+    final exitReason = (exitInfo['reasonName'] ?? '').toString();
+    final exitDesc = FeedbackPrivacySanitizer.scrub(
+      (exitInfo['description'] ?? '').toString(),
+    );
+    final exitTs = (exitInfo['timestampMs'] as num?)?.toInt();
+
+    if (supported) {
+      int handledTs = 0;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        handledTs = prefs.getInt(_prefHandledExitTs) ?? 0;
+      } catch (_) {}
+
+      if (exitFatal && exitTs != null && exitTs > 0 && exitTs != handledTs) {
+        _pendingExitTs = exitTs;
+        _pending = <String, dynamic>{
+          'timestamp': DateTime.fromMillisecondsSinceEpoch(exitTs, isUtc: true)
+              .toIso8601String(),
+          'source': savedDart?['source'] ?? 'android_exit_info',
+          'fatal': true,
+          'exit_reason': exitReason.isNotEmpty ? exitReason : 'REASON_CRASH',
+          if (exitDesc.isNotEmpty) 'exit_description': exitDesc,
+          'summary': savedDart?['summary'] ?? 'Previous exit: $exitReason',
+          if (savedDart?['breadcrumbs'] != null)
+            'breadcrumbs': savedDart!['breadcrumbs']
+          else if (_breadcrumbs.isNotEmpty)
+            'breadcrumbs': List<String>.from(_breadcrumbs),
+        };
+        return _pending;
+      }
+
+      // Non-fatal OS exit (user swipe-away, force-stop, update, low-mem kill):
+      // NEVER show a false crash dialog unless a genuine fatal Dart error is pending.
+      if (savedDart != null && isFatalExitReason(savedDart['exit_reason']?.toString())) {
+        _pending = savedDart;
+        return _pending;
+      }
+      if (savedDart != null && exitReason == 'REASON_PACKAGE_UPDATED') {
+        await clearPending();
+        return null;
+      }
+      if (savedDart != null &&
+          exitFatal == false &&
+          (exitReason == 'REASON_USER_REQUESTED' ||
+              exitReason == 'REASON_USER_STOPPED' ||
+              exitReason == 'REASON_LOW_MEMORY' ||
+              exitReason == 'REASON_EXIT_SELF')) {
+        await clearPending();
+        return null;
+      }
+    }
+
+    _pending = savedDart;
+    return _pending;
   }
 
   Future<void> clearPending() async {
+    final tsToMark = _pendingExitTs;
     _pending = null;
+    _pendingExitTs = null;
     _loaded = true;
+    try {
+      if (tsToMark != null && tsToMark > 0) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_prefHandledExitTs, tsToMark);
+      }
+    } catch (_) {}
     try {
       final file = await _crashFile();
       if (file != null && file.existsSync()) {
@@ -183,13 +337,18 @@ class CrashReportStore {
   void installGlobalHandlers() {
     final prevFlutter = FlutterError.onError;
     FlutterError.onError = (details) {
-      unawaited(
-        recordCrash(details.exception, details.stack, source: 'flutter_ui'),
-      );
+      if (isFatalDartError(details.exception, library: details.library)) {
+        DiagnosticLogService.instance.log(
+          'Crash',
+          'Fatal Flutter error: ${details.exception.runtimeType}',
+        );
+      }
       prevFlutter?.call(details);
     };
     PlatformDispatcher.instance.onError = (error, stack) {
-      unawaited(recordCrash(error, stack, source: 'platform_async'));
+      if (isFatalDartError(error)) {
+        unawaited(recordCrash(error, stack, source: 'platform_async', fatal: true));
+      }
       return false;
     };
   }

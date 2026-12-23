@@ -389,9 +389,10 @@ class _MainNavigationState extends State<MainNavigation>
           context.read<SettingsProvider?>()?.isSmoothModeActive ?? false;
       final disableAnims =
           smoothActive || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-      PerformanceTracker.instance.setScreen(
-        index >= 0 && index < screenNames.length ? screenNames[index] : 'Home',
-      );
+      final nextScreen =
+          index >= 0 && index < screenNames.length ? screenNames[index] : 'Home';
+      PerformanceTracker.instance.setScreen(nextScreen);
+      CrashReportStore.instance.recordBreadcrumb(nextScreen, 'tab_open');
       PerformanceTracker.instance.setInteraction(
         'tab_switch',
         ttl: const Duration(milliseconds: 350),

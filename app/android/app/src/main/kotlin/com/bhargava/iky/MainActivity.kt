@@ -1,7 +1,9 @@
 package com.bhargava.iky
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
+import android.app.ApplicationExitInfo
 import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -544,6 +546,55 @@ class MainActivity : FlutterFragmentActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(intent, REQ_PICK_SCREENSHOT)
                     }
+                    "getLastExitInfo" -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                                val exits = am.getHistoricalProcessExitReasons(packageName, 0, 1)
+                                if (exits.isNotEmpty()) {
+                                    val info = exits[0]
+                                    val reason = info.reason
+                                    val isFatal = reason == ApplicationExitInfo.REASON_CRASH ||
+                                        reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                                        reason == ApplicationExitInfo.REASON_ANR
+                                    val reasonName = when (reason) {
+                                        ApplicationExitInfo.REASON_EXIT_SELF -> "REASON_EXIT_SELF"
+                                        ApplicationExitInfo.REASON_SIGNALED -> "REASON_SIGNALED"
+                                        ApplicationExitInfo.REASON_LOW_MEMORY -> "REASON_LOW_MEMORY"
+                                        ApplicationExitInfo.REASON_CRASH -> "REASON_CRASH"
+                                        ApplicationExitInfo.REASON_CRASH_NATIVE -> "REASON_CRASH_NATIVE"
+                                        ApplicationExitInfo.REASON_ANR -> "REASON_ANR"
+                                        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "REASON_INITIALIZATION_FAILURE"
+                                        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "REASON_PERMISSION_CHANGE"
+                                        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "REASON_EXCESSIVE_RESOURCE_USAGE"
+                                        ApplicationExitInfo.REASON_USER_REQUESTED -> "REASON_USER_REQUESTED"
+                                        ApplicationExitInfo.REASON_USER_STOPPED -> "REASON_USER_STOPPED"
+                                        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "REASON_DEPENDENCY_DIED"
+                                        ApplicationExitInfo.REASON_OTHER -> "REASON_OTHER"
+                                        ApplicationExitInfo.REASON_FREEZER -> "REASON_FREEZER"
+                                        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "REASON_PACKAGE_STATE_CHANGE"
+                                        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "REASON_PACKAGE_UPDATED"
+                                        else -> "REASON_UNKNOWN_$reason"
+                                    }
+                                    val desc = (info.description ?: "").take(200)
+                                    result.success(mapOf(
+                                        "supported" to true,
+                                        "reasonCode" to reason,
+                                        "reasonName" to reasonName,
+                                        "description" to desc,
+                                        "timestampMs" to info.timestamp,
+                                        "isFatal" to isFatal
+                                    ))
+                                } else {
+                                    result.success(mapOf("supported" to true, "hasExit" to false, "isFatal" to false))
+                                }
+                            } else {
+                                result.success(mapOf("supported" to false, "isFatal" to false))
+                            }
+                        } catch (_: Throwable) {
+                            result.success(mapOf("supported" to false, "isFatal" to false))
+                        }
+                    }
                     "shareReportFile" -> {
                         try {
                             val title = call.argument<String>("title") ?: "Iky feedback report"
@@ -553,6 +604,7 @@ class MainActivity : FlutterFragmentActivity() {
                             val fileContent = call.argument<String>("fileContent") ?: ""
                             val mimeType = call.argument<String>("mimeType") ?: "text/plain"
                             val imagePath = call.argument<String>("imagePath")
+                            val recipientEmail = call.argument<String>("recipientEmail")?.trim()
 
                             val shareDir = File(cacheDir, "feedback_share").apply { mkdirs() }
                             val reportFile = File(shareDir, fileName)
@@ -597,8 +649,12 @@ class MainActivity : FlutterFragmentActivity() {
                                     putExtra(Intent.EXTRA_TEXT, body)
                                 }
                             }
+                            if (!recipientEmail.isNullOrEmpty()) {
+                                intent.putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail))
+                            }
                             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            val chooser = Intent.createChooser(intent, "Send Iky report")
+                            val chooserTitle = if (!recipientEmail.isNullOrEmpty()) "Send report via email" else "Send Iky report"
+                            val chooser = Intent.createChooser(intent, chooserTitle)
                             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             startActivity(chooser)
                             result.success(true)
