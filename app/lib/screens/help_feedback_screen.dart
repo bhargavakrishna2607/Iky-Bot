@@ -281,7 +281,10 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
   Widget build(BuildContext context) {
     final pal = IkyPalette.of(context);
     final svc = context.read<FeedbackService?>() ?? FeedbackService();
-    final hasDirect = svc.hasDirectEndpoint;
+    final secrets = context.read<SecretStoreService?>();
+    final hasDevDest = svc.hasDeveloperDestination;
+    final showDevMissingWarn =
+        (secrets?.hasCompiledKeyDefines ?? false) && !hasDevDest;
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -493,30 +496,65 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: _sending ? null : () => _submit(),
-                    icon: _sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            hasDirect
-                                ? Icons.send_rounded
-                                : Icons.share_outlined,
-                            size: 18,
+                if (showDevMissingWarn) ...[
+                  const SizedBox(height: 14),
+                  settingsCard(
+                    pal,
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          color: AppColors.statusPaused,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Dev build notice: no FEEDBACK_ENDPOINT or FEEDBACK_EMAIL is set in env.json.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
                           ),
-                    label: Text(
-                      hasDirect ? 'Send report' : 'Share report',
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                if (hasDirect) ...[
+                ],
+                const SizedBox(height: 18),
+                if (hasDevDest) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton.icon(
+                      onPressed: _sending ? null : () => _submit(),
+                      icon: _sending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              svc.hasDirectEndpoint
+                                  ? Icons.send_rounded
+                                  : Icons.email_outlined,
+                              size: 18,
+                            ),
+                      label: const Text('Send to developer'),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Center(
+                    child: Text(
+                      svc.destinationSummaryLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
@@ -525,14 +563,35 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
                           ? null
                           : () => _submit(preferShareSheet: true),
                       icon: const Icon(Icons.share_outlined, size: 17),
-                      label: const Text('Share via WhatsApp / Email instead'),
+                      label: const Text('Share another way'),
+                    ),
+                  ),
+                ] else ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _sending
+                          ? null
+                          : () => _submit(preferShareSheet: true),
+                      icon: _sending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.share_outlined, size: 18),
+                      label: const Text('Share another way'),
                     ),
                   ),
                 ],
                 const SizedBox(height: 8),
                 Center(
                   child: Text(
-                    'Nothing is ever sent without your tap.',
+                    hasDevDest
+                        ? 'Goes to the Iky developer. Nothing is sent without your tap.'
+                        : 'Nothing is sent without your tap.',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
                       color: pal.textTertiary,

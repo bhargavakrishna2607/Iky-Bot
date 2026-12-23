@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../utils/latency_tracker.dart';
 import '../utils/performance_tracker.dart';
@@ -430,33 +431,50 @@ class FeedbackService {
   static const MethodChannel _systemChannel = MethodChannel('iky/system');
   static const String _buildFeedbackEndpoint =
       String.fromEnvironment('FEEDBACK_ENDPOINT');
+  static const String _buildFeedbackEmail =
+      String.fromEnvironment('FEEDBACK_EMAIL');
   static const String _prefQueueKey = 'iky_feedback_offline_queue_v1';
   static const int maxDiagnosticsBytes = 16 * 1024;
   static const int maxQueueItems = 10;
 
   final http.Client? _httpClient;
   final String _endpointOverride;
+  final String _feedbackEmailOverride;
   final bool _skipPlatformInit;
   final Future<Map<String, dynamic>> Function()? _deviceEnvOverride;
   final Future<Map<String, String>> Function()? _permissionStatesOverride;
   final Future<bool> Function(Map<String, dynamic> args)? _shareOverride;
+  final Future<bool> Function(Uri uri)? _launchMailtoOverride;
 
   FeedbackService({
     http.Client? httpClient,
     String? endpointOverride,
+    String? feedbackEmailOverride,
     bool skipPlatformInit = false,
     Future<Map<String, dynamic>> Function()? deviceEnvOverride,
     Future<Map<String, String>> Function()? permissionStatesOverride,
     Future<bool> Function(Map<String, dynamic> args)? shareOverride,
+    Future<bool> Function(Uri uri)? launchMailtoOverride,
   })  : _httpClient = httpClient,
         _endpointOverride = endpointOverride ?? _buildFeedbackEndpoint,
+        _feedbackEmailOverride = feedbackEmailOverride ?? _buildFeedbackEmail,
         _skipPlatformInit = skipPlatformInit,
         _deviceEnvOverride = deviceEnvOverride,
         _permissionStatesOverride = permissionStatesOverride,
-        _shareOverride = shareOverride;
+        _shareOverride = shareOverride,
+        _launchMailtoOverride = launchMailtoOverride;
 
   String get endpointUrl => _endpointOverride.trim();
   bool get hasDirectEndpoint => endpointUrl.startsWith('https://');
+  String get feedbackEmail => _feedbackEmailOverride.trim();
+  bool get hasFeedbackEmail =>
+      feedbackEmail.isNotEmpty && feedbackEmail.contains('@');
+  bool get hasDeveloperDestination => hasDirectEndpoint || hasFeedbackEmail;
+  String get destinationSummaryLabel => hasDirectEndpoint
+      ? 'Direct upload to developer'
+      : (hasFeedbackEmail
+          ? 'Email draft to $feedbackEmail'
+          : 'Not configured');
 
   static String generateReferenceId() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -725,6 +743,7 @@ class FeedbackService {
   Future<bool> shareViaSheet({
     required Map<String, dynamic> reportEnvelope,
     PickedScreenshot? screenshot,
+    bool addressToDeveloper = false,
   }) async {
     final refId = (reportEnvelope['reference_id'] ?? 'IKY-0000').toString();
     final typeLabel = (reportEnvelope['type_label'] ?? 'Feedback').toString();
@@ -735,6 +754,7 @@ class FeedbackService {
       ..writeln(userMsg.isEmpty ? '(No extra message)' : userMsg)
       ..writeln()
       ..writeln('Attached: iky_report_$refId.json');
+    final useEmail = addressToDeveloper && hasFeedbackEmail;
 
     final args = <String, dynamic>{
       'title': 'Iky $typeLabel ($refId)',
@@ -742,18 +762,48 @@ class FeedbackService {
       'fileName': 'iky_report_$refId.json',
       'fileContent': prettyJson,
       'mimeType': 'application/json',
+      if (useEmail) 'recipientEmail': feedbackEmail,
       if (screenshot != null && screenshot.path.isNotEmpty)
         'imagePath': screenshot.path,
     };
 
-    if (_shareOverride != null) return _shareOverride!(args);
-    if (_skipPlatformInit || kIsWeb || !Platform.isAndroid) return false;
-    try {
-      final ok = await _systemChannel.invokeMethod<bool>('shareReportFile', args);
-      return ok ?? false;
-    } catch (_) {
-      return false;
+    bool shared = false;
+    if (_shareOverride != null) {
+      shared = await _shareOverride!(args);
+    } else if (!_skipPlatformInit && !kIsWeb && Platform.isAndroid) {
+      try {
+        shared =
+            await _systemChannel.invokeMethod<bool>('shareReportFile', args) ??
+                false;
+      } catch (_) {
+        shared = false;
+      }
     }
+    if (shared) return true;
+
+    // Fallback to mailto: URI when pre-addressed email share fails/is unavailable.
+    if (useEmail) {
+      final shortBody = summary.toString().trim();
+      final clippedBody =
+          shortBody.length > 900 ? shortBody.substring(0, 900) : shortBody;
+      final mailUri = Uri(
+        scheme: 'mailto',
+        path: feedbackEmail,
+        queryParameters: {
+          'subject': 'Iky $typeLabel ($refId)',
+          'body': clippedBody,
+        },
+      );
+      try {
+        if (_launchMailtoOverride != null) {
+          return await _launchMailtoOverride!(mailUri);
+        }
+        if (!_skipPlatformInit) {
+          return await launchUrl(mailUri, mode: LaunchMode.externalApplication);
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   Future<FeedbackSubmitResult> submitFeedback({
@@ -780,10 +830,11 @@ class FeedbackService {
       userNameToScrub: userNameToScrub,
     );
 
-    if (preferShareSheet || !hasDirectEndpoint) {
+    if (preferShareSheet) {
       final shared = await shareViaSheet(
         reportEnvelope: envelope,
         screenshot: screenshot,
+        addressToDeveloper: false,
       );
       return FeedbackSubmitResult(
         openedShareSheet: shared,
@@ -794,30 +845,83 @@ class FeedbackService {
       );
     }
 
-    // Attempt direct HTTPS POST to configured Cloudflare Worker
-    final postOk = await _postEnvelope(envelope, screenshot: screenshot);
-    if (postOk) {
-      DiagnosticLogService.instance.log('Feedback', 'Sent direct report $refId');
+    if (hasDirectEndpoint) {
+      // Attempt direct HTTPS POST to configured Cloudflare Worker
+      final postOk = await _postEnvelope(envelope, screenshot: screenshot);
+      if (postOk) {
+        DiagnosticLogService.instance
+            .log('Feedback', 'Sent direct report $refId');
+        return FeedbackSubmitResult(
+          sentDirectly: true,
+          referenceId: refId,
+          message: 'Thanks, your reference is $refId',
+        );
+      }
+
+      // Queue for retry when offline/error AND fall back automatically to email/share sheet
+      await _enqueueOffline(envelope, screenshotPath: screenshot?.path);
+      final shared = await shareViaSheet(
+        reportEnvelope: envelope,
+        screenshot: screenshot,
+        addressToDeveloper: hasFeedbackEmail,
+      );
       return FeedbackSubmitResult(
-        sentDirectly: true,
+        queuedOffline: true,
+        openedShareSheet: shared,
         referenceId: refId,
-        message: 'Thanks, your reference is $refId',
+        message: shared
+            ? "Couldn't send directly — queued for retry ($refId) and opened ${hasFeedbackEmail ? 'email draft' : 'share sheet'}."
+            : "Couldn't send directly — saved to retry when online ($refId).",
       );
     }
 
-    // Queue for retry when offline/error AND fall back automatically to share sheet
-    await _enqueueOffline(envelope, screenshotPath: screenshot?.path);
+    if (hasFeedbackEmail) {
+      final opened = await shareViaSheet(
+        reportEnvelope: envelope,
+        screenshot: screenshot,
+        addressToDeveloper: true,
+      );
+      return FeedbackSubmitResult(
+        openedShareSheet: opened,
+        referenceId: refId,
+        message: opened
+            ? 'Opening email draft to developer ($refId)'
+            : 'Report ready ($refId) — email app unavailable here.',
+      );
+    }
+
     final shared = await shareViaSheet(
       reportEnvelope: envelope,
       screenshot: screenshot,
+      addressToDeveloper: false,
     );
     return FeedbackSubmitResult(
-      queuedOffline: true,
       openedShareSheet: shared,
       referenceId: refId,
       message: shared
-          ? "Couldn't send directly — queued for retry ($refId) and opened share sheet."
-          : "Couldn't send directly — saved to retry when online ($refId).",
+          ? 'Opening share sheet ($refId)'
+          : 'Report ready ($refId) — share sheet unavailable here.',
+    );
+  }
+
+  /// Sends a minimal diagnostic test report (for the hidden 7-tap Diagnostics sheet).
+  Future<FeedbackSubmitResult> sendTestReport({
+    AppUpdaterService? updater,
+    SecretStoreService? secrets,
+    bool emailConnected = false,
+    bool wakeWordOn = false,
+  }) async {
+    final diag = await buildDiagnosticsPayload(
+      updater: updater,
+      secrets: secrets,
+      emailConnected: emailConnected,
+      wakeWordOn: wakeWordOn,
+    );
+    return submitFeedback(
+      type: FeedbackType.other,
+      message: 'Test report from Diagnostics',
+      includeDiagnostics: true,
+      diagnostics: diag,
     );
   }
 

@@ -39,6 +39,33 @@ Add the Worker URL (it is **not** a secret; leave it empty for share-sheet-only 
 ```
 Rebuild the app with `--dart-define-from-file=env.json`.
 
+## Option A: Pre-addressed Email Draft (`FEEDBACK_EMAIL`)
+
+If you do not want to deploy a Cloudflare Worker yet, set a non-secret recipient email address in `app/env.json`:
+
+```json
+{
+  "FEEDBACK_EMAIL": "you@example.com"
+}
+```
+
+When configured, **Help & feedback** shows **"Send to developer"** and opens an email draft pre-addressed to that email with the sanitized JSON report (and optional screenshot) attached. Users can always tap **"Share another way"** to pick WhatsApp, Telegram, or another app.
+
+## Option B: One-Command Worker Deploy (`FEEDBACK_ENDPOINT`)
+
+After running `wrangler login` and setting `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` secrets:
+
+```powershell
+.\scripts\deploy_feedback_worker.ps1
+```
+
+## End-to-End Verification Checklist
+
+1. Build with `FEEDBACK_ENDPOINT` and/or `FEEDBACK_EMAIL` set in `app/env.json`.
+2. Open **Settings → Updates & About**, tap the version number **7 times** to open Diagnostics.
+3. Tap **"Send test report"** and verify it lands in your Telegram chat (for `FEEDBACK_ENDPOINT`) or opens a pre-addressed email draft (for `FEEDBACK_EMAIL`).
+4. Confirm zero API keys, personal emails, phone numbers, or task/chat text appear in the report preview.
+
 ## 6. Test with `curl`
 ```bash
 curl -X POST "https://iky-feedback-worker.<your-subdomain>.workers.dev" \

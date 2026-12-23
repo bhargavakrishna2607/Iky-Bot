@@ -30,7 +30,8 @@ $keys = @(
     "GMAIL_APP_PASSWORD",
     "CALENDAR_ICAL_URL",
     "GOOGLE_WEB_CLIENT_ID",
-    "FEEDBACK_ENDPOINT"
+    "FEEDBACK_ENDPOINT",
+    "FEEDBACK_EMAIL"
 )
 
 $map = @{}
