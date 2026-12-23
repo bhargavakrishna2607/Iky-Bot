@@ -233,6 +233,10 @@ Rules:
         _discoveryAttempted = true;
         await _secrets.saveGeminiApiKey(cleanKey);
         await _secrets.saveDiscoveredGeminiModel(picked);
+        await _secrets.recordGeminiKeyHealth(
+          ok: true,
+          result: 'Verified ($picked)',
+        );
         DiagnosticLogService.instance.log(
           'Chat',
           'Gemini key verified; selected model: $picked',
@@ -251,13 +255,26 @@ Rules:
         'Chat',
         'Gemini verify failed with status ${resp.statusCode}',
       );
+      final parsedErr = parseGeminiErrorDetails(resp.statusCode, resp.body);
+      await _secrets.recordGeminiKeyHealth(
+        ok: false,
+        result: parsedErr.shortReason,
+      );
       if (resp.statusCode == 429) {
         return const ApiKeyVerifyResult(
           ok: false,
           kind: 'quota',
           statusCode: 429,
           message:
-              'This key hit a quota or rate limit. Free keys have daily limits and reset automatically — wait a bit or try another key.',
+              'Your Gemini free limit is used up for now. It resets daily.',
+        );
+      }
+      if (parsedErr.isAndroidBlocked) {
+        return ApiKeyVerifyResult(
+          ok: false,
+          kind: 'permission',
+          statusCode: resp.statusCode,
+          message: parsedErr.userMessage,
         );
       }
       if (resp.statusCode == 403 ||
@@ -268,8 +285,7 @@ Rules:
           ok: false,
           kind: 'permission',
           statusCode: resp.statusCode,
-          message:
-              'This key does not have permission yet, or Gemini is not supported in your region.',
+          message: parsedErr.userMessage,
         );
       }
       if (resp.statusCode == 400 ||
@@ -280,8 +296,7 @@ Rules:
           ok: false,
           kind: 'invalid',
           statusCode: resp.statusCode,
-          message:
-              'That key did not work. Double-check you copied the whole key from Google AI Studio.',
+          message: parsedErr.userMessage,
         );
       }
       return ApiKeyVerifyResult(
@@ -2161,8 +2176,24 @@ Rules:
       return;
     }
 
-    // 1. Instant local intents (zero LLM call, <15ms!)
-    final instant = await _tryInstantLocalIntent(userMessage, history: history);
+    // 1. Instant local intents (zero LLM call, <15ms!) — always works even
+    // when Gemini key is invalid/missing or the device is offline.
+    AgentResponse? instant;
+    try {
+      instant = await _tryInstantLocalIntent(userMessage, history: history);
+    } catch (localErr) {
+      DiagnosticLogService.instance.log(
+        'Chat',
+        'Local shortcut error: ${localErr.runtimeType}: $localErr',
+      );
+      yield AgentStreamEvent.done(AgentResponse(
+        reply:
+            "I couldn't read your local saved items right now.\n\nDetails: `${localErr.runtimeType}`",
+        isIncomplete: true,
+        incompleteReason: 'Local error',
+      ));
+      return;
+    }
     if (cancelToken?.isCancelled == true) {
       trace?.cancelled = true;
       return;
@@ -2179,6 +2210,20 @@ Rules:
         firstTokenMs: lastFirstTokenMs,
         actionType: instant.actionType,
         actionLabel: instant.actionLabel,
+      ));
+      return;
+    }
+
+    // Do not fire repeated LLM requests when the saved key is already known rejected.
+    if (!_secrets.hasProxy && _secrets.isGeminiKeyKnownRejected) {
+      final lastReason = _secrets.geminiKeyLastVerifyResult ?? 'Key rejected';
+      yield AgentStreamEvent.done(AgentResponse(
+        reply:
+            "Your Gemini key isn't accepted right now — local shortcuts (tasks, time, lock screen) still work.\n\nDetails: `$lastReason`",
+        isIncomplete: true,
+        incompleteReason: 'Key rejected',
+        actionType: 'open_ai_setup',
+        actionLabel: 'Fix AI Key',
       ));
       return;
     }
@@ -2782,12 +2827,23 @@ Rules:
       return;
     }
 
-    if (finalError?.kind == 'http_401' || finalError?.kind == 'http_403') {
-      final name = _safeUserName();
-      final who = name.isNotEmpty ? ', $name' : '';
+    if (finalError?.kind == 'http_401' ||
+        finalError?.kind == 'http_403' ||
+        (finalError?.kind == 'http_400' &&
+            (finalError?.detail ?? '').toLowerCase().contains('key'))) {
+      final detailRaw = finalError?.detail ?? '';
+      final parsed = parseGeminiErrorDetails(
+        finalError?.code ?? 403,
+        detailRaw,
+      );
+      await _secrets.recordGeminiKeyHealth(
+        ok: false,
+        result: parsed.shortReason,
+      );
       yield AgentStreamEvent.done(AgentResponse(
-        reply:
-            "Your Google Gemini key is invalid or doesn't have permission right now$who. Update it to keep chatting.",
+        reply: parsed.userMessage,
+        isIncomplete: true,
+        incompleteReason: 'Key error',
         actionType: 'open_ai_setup',
         actionLabel: 'Fix AI Key',
       ));
@@ -2796,7 +2852,91 @@ Rules:
 
     yield AgentStreamEvent.done(AgentResponse(
       reply: _friendlyErrorMessage(finalError, userName: _safeUserName()),
+      isIncomplete: finalError != null,
+      incompleteReason: finalError?.kind == 'timeout' ? 'Timed out' : 'Failed',
     ));
+  }
+
+  /// Parses raw Gemini HTTP status + JSON body into specific plain-language
+  /// guidance (detecting `API_KEY_INVALID`, `API_KEY_ANDROID_APP_BLOCKED`,
+  /// `PERMISSION_DENIED`, quota limits, and Android-app restrictions).
+  static ({
+    String userMessage,
+    String shortReason,
+    bool isAndroidBlocked,
+    bool isKeyError,
+  }) parseGeminiErrorDetails(int statusCode, String body) {
+    final low = body.toLowerCase();
+    final isAndroidBlocked = low.contains('api_key_android_app_blocked') ||
+        low.contains('android_app_blocked') ||
+        low.contains('requests from this android client application');
+    final isKeyInvalid = low.contains('api_key_invalid') ||
+        low.contains('api key not valid') ||
+        statusCode == 401;
+    final isPermDenied = low.contains('permission_denied') || statusCode == 403;
+
+    if (isAndroidBlocked) {
+      return (
+        userMessage:
+            "Your Gemini key isn't accepted because it has Android app restrictions in Google Cloud. "
+            "Open Google Cloud Console → APIs & Services → Credentials → your key → set Application restrictions to None (or add package `$androidPackageName`), then tap Test key.\n\n"
+            'Details: `HTTP $statusCode (API_KEY_ANDROID_APP_BLOCKED)`',
+        shortReason: 'HTTP $statusCode (Android app restricted)',
+        isAndroidBlocked: true,
+        isKeyError: true,
+      );
+    }
+    if (isKeyInvalid) {
+      return (
+        userMessage:
+            "Your Gemini key isn't accepted. Double-check you copied the full key from Google AI Studio and tap Fix AI Key.\n\n"
+            'Details: `HTTP $statusCode (API_KEY_INVALID)`',
+        shortReason: 'HTTP $statusCode (API_KEY_INVALID)',
+        isAndroidBlocked: false,
+        isKeyError: true,
+      );
+    }
+    if (isPermDenied) {
+      return (
+        userMessage:
+            "Your Gemini key isn't accepted (permission denied or Gemini isn't available in your region/project).\n\n"
+            'Details: `HTTP $statusCode (PERMISSION_DENIED)`',
+        shortReason: 'HTTP $statusCode (PERMISSION_DENIED)',
+        isAndroidBlocked: false,
+        isKeyError: true,
+      );
+    }
+    if (statusCode == 429) {
+      return (
+        userMessage:
+            'Your Gemini free limit is used up for now. It resets daily. Tap for options.\n\n'
+            'Details: `HTTP 429 (RATE_LIMIT)`',
+        shortReason: 'HTTP 429 (daily limit)',
+        isAndroidBlocked: false,
+        isKeyError: false,
+      );
+    }
+    return (
+      userMessage:
+          "Your Gemini key isn't accepted right now. Tap Fix AI Key to verify or replace it.\n\n"
+          'Details: `HTTP $statusCode`',
+      shortReason: 'HTTP $statusCode (not accepted)',
+      isAndroidBlocked: false,
+      isKeyError: statusCode == 400 || statusCode == 401 || statusCode == 403,
+    );
+  }
+
+  /// Tests the currently saved Gemini key without changing it.
+  Future<ApiKeyVerifyResult> testSavedGeminiKey() async {
+    final key = await _secrets.readSecret(SecretKeyType.geminiApiKey);
+    if (key.trim().isEmpty) {
+      return const ApiKeyVerifyResult(
+        ok: false,
+        kind: 'empty',
+        message: 'No Gemini key saved yet.',
+      );
+    }
+    return verifyAndSaveApiKey(key);
   }
 
   static String _friendlyErrorMessage(
@@ -2809,25 +2949,25 @@ Rules:
     }
     switch (err.kind) {
       case 'no_internet':
-        return "You're offline right now$who — check Wi-Fi or mobile data. Your saved tasks and alarms still run locally.";
+        return "You're offline right now$who — check Wi-Fi or mobile data. Your saved tasks and alarms still run locally.\n\nDetails: `OFFLINE`";
       case 'timeout':
-        return "That took too long to come through. Give it another try in a moment.";
+        return "Google took too long to respond. Give it another try in a moment.\n\nDetails: `TIMEOUT`";
       case 'http_400':
-        return "I couldn't handle that phrasing right now. Try asking a slightly different way.";
+        return "Your request or Gemini key wasn't accepted.\n\nDetails: `${err.detail ?? 'HTTP 400'}`";
       case 'http_401':
       case 'http_403':
-        return "Assistant access isn't authorized right now. Try again in a moment.";
+        return "Your Gemini key isn't accepted right now.\n\nDetails: `${err.detail ?? 'HTTP ${err.code ?? 403}'}`";
       case 'http_404':
-        return "Assistant service is refreshing. Restart Iky or try again shortly.";
+        return "Selected Gemini model isn't available right now. Open Connections and tap Test key.\n\nDetails: `HTTP 404`";
       case 'http_429':
-        return 'Your Gemini free limit is used up for now. It resets daily. Tap for options.';
+        return "Your Gemini free limit is used up for now. It resets daily. Tap for options.\n\nDetails: `HTTP 429`";
       case 'http_500':
       case 'http_502':
       case 'http_503':
       case 'http_504':
-        return "The assistant service is temporarily busy. Try again shortly.";
+        return "Google Gemini is temporarily busy. Try again shortly.\n\nDetails: `HTTP ${err.code ?? 503}`";
       default:
-        return "Connection hit a snag right now. Try again in a moment.";
+        return "Couldn't reach Gemini right now. Try again in a moment.\n\nDetails: `${err.detail ?? err.kind}`";
     }
   }
 
@@ -3269,7 +3409,11 @@ Rules:
             usage: null,
             malformedSse: false,
             sseChunkCount: null,
-            error: (kind: 'http_$code', code: code, detail: 'HTTP $code'),
+            error: (
+              kind: 'http_$code',
+              code: code,
+              detail: errSnippet.isNotEmpty ? 'HTTP $code: $errSnippet' : 'HTTP $code',
+            ),
           );
           return;
         } on TimeoutException {

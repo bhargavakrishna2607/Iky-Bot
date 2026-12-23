@@ -1814,6 +1814,7 @@ class LocalDbService {
   }
 
   Future<String> ensureConversation(String? conversationId, {String title = 'New Chat'}) async {
+    await initializeAndSeed();
     if (conversationId != null && conversationId.isNotEmpty) {
       if (inMemoryOnly) {
         if (_memConversations.any((c) => c['id'] == conversationId)) {

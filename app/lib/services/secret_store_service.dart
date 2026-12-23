@@ -69,6 +69,9 @@ class SecretStoreService extends ChangeNotifier {
   static const String kGoogleEmail = 'iky_secret_google_email';
   static const String kGoogleAccessToken = 'iky_secret_google_access_token';
   static const String kDiscoveredGeminiModel = 'iky_discovered_gemini_model';
+  static const String kGeminiKeyHealthAt = 'iky_gemini_key_health_at_ms';
+  static const String kGeminiKeyHealthMsg = 'iky_gemini_key_health_msg';
+  static const String kGeminiKeyRejected = 'iky_gemini_key_rejected';
   static const String kDbEncryptionKey = 'iky_secret_db_key_v1';
   static const String _prefGoogleEmailBackup = 'iky_connected_google_email';
   static const String _prefAppPasswordEmailBackup = 'iky_connected_app_email';
@@ -329,6 +332,54 @@ class SecretStoreService extends ChangeNotifier {
   String get maskedGeminiKey => maskKey(effectiveGeminiKey);
   String get maskedElevenLabsKey => maskKey(effectiveElevenKey);
 
+  int? _geminiHealthAtMs;
+  String? _geminiHealthMsg;
+  bool _geminiKeyRejected = false;
+
+  DateTime? get geminiKeyLastVerifiedAt =>
+      _geminiHealthAtMs != null && _geminiHealthAtMs! > 0
+          ? DateTime.fromMillisecondsSinceEpoch(_geminiHealthAtMs!)
+          : null;
+  String? get geminiKeyLastVerifyResult => _geminiHealthMsg;
+  bool get isGeminiKeyKnownRejected => _geminiKeyRejected;
+
+  Future<void> recordGeminiKeyHealth({
+    required bool ok,
+    required String result,
+  }) async {
+    _geminiHealthAtMs = DateTime.now().millisecondsSinceEpoch;
+    _geminiHealthMsg = result;
+    _geminiKeyRejected = !ok &&
+        (result.toLowerCase().contains('not accepted') ||
+            result.toLowerCase().contains('invalid') ||
+            result.toLowerCase().contains('permission') ||
+            result.toLowerCase().contains('restricted'));
+    notifyListeners();
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(kGeminiKeyHealthAt, _geminiHealthAtMs!);
+        await prefs.setString(kGeminiKeyHealthMsg, _geminiHealthMsg!);
+        await prefs.setBool(kGeminiKeyRejected, _geminiKeyRejected);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> clearGeminiKeyHealth() async {
+    _geminiHealthAtMs = null;
+    _geminiHealthMsg = null;
+    _geminiKeyRejected = false;
+    notifyListeners();
+    if (!_skipPlatformInit) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(kGeminiKeyHealthAt);
+        await prefs.remove(kGeminiKeyHealthMsg);
+        await prefs.remove(kGeminiKeyRejected);
+      } catch (_) {}
+    }
+  }
+
   String get googleEmail => _getSecure(kGoogleEmail, '');
   String get googleAccessToken => _getSecure(kGoogleAccessToken, '');
 
@@ -447,6 +498,9 @@ class SecretStoreService extends ChangeNotifier {
           _cache[kGmailAddress] = backupAppEmail.trim();
         }
       }
+      _geminiHealthAtMs = prefs.getInt(kGeminiKeyHealthAt);
+      _geminiHealthMsg = prefs.getString(kGeminiKeyHealthMsg);
+      _geminiKeyRejected = prefs.getBool(kGeminiKeyRejected) ?? false;
     } catch (_) {}
     StartupTrace.instance.mark(
       'secure_storage_read_all',
@@ -601,6 +655,7 @@ class SecretStoreService extends ChangeNotifier {
   Future<void> saveGeminiApiKey(String key) async {
     final clean = cleanSecretInput(key);
     await _writeKey(kGeminiApiKey, clean);
+    await clearGeminiKeyHealth();
     notifyListeners();
   }
 
@@ -608,6 +663,7 @@ class SecretStoreService extends ChangeNotifier {
     _testGeminiOverride = null;
     await _writeKey(kGeminiApiKey, '');
     await _writeKey(kDiscoveredGeminiModel, '');
+    await clearGeminiKeyHealth();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_prefDevImportedGemini, true);

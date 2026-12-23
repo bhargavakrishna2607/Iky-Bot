@@ -682,12 +682,19 @@ class ChatProvider extends ChangeNotifier {
     final shouldSpeak = _voiceService.readUpdatesAloud || isVoice;
 
     try {
-      final convId = await _db.ensureConversation(_conversationId);
-      if (cancelToken.isCancelled || turnId != _activeTurnId) return;
-      _activeConvId = convId;
-      if (_conversationId != convId) {
-        _conversationId = convId;
-        await _persistActiveId(convId);
+      String? convId;
+      try {
+        convId = await _db.ensureConversation(_conversationId);
+        if (cancelToken.isCancelled || turnId != _activeTurnId) return;
+        _activeConvId = convId;
+        if (_conversationId != convId) {
+          _conversationId = convId;
+          await _persistActiveId(convId);
+        }
+      } catch (dbErr) {
+        final safeDbErr = SafeLogger.redact('${dbErr.runtimeType}: $dbErr');
+        DiagnosticLogService.instance
+            .log('Chat', 'ensureConversation failed (continuing turn): $safeDbErr');
       }
 
       final priorHistory = _messages
@@ -699,9 +706,17 @@ class ChatProvider extends ChangeNotifier {
               !m.isStreaming)
           .toList();
 
-      await _db.addMessage(conversationId: convId, message: userMsg);
-      _openedExplicitConversation = false;
-      onConversationActivity?.call(convId);
+      if (convId != null) {
+        try {
+          await _db.addMessage(conversationId: convId, message: userMsg);
+          _openedExplicitConversation = false;
+          onConversationActivity?.call(convId);
+        } catch (dbErr) {
+          final safeDbErr = SafeLogger.redact('${dbErr.runtimeType}: $dbErr');
+          DiagnosticLogService.instance
+              .log('Chat', 'addMessage(user) failed (continuing turn): $safeDbErr');
+        }
+      }
       if (cancelToken.isCancelled || turnId != _activeTurnId) return;
 
       AgentResponse? finalResponse;
@@ -814,10 +829,19 @@ class ChatProvider extends ChangeNotifier {
         _messages[botIndex] = botMsg;
       }
 
-      await _db.addMessage(conversationId: convId, message: botMsg);
+      if (convId != null) {
+        try {
+          await _db.addMessage(conversationId: convId, message: botMsg);
+        } catch (dbErr) {
+          DiagnosticLogService.instance.log(
+            'Chat',
+            'addMessage(bot) failed: ${SafeLogger.redact('${dbErr.runtimeType}: $dbErr')}',
+          );
+        }
+      }
 
       final userTurns = _messages.where((m) => m.isUser).length;
-      if (userTurns > 0 && userTurns % 6 == 0) {
+      if (convId != null && userTurns > 0 && userTurns % 6 == 0) {
         unawaited(_extractFromMessages(convId, List<ChatMessage>.from(_messages)));
       }
 
@@ -847,11 +871,11 @@ class ChatProvider extends ChangeNotifier {
       final safeErr = SafeLogger.redact('${e.runtimeType}: $e');
       DiagnosticLogService.instance.log('Chat', 'sendMessage failed: $safeErr');
       SafeLogger.warn('Chat', 'sendMessage exception: $safeErr\n$st');
-      final n = _safeName();
-      final who = n.isNotEmpty ? ', $n' : '';
+      final shortErr = safeErr.length > 120 ? safeErr.substring(0, 120) : safeErr;
       final errMsg = ChatMessage(
         id: botId,
-        text: 'Something went wrong — please try again in a moment$who.',
+        text:
+            "I hit an error answering that.\n\nDetails: `$shortErr`",
         isUser: false,
         timestamp: DateTime.now(),
         isIncomplete: true,

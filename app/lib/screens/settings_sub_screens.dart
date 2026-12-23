@@ -16,6 +16,7 @@ import '../services/calendar_service.dart';
 import '../services/device_action_service.dart';
 import '../services/diagnostic_log_service.dart';
 import '../services/feedback_service.dart';
+import '../services/gemini_agent_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/secret_store_service.dart';
@@ -1243,8 +1244,26 @@ class ConnectionsSettingsScreen extends StatefulWidget {
 class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
     with WidgetsBindingObserver {
   bool _calendarBusy = false;
+  bool _testingKey = false;
   bool _speedChecking = false;
   SpeedCheckReport? _speedReport;
+
+  Future<void> _testSavedAiKey(BuildContext context, SecretStoreService? secrets) async {
+    if (_testingKey || secrets == null) return;
+    setState(() => _testingKey = true);
+    final agent = context.read<GeminiAgentService?>();
+    final res = agent != null
+        ? await agent.testSavedGeminiKey()
+        : const ApiKeyVerifyResult(ok: false, message: 'Assistant unavailable.');
+    if (!context.mounted) return;
+    setState(() => _testingKey = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.message),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
 
   Future<void> _runSpeedCheck(SecretStoreService? secrets) async {
     if (_speedChecking || secrets == null) return;
@@ -2024,12 +2043,19 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                         pal: pal,
                         icon: Icons.auto_awesome_outlined,
                         title: 'AI (Gemini)',
-                        connected: secrets?.hasGemini ?? false,
+                        connected: (secrets?.hasGemini ?? false) &&
+                            !(secrets?.isGeminiKeyKnownRejected ?? false),
                         statusText: (secrets?.hasGemini ?? false)
-                            ? 'Connected'
+                            ? ((secrets?.isGeminiKeyKnownRejected ?? false)
+                                ? 'Key rejected — tap Test key or Change key'
+                                : (secrets?.geminiKeyLastVerifyResult != null
+                                    ? 'Connected · ${secrets!.geminiKeyLastVerifyResult}'
+                                    : 'Connected'))
                             : 'Not connected',
                         maskedValue: (secrets?.hasGemini ?? false)
-                            ? secrets!.maskedGeminiKey
+                            ? (secrets?.geminiKeyLastVerifiedAt != null
+                                ? '${secrets!.maskedGeminiKey} · Checked ${TimeFormatter.formatDateTimeTime(secrets.geminiKeyLastVerifiedAt!)}'
+                                : secrets!.maskedGeminiKey)
                             : 'Required for chat and task help',
                         actions: [
                           OutlinedButton(
@@ -2040,6 +2066,13 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                                   : 'Add key',
                             ),
                           ),
+                          if (secrets?.hasGemini ?? false)
+                            OutlinedButton(
+                              onPressed: _testingKey
+                                  ? null
+                                  : () => _testSavedAiKey(context, secrets),
+                              child: Text(_testingKey ? 'Testing...' : 'Test key'),
+                            ),
                         ],
                         overflowItems: (secrets?.hasGemini ?? false)
                             ? const [
