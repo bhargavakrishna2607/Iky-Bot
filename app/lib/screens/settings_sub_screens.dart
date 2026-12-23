@@ -529,6 +529,27 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                               ),
                             ),
                           ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final fb = c.read<FeedbackService?>() ??
+                                  FeedbackService();
+                              final upd = c.read<AppUpdaterService?>();
+                              final sec = c.read<SecretStoreService?>();
+                              final set = c.read<SettingsProvider?>();
+                              final res = await fb.sendTestReport(
+                                updater: upd,
+                                secrets: sec,
+                                emailConnected: set?.emailConnected ?? false,
+                              );
+                              if (!c.mounted) return;
+                              ScaffoldMessenger.of(c).showSnackBar(
+                                SnackBar(content: Text(res.message)),
+                              );
+                            },
+                            icon: const Icon(Icons.bug_report_outlined, size: 17),
+                            label: const Text('Send test report'),
+                          ),
                         ],
                       );
                     },
@@ -3497,6 +3518,13 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                 : 'Current version: v${updater.currentVersion} (${updater.buildNumber})',
             style: TextStyle(fontSize: 13.5, color: pal.textSecondary),
           ),
+          if (updater.lastCheckedAt != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Last checked: ${TimeFormatter.formatDateTimeTime(updater.lastCheckedAt!)}',
+              style: TextStyle(fontSize: 12, color: pal.textTertiary),
+            ),
+          ],
 
           if (hasUpdate &&
               release != null &&

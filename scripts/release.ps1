@@ -181,6 +181,16 @@ function Test-PublicApkClean {
     $apkFile = Split-Path -Leaf $ApkPath
     $hits = New-Object System.Collections.Generic.List[string]
     $placeholders = @("you@gmail.com", "your.email@gmail.com", "example@gmail.com")
+    $allowedFeedbackEmail = ""
+    $appEnvPath = Join-Path $AppDir "env.json"
+    if (Test-Path $appEnvPath) {
+        try {
+            $envObj = Get-Content -Path $appEnvPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (-not [string]::IsNullOrWhiteSpace($envObj.FEEDBACK_EMAIL)) {
+                $allowedFeedbackEmail = $envObj.FEEDBACK_EMAIL.Trim().ToLowerInvariant()
+            }
+        } catch {}
+    }
     $rxAiza = [regex]'AIza[0-9A-Za-z_-]{30,}'
     $rxAq = [regex]'AQ\.[0-9A-Za-z_-]{30,}'
     $rxSk = [regex]'sk_[0-9A-Za-z]{24,}'
@@ -210,11 +220,15 @@ function Test-PublicApkClean {
             if ($rxGh.IsMatch($text)) { $hits.Add("$($entry.FullName): GitHub token pattern") }
             if ($rxPriv.IsMatch($text)) { $hits.Add("$($entry.FullName): PEM private key header") }
             foreach ($m in $rxGmail.Matches($text)) {
-                if ($placeholders -notcontains $m.Value.ToLowerInvariant()) {
+                $valLower = $m.Value.ToLowerInvariant()
+                if (($placeholders -notcontains $valLower) -and ($valLower -ne $allowedFeedbackEmail)) {
                     $hits.Add("$($entry.FullName): non-placeholder gmail address")
                 }
             }
             $scrubbed = ($text -replace '(?i)com[./][a-z0-9_]+[./]iky', '') -replace '(?i)bhargavakrishna2607/Iky-Bot', ''
+            if ($allowedFeedbackEmail -ne "") {
+                $scrubbed = $scrubbed -replace [regex]::Escape($allowedFeedbackEmail), ''
+            }
             if ($null -ne $rxName -and $rxName.IsMatch($scrubbed)) {
                 $hits.Add("$($entry.FullName): local username pattern outside package id")
             }
@@ -268,6 +282,9 @@ $LatestObj = [ordered]@{
 }
 $LatestJsonContent = $LatestObj | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText($LatestJsonOut, $LatestJsonContent + "`n", (New-Object System.Text.UTF8Encoding($false)))
+if (-not (Test-Path $LatestJsonOut) -or ((Get-Item $LatestJsonOut).Length -lt 20)) {
+    throw "latest.json verification failed: file missing or empty at $LatestJsonOut"
+}
 
 $Arm64Mb = [Math]::Round(((Get-Item $Arm64Out).Length) / 1MB, 2)
 $Armv7Mb = [Math]::Round(((Get-Item $Armv7Out).Length) / 1MB, 2)

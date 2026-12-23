@@ -128,6 +128,7 @@ class AppUpdaterService extends ChangeNotifier {
   static const String _prefCacheJson = 'iky_updater_cached_json';
   static const String _prefCacheStatus = 'iky_updater_cached_status';
   static const String _prefCacheAtMs = 'iky_updater_cached_at_ms';
+  static const String _prefLastCheckedAtMs = 'iky_updater_last_checked_at_ms';
   static const String _prefAutoCheckedAtMs = 'iky_updater_auto_checked_at_ms';
   static const String _prefDismissedVersion = 'iky_updater_dismissed_version';
   static const String _prefSkippedVersion = 'iky_updater_skipped_version';
@@ -233,10 +234,14 @@ class AppUpdaterService extends ChangeNotifier {
   String _lastCheckSource = 'none';
   int? _lastCheckStatusCode;
   int? _lastCheckDurationMs;
+  int? _lastCheckedAtMs;
   final List<String> _lastCheckDetails = [];
   String get lastCheckSource => _lastCheckSource;
   int? get lastCheckStatusCode => _lastCheckStatusCode;
   int? get lastCheckDurationMs => _lastCheckDurationMs;
+  DateTime? get lastCheckedAt => _lastCheckedAtMs != null && _lastCheckedAtMs! > 0
+      ? DateTime.fromMillisecondsSinceEpoch(_lastCheckedAtMs!)
+      : null;
   String get lastCheckDetailsText => _lastCheckDetails.isEmpty
       ? 'No update check recorded yet.'
       : _lastCheckDetails.join('\n');
@@ -352,6 +357,12 @@ class AppUpdaterService extends ChangeNotifier {
 
         final cachedJson = prefs.getString(_prefCacheJson);
         final cachedAtMs = prefs.getInt(_prefCacheAtMs) ?? 0;
+        final lastCheckedMs = prefs.getInt(_prefLastCheckedAtMs);
+        if (lastCheckedMs != null && lastCheckedMs > 0) {
+          _lastCheckedAtMs = lastCheckedMs;
+        } else if (cachedAtMs > 0) {
+          _lastCheckedAtMs = cachedAtMs;
+        }
         final cachedStatus = prefs.getInt(_prefCacheStatus);
         final age = _now()
             .difference(DateTime.fromMillisecondsSinceEpoch(cachedAtMs));
@@ -699,6 +710,46 @@ class AppUpdaterService extends ChangeNotifier {
     _applyReleaseInfo(info, rawBody: (decoded['body'] ?? '').toString());
   }
 
+  void _applyTagOnlyFallback(String discoveredTag) {
+    final parsed = parseVersionAndBuild(discoveredTag);
+    final ver = parsed.version;
+    final assets = ver.isNotEmpty
+        ? <ReleaseAsset>[
+            ReleaseAsset(
+              name: 'IkyBot-$ver-arm64-v8a.apk',
+              downloadUrl: releaseAssetDownloadUrl(
+                discoveredTag,
+                'IkyBot-$ver-arm64-v8a.apk',
+              ),
+            ),
+            ReleaseAsset(
+              name: 'IkyBot-$ver-armeabi-v7a.apk',
+              downloadUrl: releaseAssetDownloadUrl(
+                discoveredTag,
+                'IkyBot-$ver-armeabi-v7a.apk',
+              ),
+            ),
+            ReleaseAsset(
+              name: 'SHA256SUMS.txt',
+              downloadUrl: releaseAssetDownloadUrl(
+                discoveredTag,
+                'SHA256SUMS.txt',
+              ),
+            ),
+          ]
+        : const <ReleaseAsset>[];
+    final fallbackInfo = ReleaseInfo(
+      tagName: discoveredTag,
+      version: ver,
+      buildNumber: parsed.buildNumber,
+      releaseNotes: '',
+      htmlUrl: 'https://github.com/$githubRepo/releases/tag/$discoveredTag',
+      assets: assets,
+    );
+    _applyReleaseInfo(fallbackInfo);
+    _lastCheckSource = 'head_redirect_only';
+  }
+
   /// Checks for updates without hitting the GitHub REST API rate limit by default:
   /// (a) HEAD `/releases/latest` (no redirect follow) to read Location tag;
   /// (b) GET `/releases/latest/download/latest.json`;
@@ -868,69 +919,66 @@ class AppUpdaterService extends ChangeNotifier {
 
       // (c) Fallback to GitHub REST API if latest.json is missing or apiUrlOverride set
       if (!resolved) {
-        final apiSw = Stopwatch()..start();
-        final resp = await _getFollowingRedirects(
-          client,
-          Uri.parse(_apiUrlOverride ?? latestReleaseApiUrl),
-          headers: {
-            'Accept': 'application/vnd.github+json',
-            ...uaHeaders,
-          },
-          timeout: const Duration(seconds: 10),
-        );
-        apiSw.stop();
-        final rem = resp.headers['x-ratelimit-remaining'] ?? '';
-        final etag = resp.headers['etag'] ?? '';
-        _lastCheckSource = 'github_api';
-        _lastCheckStatusCode = resp.statusCode;
-        _lastCheckDetails.add(
-          'GET api/releases/latest -> HTTP ${resp.statusCode} (${apiSw.elapsedMilliseconds}ms)'
-          '${rem.isNotEmpty ? ' rate_rem=$rem' : ''}'
-          '${etag.isNotEmpty ? ' etag=$etag' : ''}',
-        );
+        try {
+          final apiSw = Stopwatch()..start();
+          final resp = await _getFollowingRedirects(
+            client,
+            Uri.parse(_apiUrlOverride ?? latestReleaseApiUrl),
+            headers: {
+              'Accept': 'application/vnd.github+json',
+              ...uaHeaders,
+            },
+            timeout: const Duration(seconds: 10),
+          );
+          apiSw.stop();
+          final rem = resp.headers['x-ratelimit-remaining'] ?? '';
+          final etag = resp.headers['etag'] ?? '';
+          _lastCheckSource = 'github_api';
+          _lastCheckStatusCode = resp.statusCode;
+          _lastCheckDetails.add(
+            'GET api/releases/latest -> HTTP ${resp.statusCode} (${apiSw.elapsedMilliseconds}ms)'
+            '${rem.isNotEmpty ? ' rate_rem=$rem' : ''}'
+            '${etag.isNotEmpty ? ' etag=$etag' : ''}',
+          );
 
-        if (resp.statusCode == 200) {
-          final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-          _applyReleaseJson(decoded);
-          if (!_skipPlatformInit) {
-            try {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setString(_prefCacheJson, resp.body);
-              await prefs.setInt(_prefCacheStatus, 200);
-              await prefs.setInt(
-                  _prefCacheAtMs, _now().millisecondsSinceEpoch);
-            } catch (_) {}
-          }
-        } else if (resp.statusCode == 404) {
-          _latestRelease = null;
-          _status = UpdateCheckStatus.noReleases;
-          if (!_skipPlatformInit) {
-            try {
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.remove(_prefCacheJson);
-              await prefs.setInt(_prefCacheStatus, 404);
-              await prefs.setInt(
-                  _prefCacheAtMs, _now().millisecondsSinceEpoch);
-            } catch (_) {}
-          }
-        } else if (resp.statusCode == 403 || resp.statusCode == 429) {
-          if (discoveredTag != null) {
-            final parsed = parseVersionAndBuild(discoveredTag);
-            final fallbackInfo = ReleaseInfo(
-              tagName: discoveredTag,
-              version: parsed.version,
-              buildNumber: parsed.buildNumber,
-              releaseNotes: '',
-              htmlUrl: 'https://github.com/$githubRepo/releases/tag/$discoveredTag',
-              assets: const [],
-            );
-            _applyReleaseInfo(fallbackInfo);
-            _lastCheckSource = 'head_redirect_only';
-          } else {
+          if (resp.statusCode == 200) {
+            final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+            _applyReleaseJson(decoded);
+            if (!_skipPlatformInit) {
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString(_prefCacheJson, resp.body);
+                await prefs.setInt(_prefCacheStatus, 200);
+                await prefs.setInt(
+                    _prefCacheAtMs, _now().millisecondsSinceEpoch);
+              } catch (_) {}
+            }
+          } else if (resp.statusCode == 404 && discoveredTag == null) {
+            _latestRelease = null;
+            _status = UpdateCheckStatus.noReleases;
+            if (!_skipPlatformInit) {
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.remove(_prefCacheJson);
+                await prefs.setInt(_prefCacheStatus, 404);
+                await prefs.setInt(
+                    _prefCacheAtMs, _now().millisecondsSinceEpoch);
+              } catch (_) {}
+            }
+          } else if (discoveredTag != null) {
+            _applyTagOnlyFallback(discoveredTag);
+          } else if (resp.statusCode == 403 || resp.statusCode == 429) {
             _status = UpdateCheckStatus.rateLimited;
+          } else {
+            _status = UpdateCheckStatus.unknown;
           }
-        } else {
-          _status = UpdateCheckStatus.unknown;
+        } catch (apiErr) {
+          _lastCheckDetails.add('GET api/releases/latest -> ${apiErr.runtimeType}');
+          if (discoveredTag != null) {
+            _applyTagOnlyFallback(discoveredTag);
+          } else {
+            rethrow;
+          }
         }
       }
 
@@ -953,6 +1001,13 @@ class AppUpdaterService extends ChangeNotifier {
     } finally {
       overallSw.stop();
       _lastCheckDurationMs = overallSw.elapsedMilliseconds;
+      _lastCheckedAtMs = _now().millisecondsSinceEpoch;
+      if (!_skipPlatformInit) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setInt(_prefLastCheckedAtMs, _lastCheckedAtMs!);
+        } catch (_) {}
+      }
       if (_httpClient == null) client.close();
     }
     notifyListeners();
