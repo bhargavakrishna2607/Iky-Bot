@@ -284,7 +284,7 @@ class AlarmAudioService {
 
       final plugin = FlutterLocalNotificationsPlugin();
       const initSettings = InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('ic_stat_iky'),
       );
       await plugin.initialize(
         initSettings,

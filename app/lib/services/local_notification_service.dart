@@ -75,7 +75,7 @@ class LocalNotificationService extends ChangeNotifier {
       tz_data.initializeTimeZones();
       _configureLocalTimezone();
 
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings('ic_stat_iky');
       const initSettings = InitializationSettings(android: androidInit);
 
       await _plugin!.initialize(

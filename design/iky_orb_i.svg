@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0E1014"/>
+      <stop offset="100%" stop-color="#181C26"/>
+    </linearGradient>
+    <linearGradient id="orb" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+      <stop offset="0%" stop-color="#B49FF5"/>
+      <stop offset="100%" stop-color="#6FE3C8"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="34%" r="30%">
+      <stop offset="0%" stop-color="#8FE8D4" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#8FE8D4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stem" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F4F6FA"/>
+      <stop offset="100%" stop-color="#CED7E8"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="26" fill="url(#bg)"/>
+  <circle cx="54" cy="36" r="28" fill="url(#halo)"/>
+  <ellipse cx="54" cy="84" rx="13" ry="3.2" fill="#6FE3C8" fill-opacity="0.16"/>
+  <rect x="46" y="51" width="16" height="30" rx="8" fill="url(#stem)"/>
+  <circle cx="54" cy="34" r="11.5" fill="url(#orb)"/>
+  <circle cx="50.5" cy="30.2" r="3.2" fill="#FFFFFF" fill-opacity="0.45"/>
+</svg>

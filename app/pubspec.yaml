@@ -50,8 +50,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/whats_new.json
-    - assets/icon/iky_badge.png
-    - assets/icon/iky_logo.png
   fonts:
     - family: Poppins
       fonts:

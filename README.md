@@ -1,3 +1,5 @@
+![Iky](docs/screenshots/iky_header.png)
+
 # Iky — Personal AI Assistant for Android
 
 [![CI](https://github.com/bhargavakrishna2607/Iky-Bot/actions/workflows/ci.yml/badge.svg)](https://github.com/bhargavakrishna2607/Iky-Bot/actions/workflows/ci.yml)
