@@ -505,7 +505,7 @@ void main() {
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 200));
 
-      await tester.tap(find.text('Voice'));
+      await tester.tap(find.text('Voice & speech'));
       await tester.pumpAndSettle();
       expect(find.text('Alice'), findsOneWidget);
       expect(find.text('Lily'), findsOneWidget);
@@ -989,7 +989,11 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('No Iky server, no analytics, and no ads.'),
+        find.textContaining('Feedback reports are sent only when you tap Send'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('No analytics, and no ads.'),
         findsOneWidget,
       );
     });
@@ -1354,7 +1358,7 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 200));
-      await tester.tap(find.text('Voice'));
+      await tester.tap(find.text('Voice & speech'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
       await tester.pump(const Duration(seconds: 1));
@@ -1376,7 +1380,7 @@ void main() {
 
       await tester.pumpWidget(h.wrap(const SettingsScreen()));
       await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.text('Voice'));
+      await tester.tap(find.text('Voice & speech'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
       expect(find.text('Add a voice key to hear Iky'), findsNothing);
@@ -3091,10 +3095,17 @@ void main() {
           250,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(find.text('Updates & About'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Updates & About'));
         await tester.pumpAndSettle();
         expect(find.text('Check for updates'), findsOneWidget);
+        expect(find.byTooltip('More options'), findsOneWidget);
+        await tester.tap(find.byTooltip('More options'));
+        await tester.pumpAndSettle();
         expect(find.text('Replay Welcome Guide'), findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
         await tester.pageBack();
@@ -4249,20 +4260,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Test spoken reminder (30 seconds)'), findsOneWidget);
+      expect(find.text('Test now'), findsOneWidget);
+      expect(find.textContaining('things to fix'), findsOneWidget);
+      await tester.tap(find.textContaining('things to fix'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ringer mode'), findsOneWidget);
+      expect(find.text('Battery optimization'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Last reminder: Spoke aloud'),
         180,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Ringer mode'), findsOneWidget);
-      expect(find.text('Alarm volume'), findsOneWidget);
-      expect(find.text('Do Not Disturb'), findsOneWidget);
-      expect(find.text('Autostart & background limits'), findsOneWidget);
-      expect(find.text('Notification channel sound'), findsOneWidget);
-      expect(find.text('Voice key'), findsOneWidget);
-      expect(find.text('Cached clip for next reminder'), findsOneWidget);
       expect(find.text('Last reminder: Spoke aloud'), findsOneWidget);
+      expect(find.text('Voice key'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -530,25 +532,77 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final fb = c.read<FeedbackService?>() ??
-                                  FeedbackService();
-                              final upd = c.read<AppUpdaterService?>();
-                              final sec = c.read<SecretStoreService?>();
-                              final set = c.read<SettingsProvider?>();
-                              final res = await fb.sendTestReport(
-                                updater: upd,
-                                secrets: sec,
-                                emailConnected: set?.emailConnected ?? false,
-                              );
-                              if (!c.mounted) return;
-                              ScaffoldMessenger.of(c).showSnackBar(
-                                SnackBar(content: Text(res.message)),
-                              );
-                            },
-                            icon: const Icon(Icons.bug_report_outlined, size: 17),
-                            label: const Text('Send test report'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final fb = c.read<FeedbackService?>() ??
+                                      FeedbackService();
+                                  final upd = c.read<AppUpdaterService?>();
+                                  final sec = c.read<SecretStoreService?>();
+                                  final set = c.read<SettingsProvider?>();
+                                  final res = await fb.sendTestReport(
+                                    updater: upd,
+                                    secrets: sec,
+                                    emailConnected: set?.emailConnected ?? false,
+                                  );
+                                  if (!c.mounted) return;
+                                  ScaffoldMessenger.of(c).showSnackBar(
+                                    SnackBar(content: Text(res.message)),
+                                  );
+                                },
+                                icon: const Icon(Icons.bug_report_outlined, size: 17),
+                                label: const Text('Send test report'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final fb = c.read<FeedbackService?>() ??
+                                      FeedbackService();
+                                  final upd = c.read<AppUpdaterService?>();
+                                  final sec = c.read<SecretStoreService?>();
+                                  final set = c.read<SettingsProvider?>();
+                                  final diag = await fb.buildDiagnosticsPayload(
+                                    updater: upd,
+                                    secrets: sec,
+                                    emailConnected: set?.emailConnected ?? false,
+                                  );
+                                  if (!c.mounted) return;
+                                  final pretty =
+                                      const JsonEncoder.withIndent('  ')
+                                          .convert(diag);
+                                  showDialog<void>(
+                                    context: c,
+                                    builder: (dCtx) => AlertDialog(
+                                      backgroundColor: pal.card,
+                                      title: const Text('Raw feedback JSON'),
+                                      content: SizedBox(
+                                        width: double.maxFinite,
+                                        height: 320,
+                                        child: SingleChildScrollView(
+                                          child: SelectableText(
+                                            pretty,
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(dCtx),
+                                          child: const Text('Close'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.data_object_rounded, size: 17),
+                                label: const Text('Preview feedback JSON'),
+                              ),
+                            ],
                           ),
                         ],
                       );
@@ -2068,15 +2122,11 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                             !(secrets?.isGeminiKeyKnownRejected ?? false),
                         statusText: (secrets?.hasGemini ?? false)
                             ? ((secrets?.isGeminiKeyKnownRejected ?? false)
-                                ? 'Key rejected — tap Test key or Change key'
-                                : (secrets?.geminiKeyLastVerifyResult != null
-                                    ? 'Connected · ${secrets!.geminiKeyLastVerifyResult}'
-                                    : 'Connected'))
+                                ? 'Needs attention'
+                                : 'Connected')
                             : 'Not connected',
                         maskedValue: (secrets?.hasGemini ?? false)
-                            ? (secrets?.geminiKeyLastVerifiedAt != null
-                                ? '${secrets!.maskedGeminiKey} · Checked ${TimeFormatter.formatDateTimeTime(secrets.geminiKeyLastVerifiedAt!)}'
-                                : secrets!.maskedGeminiKey)
+                            ? secrets!.maskedGeminiKey
                             : 'Required for chat and task help',
                         actions: [
                           OutlinedButton(
@@ -2087,13 +2137,6 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                                   : 'Add key',
                             ),
                           ),
-                          if (secrets?.hasGemini ?? false)
-                            OutlinedButton(
-                              onPressed: _testingKey
-                                  ? null
-                                  : () => _testSavedAiKey(context, secrets),
-                              child: Text(_testingKey ? 'Testing...' : 'Test key'),
-                            ),
                         ],
                         overflowItems: (secrets?.hasGemini ?? false)
                             ? const [
@@ -2273,14 +2316,14 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                       Row(
                         children: [
                           Icon(
-                            Icons.speed_rounded,
+                            Icons.network_check_rounded,
                             size: 20,
                             color: pal.textPrimary,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              'Speed check',
+                              'Check connection',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -2292,7 +2335,7 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Checks internet latency, Gemini reply speed, and voice reachability.',
+                        'Checks your AI key, internet, and voice service in one tap.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: pal.textSecondary,
@@ -2302,10 +2345,17 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: _speedChecking
+                          onPressed: (_speedChecking || _testingKey)
                               ? null
-                              : () => _runSpeedCheck(secrets),
-                          icon: _speedChecking
+                              : () async {
+                                  if (secrets?.hasGemini ?? false) {
+                                    await _testSavedAiKey(context, secrets);
+                                  }
+                                  if (mounted) {
+                                    await _runSpeedCheck(secrets);
+                                  }
+                                },
+                          icon: (_speedChecking || _testingKey)
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
@@ -2313,10 +2363,12 @@ class _ConnectionsSettingsScreenState extends State<ConnectionsSettingsScreen>
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.network_check_rounded,
+                              : const Icon(Icons.check_circle_outline_rounded,
                                   size: 18),
                           label: Text(
-                            _speedChecking ? 'Checking...' : 'Run speed check',
+                            (_speedChecking || _testingKey)
+                                ? 'Checking...'
+                                : 'Check connection',
                           ),
                         ),
                       ),
@@ -2356,6 +2408,7 @@ class _NotificationsSettingsScreenState extends State<NotificationsSettingsScree
     'reason': 'No reminder fired yet',
   };
   bool _resyncing = false;
+  bool _healthExpanded = false;
 
   @override
   void initState() {
@@ -2536,260 +2589,269 @@ class _NotificationsSettingsScreenState extends State<NotificationsSettingsScree
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                settingsCard(
-                  pal,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _permTile(
-                        pal,
-                        title: 'Notifications',
-                        granted: localNotif?.notificationsGranted ?? true,
-                        onFix: () => localNotif
-                            ?.requestSinglePermission(Permission.notification),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Exact reminder alarms',
-                        granted: localNotif?.exactAlarmsGranted ?? true,
-                        onFix: () => localNotif?.requestSinglePermission(
-                            Permission.scheduleExactAlarm),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Background battery freedom',
-                        granted: localNotif?.batteryOptIgnored ?? true,
-                        onFix: () => localNotif?.requestSinglePermission(
-                            Permission.ignoreBatteryOptimizations),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final ok = await settings
-                                .scheduleThirtySecondSpokenReminder();
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  ok
-                                      ? 'Test reminder scheduled for 30 seconds from now. Lock your screen to test.'
-                                      : 'Enable notification permissions to test.',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.alarm_add_rounded, size: 18),
-                          label: const Text('Test spoken reminder (30 seconds)'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                settingsSectionTitle(pal, 'Reminder voice check'),
-                settingsCard(
-                  pal,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _permTile(
-                        pal,
-                        title: 'Ringer mode',
-                        subtitle: ringerOk
-                            ? 'Sound on'
-                            : '$ringerText (reminders use alarm audio)',
-                        granted: ringerOk,
-                        readyLabel: 'Normal',
-                        onFix: () =>
-                            AlarmAudioService.openFixSetting('openSoundSettings'),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Alarm volume',
-                        subtitle: alarmVolOk
-                            ? '$alarmPct% volume'
-                            : 'Muted (0%) — turn up Alarm volume',
-                        granted: alarmVolOk,
-                        readyLabel: '$alarmPct%',
-                        onFix: () =>
-                            AlarmAudioService.openFixSetting('openSoundSettings'),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Do Not Disturb',
-                        subtitle: dndOk
-                            ? 'Allowing reminder audio'
-                            : 'On — may silence alerts',
-                        granted: dndOk,
-                        readyLabel: 'Off',
-                        onFix: () => AlarmAudioService.openFixSetting(
-                            'openDndPolicySettings'),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Battery optimization',
-                        subtitle: batteryIgnored
-                            ? 'Unrestricted background wakeups'
-                            : 'Restricted — set to Unrestricted',
-                        granted: batteryIgnored,
-                        readyLabel: 'Unrestricted',
-                        onFix: () async {
-                          await AlarmAudioService.openFixSetting(
-                              'openBatteryOptimizationSettings');
-                          await _refreshChecklist();
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 7),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.tune_rounded,
-                              color: pal.textSecondary,
-                              size: 21,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                Builder(
+                  builder: (_) {
+                    final notifOk = localNotif?.notificationsGranted ?? true;
+                    final issueCount = [
+                      notifOk,
+                      exactAlarms,
+                      batteryIgnored,
+                      ringerOk,
+                      alarmVolOk,
+                      dndOk,
+                      channelOk,
+                      voiceKeyOk,
+                      nextClipOk,
+                    ].where((ok) => !ok).length;
+                    final allSet = issueCount == 0;
+                    final badgeColor =
+                        allSet ? AppColors.statusActive : AppColors.statusPaused;
+                    return settingsCard(
+                      pal,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: allSet
+                                ? null
+                                : () => setState(
+                                    () => _healthExpanded = !_healthExpanded),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    'Autostart & background limits',
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: pal.textPrimary,
+                                  Icon(
+                                    allSet
+                                        ? Icons.check_circle_rounded
+                                        : Icons.error_outline_rounded,
+                                    color: badgeColor,
+                                    size: 26,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          allSet
+                                              ? 'All set'
+                                              : '$issueCount ${issueCount == 1 ? 'thing' : 'things'} to fix',
+                                          style: TextStyle(
+                                            fontSize: 16.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: pal.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          allSet
+                                              ? 'Alerts and spoken reminders are ready.'
+                                              : 'Tap to expand and fix reminder delivery.',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: pal.textSecondary,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
+                                  if (!allSet)
+                                    Icon(
+                                      _healthExpanded
+                                          ? Icons.expand_less_rounded
+                                          : Icons.expand_more_rounded,
+                                      color: pal.textSecondary,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (!allSet && _healthExpanded) ...[
+                            Divider(color: pal.border, height: 22),
+                            if (!notifOk)
+                              _permTile(
+                                pal,
+                                title: 'Notifications',
+                                granted: false,
+                                onFix: () => localNotif?.requestSinglePermission(
+                                    Permission.notification),
+                              ),
+                            if (!exactAlarms)
+                              _permTile(
+                                pal,
+                                title: 'Exact reminder alarms',
+                                subtitle: 'Delayed unless granted',
+                                granted: false,
+                                onFix: () => AlarmAudioService.openFixSetting(
+                                    'openExactAlarmSettings'),
+                              ),
+                            if (!batteryIgnored)
+                              _permTile(
+                                pal,
+                                title: 'Battery optimization',
+                                subtitle: 'Restricted — set to Unrestricted',
+                                granted: false,
+                                onFix: () async {
+                                  await AlarmAudioService.openFixSetting(
+                                      'openBatteryOptimizationSettings');
+                                  await _refreshChecklist();
+                                },
+                              ),
+                            if (!ringerOk)
+                              _permTile(
+                                pal,
+                                title: 'Ringer mode',
+                                subtitle:
+                                    '$ringerText (reminders use alarm audio)',
+                                granted: false,
+                                onFix: () => AlarmAudioService.openFixSetting(
+                                    'openSoundSettings'),
+                              ),
+                            if (!alarmVolOk)
+                              _permTile(
+                                pal,
+                                title: 'Alarm volume',
+                                subtitle: 'Muted (0%) — turn up Alarm volume',
+                                granted: false,
+                                onFix: () => AlarmAudioService.openFixSetting(
+                                    'openSoundSettings'),
+                              ),
+                            if (!dndOk)
+                              _permTile(
+                                pal,
+                                title: 'Do Not Disturb',
+                                subtitle: 'On — may silence alerts',
+                                granted: false,
+                                onFix: () => AlarmAudioService.openFixSetting(
+                                    'openDndPolicySettings'),
+                              ),
+                            if (!channelOk)
+                              _permTile(
+                                pal,
+                                title: 'Notification channel sound',
+                                subtitle:
+                                    'Channel sound/importance lowered in settings',
+                                granted: false,
+                                onFix: () => AlarmAudioService.openFixSetting(
+                                    'openNotificationChannelSettings'),
+                              ),
+                            if (!voiceKeyOk)
+                              _permTile(
+                                pal,
+                                title: 'Voice key',
+                                subtitle:
+                                    'Add an ElevenLabs key to speak reminders',
+                                granted: false,
+                                fixLabel: 'Add key',
+                                onFix: () => Navigator.of(context).push(
+                                  IkyRoute.push(
+                                      context, const VoiceSettingsScreen()),
+                                ),
+                              ),
+                            if (!nextClipOk)
+                              _permTile(
+                                pal,
+                                title: 'Next reminder audio',
+                                subtitle: _resyncing
+                                    ? 'Preparing audio...'
+                                    : 'Tap Cache to prepare offline audio',
+                                granted: false,
+                                fixLabel: _resyncing ? 'Wait...' : 'Cache',
+                                onFix: () async {
+                                  if (_resyncing || taskProvider == null) return;
+                                  setState(() => _resyncing = true);
+                                  await taskProvider.resyncReminderAudio();
+                                  if (mounted) setState(() => _resyncing = false);
+                                },
+                              ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
                                     _oemHint(manufacturer),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: pal.textSecondary,
-                                      height: 1.3,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            OutlinedButton(
-                              onPressed: () => AlarmAudioService.openFixSetting(
-                                  'openOemAutostartSettings'),
-                              child: const Text('Fix'),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Exact alarm permission',
-                        subtitle: exactAlarms
-                            ? 'Exact firing enabled'
-                            : 'Delayed unless granted',
-                        granted: exactAlarms,
-                        readyLabel: 'Allowed',
-                        onFix: () => AlarmAudioService.openFixSetting(
-                            'openExactAlarmSettings'),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Notification channel sound',
-                        subtitle: channelOk
-                            ? 'High priority banner & sound enabled'
-                            : 'Channel sound/importance lowered in Android settings',
-                        granted: channelOk,
-                        readyLabel: 'High',
-                        onFix: () => AlarmAudioService.openFixSetting(
-                            'openNotificationChannelSettings'),
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Voice key',
-                        subtitle: voiceKeyOk
-                            ? 'ElevenLabs voice ready'
-                            : 'Add an ElevenLabs key to speak reminders',
-                        granted: voiceKeyOk,
-                        readyLabel: 'Ready',
-                        fixLabel: 'Add key',
-                        onFix: () {
-                          Navigator.of(context).push(
-                            IkyRoute.push(context, const VoiceSettingsScreen()),
-                          );
-                        },
-                      ),
-                      _permTile(
-                        pal,
-                        title: 'Cached clip for next reminder',
-                        subtitle: !hasNext
-                            ? 'No active upcoming reminder scheduled'
-                            : (nextClipOk
-                                ? 'Offline audio cached for "${taskProvider!.nextScheduledReminderTitle}"'
-                                : _resyncing
-                                    ? 'Preparing audio...'
-                                    : 'Clip missing for "${taskProvider!.nextScheduledReminderTitle}"'),
-                        granted: nextClipOk,
-                        readyLabel: hasNext ? 'Ready' : 'None',
-                        fixLabel: _resyncing ? 'Wait...' : 'Cache',
-                        onFix: () async {
-                          if (_resyncing || taskProvider == null) return;
-                          setState(() => _resyncing = true);
-                          await taskProvider.resyncReminderAudio();
-                          if (mounted) {
-                            setState(() => _resyncing = false);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                settingsSectionTitle(pal, 'Last reminder'),
-                settingsCard(
-                  pal,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        lastStatusRaw == 'spoke'
-                            ? Icons.volume_up_rounded
-                            : (lastStatusRaw == 'backup_channel'
-                                ? Icons.notifications_active_rounded
-                                : Icons.info_outline_rounded),
-                        color: lastColor,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Last reminder: $lastLabel',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w600,
-                                color: pal.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              lastReason,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: pal.textSecondary,
-                                height: 1.35,
-                              ),
+                                ),
+                                OutlinedButton(
+                                  onPressed: () =>
+                                      AlarmAudioService.openFixSetting(
+                                          'openOemAutostartSettings'),
+                                  child: const Text('Autostart'),
+                                ),
+                              ],
                             ),
                           ],
-                        ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final ok = await settings
+                                    .scheduleThirtySecondSpokenReminder();
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      ok
+                                          ? 'Test reminder scheduled for 30 seconds from now.'
+                                          : 'Enable notification permissions to test.',
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.alarm_add_rounded, size: 18),
+                              label: const Text('Test now'),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
+                const SizedBox(height: 14),
+                if (lastStatusRaw != 'none')
+                  settingsCard(
+                    pal,
+                    child: Row(
+                      children: [
+                        Icon(
+                          lastStatusRaw == 'spoke'
+                              ? Icons.volume_up_rounded
+                              : Icons.notifications_active_rounded,
+                          color: lastColor,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Last reminder: $lastLabel',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Flexible(
+                          child: Text(
+                            lastReason,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
               ]),
             ),
           ),
@@ -3278,7 +3340,26 @@ class PrivacySettingsScreen extends StatelessWidget {
                               _showReturnPolicyPicker(context, pal, settings),
                         ),
                       ),
-                      Divider(color: pal.border, height: 18),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text(
+                    'Danger zone',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.3,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ),
+                settingsCard(
+                  pal,
+                  child: Column(
+                    children: [
                       Material(
                         color: Colors.transparent,
                         child: ListTile(
@@ -3810,65 +3891,57 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                               ],
                             ),
                           ),
+                          PopupMenuButton<String>(
+                            tooltip: 'More options',
+                            icon: Icon(Icons.more_vert_rounded,
+                                color: pal.textSecondary),
+                            onSelected: (val) async {
+                              if (val == 'copy_info') {
+                                final svc = context.read<FeedbackService?>() ??
+                                    FeedbackService();
+                                final info = await svc.buildAppInfoSummary(
+                                  updater: updater,
+                                );
+                                await Clipboard.setData(
+                                    ClipboardData(text: info));
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Copied: $info')),
+                                  );
+                                }
+                              } else if (val == 'replay') {
+                                settings.replayOnboarding();
+                              } else if (val == 'releases') {
+                                await launchUrl(
+                                  Uri.parse(AppUpdaterService.releasesPageUrl),
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem<String>(
+                                value: 'copy_info',
+                                child: Text('Copy app info'),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'replay',
+                                child: Text('Replay Welcome Guide'),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'releases',
+                                child: Text('View Releases on GitHub'),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                       const SizedBox(height: 14),
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: () => openHelpFeedbackScreen(context),
-                          icon: const Icon(Icons.help_outline_rounded, size: 18),
-                          label: const Text('Help & feedback'),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final svc = context.read<FeedbackService?>() ??
-                                FeedbackService();
-                            final info = await svc.buildAppInfoSummary(
-                              updater: updater,
-                            );
-                            await Clipboard.setData(ClipboardData(text: info));
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Copied: $info')),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.copy_rounded, size: 18),
-                          label: const Text('Copy app info'),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
                           onPressed: () => showWhatsNewFullScreenSheet(context),
                           icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                           label: const Text("What's new"),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: settings.replayOnboarding,
-                          icon: const Icon(Icons.explore_outlined, size: 18),
-                          label: const Text('Replay Welcome Guide'),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: TextButton(
-                          onPressed: () => launchUrl(
-                            Uri.parse(AppUpdaterService.releasesPageUrl),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          child: const Text('View Releases on GitHub'),
                         ),
                       ),
                     ],
@@ -4314,21 +4387,41 @@ class _WakeWordSettingsScreenState extends State<WakeWordSettingsScreen> {
                         icon: const Icon(Icons.folder_open_rounded, size: 18),
                         label: const Text('Choose .ppn file'),
                       ),
-                      const SizedBox(height: 14),
-                      Text(
-                        'Detection sensitivity (${(wake.sensitivity * 100).round()}%)',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: pal.textPrimary,
+                      Theme(
+                        data: Theme.of(context).copyWith(
+                          dividerColor: Colors.transparent,
                         ),
-                      ),
-                      Slider(
-                        value: wake.sensitivity,
-                        min: 0.2,
-                        max: 0.9,
-                        divisions: 7,
-                        onChanged: (v) => wake.setSensitivity(v),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: Text(
+                            'Advanced',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                          children: [
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Detection sensitivity (${(wake.sensitivity * 100).round()}%)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: pal.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Slider(
+                              value: wake.sensitivity,
+                              min: 0.2,
+                              max: 0.9,
+                              divisions: 7,
+                              onChanged: (v) => wake.setSensitivity(v),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

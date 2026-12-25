@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/settings_provider.dart';
@@ -10,12 +11,13 @@ import '../services/wake_word_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
-import 'memory_screen.dart';
+import '../widgets/settings_components.dart';
 import 'help_feedback_screen.dart';
+import 'memory_screen.dart';
 import 'settings_sub_screens.dart';
 
-/// Clean grouped Settings hub (Phase 3): opens lightweight sub-screens with
-/// collapsing large titles and preserved scroll positions.
+/// Redesigned grouped Settings hub (v2.2.0): profile card + calm sections with
+/// consistent 56dp rows, status chips, and collapsible large titles.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -30,98 +32,8 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
-  Widget _hubRow({
-    required BuildContext context,
-    required IkyPalette pal,
-    required IconData icon,
-    required Color iconBg,
-    required Color iconColor,
-    required String title,
-    required String subtitle,
-    bool showBadge = false,
-    required WidgetBuilder destination,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: pal.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: pal.border),
-      ),
-      child: Pressable(
-        onTap: () => Navigator.of(context).push(
-          IkyRoute.push(context, Builder(builder: destination)),
-        ),
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, size: 20, color: iconColor),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              color: pal.textPrimary,
-                            ),
-                          ),
-                        ),
-                        if (showBadge) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: AppColors.danger,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: pal.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: pal.textTertiary,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  void _open(BuildContext context, Widget screen) {
+    Navigator.of(context).push(IkyRoute.push(context, screen));
   }
 
   @override
@@ -149,14 +61,16 @@ class SettingsScreen extends StatelessWidget {
     final lockActive = context.select<DeviceActionService?, bool>(
       (d) => d?.deviceAdminActive ?? false,
     );
-    final wakeStatus = context.select<WakeWordService?, String>(
-      (w) => w?.statusLabel ?? 'Off',
+    final wakeEnabled = context.select<WakeWordService?, bool>(
+      (w) => w?.enabled ?? false,
     );
     final updater = context.watch<AppUpdaterService?>();
 
     final connCount = [hasGemini, hasVoiceKey, emailConnected, calConnected]
         .where((e) => e)
         .length;
+    final initial =
+        userName.isNotEmpty ? userName.characters.first.toUpperCase() : 'I';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -168,135 +82,249 @@ class SettingsScreen extends StatelessWidget {
         slivers: [
           ikyLargeSliverAppBar(pal: pal, title: 'Settings'),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 44),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                settingsSectionTitle(pal, 'Personal'),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.person_outline_rounded,
-                  iconBg: pal.tealTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Profile',
-                  subtitle: userName.isNotEmpty
-                      ? '$userName · Briefing & reminders'
-                      : 'Name, briefing time & reminders',
-                  destination: (_) => const ProfileSettingsScreen(),
+                // Top Profile Card
+                Container(
+                  decoration: BoxDecoration(
+                    color: pal.card,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: Pressable(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _open(context, const ProfileSettingsScreen());
+                    },
+                    borderRadius: BorderRadius.circular(22),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 50,
+                            height: 50,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [pal.purpleTint, pal.tealTint],
+                              ),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              initial,
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w700,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  userName.isNotEmpty
+                                      ? userName
+                                      : 'Set up your profile',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Name, briefing time & defaults',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: pal.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                _open(context, const ProfileSettingsScreen()),
+                            child: const Text('Edit'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.record_voice_over_outlined,
-                  iconBg: pal.yellowTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Voice',
-                  subtitle: hasVoiceKey
-                      ? '$voiceName · ElevenLabs active'
-                      : '$voiceName · Text-only mode',
-                  destination: (_) => const VoiceSettingsScreen(),
+                const SizedBox(height: 20),
+
+                SettingsSection(
+                  title: 'You',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.person_outline_rounded,
+                      iconBg: pal.tealTint,
+                      title: 'Profile',
+                      subtitle: userName.isNotEmpty
+                          ? '$userName · Briefing & defaults'
+                          : 'Name & briefing time',
+                      onTap: () =>
+                          _open(context, const ProfileSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.record_voice_over_outlined,
+                      iconBg: pal.yellowTint,
+                      title: 'Voice & speech',
+                      subtitle: hasVoiceKey
+                          ? '$voiceName · Voice & mic'
+                          : '$voiceName · Text-only',
+                      onTap: () => _open(context, const VoiceSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.psychology_alt_outlined,
+                      iconBg: pal.purpleTint,
+                      title: 'Memory',
+                      subtitle: 'What Iky remembers',
+                      onTap: () => _open(context, const MemoryScreen()),
+                    ),
+                  ],
                 ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.psychology_alt_outlined,
-                  iconBg: pal.purpleTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Memory',
-                  subtitle: 'Manage what Iky remembers',
-                  destination: (_) => const MemoryScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Accounts',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.hub_outlined,
+                      iconBg: pal.tealTint,
+                      title: 'Connections',
+                      subtitle: 'AI, voice key, email & calendar',
+                      trailingChip: StatusChip(
+                        label: '$connCount/4',
+                        color: connCount >= 1
+                            ? AppColors.statusActive
+                            : pal.textTertiary,
+                      ),
+                      onTap: () =>
+                          _open(context, const ConnectionsSettingsScreen()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                settingsSectionTitle(pal, 'Accounts & System'),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.hub_outlined,
-                  iconBg: pal.tealTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Connections',
-                  subtitle: '$connCount of 4 connected · AI, voice, email, calendar',
-                  destination: (_) => const ConnectionsSettingsScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Alerts',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.notifications_none_rounded,
+                      iconBg: pal.coralTint,
+                      title: 'Notifications & Reminders',
+                      subtitle: 'Alerts, sound health & test reminder',
+                      onTap: () =>
+                          _open(context, const NotificationsSettingsScreen()),
+                    ),
+                  ],
                 ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.notifications_none_rounded,
-                  iconBg: pal.coralTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Notifications & Reminders',
-                  subtitle: 'Permissions & 1-min reminder test',
-                  destination: (_) => const NotificationsSettingsScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Controls',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.phonelink_lock_rounded,
+                      iconBg: pal.purpleTint,
+                      title: 'Lock screen',
+                      subtitle: lockActive
+                          ? 'Voice screen lock ready'
+                          : 'Off · Tap to set up',
+                      trailingChip: StatusChip(
+                        label: lockActive ? 'On' : 'Off',
+                        color: lockActive
+                            ? AppColors.statusActive
+                            : pal.textTertiary,
+                      ),
+                      onTap: () =>
+                          _open(context, const DeviceActionsSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.hearing_rounded,
+                      iconBg: pal.tealTint,
+                      title: '"Hey Iky"',
+                      subtitle: 'Hands-free wake word',
+                      trailingChip: StatusChip(
+                        label: wakeEnabled ? 'On' : 'Off',
+                        color: wakeEnabled
+                            ? AppColors.statusActive
+                            : pal.textTertiary,
+                      ),
+                      onTap: () =>
+                          _open(context, const WakeWordSettingsScreen()),
+                    ),
+                  ],
                 ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.phonelink_lock_rounded,
-                  iconBg: pal.purpleTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Device actions',
-                  subtitle: lockActive
-                      ? 'Screen lock enabled · Uninstall help'
-                      : 'Screen lock permission · Off',
-                  destination: (_) => const DeviceActionsSettingsScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Look & feel',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.palette_outlined,
+                      iconBg: pal.yellowTint,
+                      title: 'Appearance',
+                      subtitle:
+                          '${_themeLabel(themeMode)} · ${use24h ? '24-hour' : '12-hour'} clock',
+                      onTap: () =>
+                          _open(context, const AppearanceSettingsScreen()),
+                    ),
+                  ],
                 ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.hearing_rounded,
-                  iconBg: pal.tealTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Hey Iky wake word',
-                  subtitle: 'Optional hands-free wake · $wakeStatus',
-                  destination: (_) => const WakeWordSettingsScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Safety',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.lock_outline_rounded,
+                      iconBg: pal.purpleTint,
+                      title: 'Privacy & Data',
+                      subtitle: appLock
+                          ? 'App Lock on · Sharing & data'
+                          : 'App Lock, sharing & data',
+                      onTap: () =>
+                          _open(context, const PrivacySettingsScreen()),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                settingsSectionTitle(pal, 'Preferences & Safety'),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.palette_outlined,
-                  iconBg: pal.yellowTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Appearance',
-                  subtitle:
-                      '${_themeLabel(themeMode)} · ${use24h ? '24-hour' : '12-hour'} clock',
-                  destination: (_) => const AppearanceSettingsScreen(),
-                ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.lock_outline_rounded,
-                  iconBg: pal.purpleTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Privacy & Data',
-                  subtitle: appLock
-                      ? 'App Lock on · Clear or erase data'
-                      : 'App Lock, sharing summary & data',
-                  destination: (_) => const PrivacySettingsScreen(),
-                ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.help_outline_rounded,
-                  iconBg: pal.tealTint,
-                  iconColor: pal.textPrimary,
-                  title: 'Help & feedback',
-                  subtitle: 'Report a bug, slow reply, or share an idea',
-                  destination: (_) => const HelpFeedbackScreen(),
-                ),
-                _hubRow(
-                  context: context,
-                  pal: pal,
-                  icon: Icons.system_update_outlined,
-                  iconBg: pal.cardSubtle,
-                  iconColor: pal.textPrimary,
-                  title: 'Updates & About',
-                  subtitle: updater != null && updater.hasAvailableUpdate
-                      ? 'Update available: v${updater.latestRelease?.version ?? ''}'
-                      : 'Version ${updater?.currentVersion ?? '2.0.7'} · Check for updates',
-                  showBadge: updater?.showSettingsDot ?? false,
-                  destination: (_) => const UpdatesAboutScreen(),
+                const SizedBox(height: 18),
+
+                SettingsSection(
+                  title: 'Help',
+                  children: [
+                    SettingsTile(
+                      icon: Icons.help_outline_rounded,
+                      iconBg: pal.tealTint,
+                      title: 'Help & feedback',
+                      subtitle: 'Report a problem or suggest an idea',
+                      onTap: () => _open(context, const HelpFeedbackScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.system_update_outlined,
+                      iconBg: pal.cardSubtle,
+                      title: 'Updates & About',
+                      subtitle: updater != null && updater.hasAvailableUpdate
+                          ? 'Update available: v${updater.latestRelease?.version ?? ''}'
+                          : 'Version ${updater?.currentVersion ?? '2.2.0'}',
+                      showAlertDot: updater?.showSettingsDot ?? false,
+                      onTap: () => _open(context, const UpdatesAboutScreen()),
+                    ),
+                  ],
                 ),
               ]),
             ),
