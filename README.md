@@ -77,7 +77,7 @@ Some Android manufacturers aggressively freeze background apps when the screen t
 - **Email & calendar**: Read locally on your phone and sent to Gemini only when you explicitly ask about your inbox or schedule. Email bodies, senders, and subjects are never written to Iky's database.
 - **Long-term memory**: Stays encrypted on your phone and survives **Clear Chat History**; short relevant snippets are included with your Gemini question so Iky can personalize answers. **Delete all my data** erases everything including memories.
 - **On-device encryption**: SQLite database encrypted with AES-256 (SQLCipher); API keys and email credentials encrypted inside Android Keystore.
-- **Zero telemetry**: No analytics, no ads, no crash trackers, and no Iky servers.
+- **Zero telemetry**: No analytics, no ads, and no automatic crash tracking. The only time data leaves your device to the developer is when you explicitly tap **Send** inside **Settings → Help & feedback**.
 
 ---
 
@@ -95,13 +95,13 @@ flutter test --reporter expanded
 Sign your own builds using a local gitignored `app/android/key.properties` (see [app/android/key.properties.example](app/android/key.properties.example)), then build split public APKs with zero bundled keys:
 
 ```powershell
-.\scripts\release.ps1 -Version 2.0.7 -BuildNumber 208 -SkipUpload
+.\scripts\release.ps1 -Version 2.2.0 -BuildNumber 218 -SkipUpload
 ```
 
 For personal local testing with your own gitignored `app/env.json` keys baked in as defaults (`dist-dev/`, never committed or uploaded):
 
 ```powershell
-.\scripts\release.ps1 -Version 2.0.7 -BuildNumber 208 -Dev
+.\scripts\release.ps1 -Version 2.2.0 -BuildNumber 218 -Dev
 ```
 
 See [docs/](docs/setup.md) for architecture, release signing, and troubleshooting guides.

@@ -48,6 +48,12 @@ class WhatsNewHighlight {
         return Icons.hearing_rounded;
       case 'waveform':
         return Icons.graphic_eq_rounded;
+      case 'chat':
+        return Icons.feedback_rounded;
+      case 'settings':
+        return Icons.tune_rounded;
+      case 'download':
+        return Icons.system_update_rounded;
       default:
         return Icons.auto_awesome_rounded;
     }
@@ -73,8 +79,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.1.2').toString(),
-      title: (decoded['title'] ?? "What's new in 2.1.2").toString(),
+      version: (decoded['version'] ?? '2.2.0').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.0").toString(),
       highlights: list,
     );
   }
@@ -85,26 +91,24 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.1.2',
-        title: "What's new in 2.1.2",
+        version: '2.2.0',
+        title: "What's new in 2.2.0",
         highlights: [
           WhatsNewHighlight(
-            id: 'iky_live',
-            iconKey: 'mic',
-            title: 'Iky Live',
+            id: 'feedback_inbox',
+            iconKey: 'chat',
+            title: 'Send feedback straight to us',
             description:
-                'Talk to Iky hands-free in a full-screen voice conversation with a live waveform and tap-to-interrupt.',
-            tryItLabel: 'Open Iky Live',
-            tryItAction: 'open_live',
+                'Share bugs or ideas in one tap, attach an optional screenshot, and track every report inside My reports.',
+            tryItLabel: 'Open Settings',
+            tryItAction: 'open_settings',
           ),
           WhatsNewHighlight(
-            id: 'reminders_tab',
-            iconKey: 'notifications',
-            title: 'Reminders that stay deleted',
+            id: 'cleaner_settings',
+            iconKey: 'settings',
+            title: 'Cleaner Settings',
             description:
-                'See, edit, and delete every reminder inside Tasks → Reminders so deleted reminders never come back.',
-            tryItLabel: 'View Reminders',
-            tryItAction: 'open_reminders',
+                'A calmer Settings hub with a profile card, clear status chips, collapsible health checks, and separated danger actions.',
           ),
         ],
       );

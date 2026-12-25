@@ -6,7 +6,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'help_feedback_screen.dart';
 import 'iky_live_screen.dart';
 import '../widgets/iky_intro_overlay.dart';
 
@@ -2555,7 +2554,6 @@ class _NotificationsSettingsScreenState extends State<NotificationsSettingsScree
 
     final ringerMode = (_checklist['ringerMode'] as num?)?.toInt() ?? 2;
     final alarmVol = (_checklist['alarmVolume'] as num?)?.toInt() ?? 5;
-    final alarmMax = (_checklist['alarmMax'] as num?)?.toInt() ?? 7;
     final dndFilter = (_checklist['dndFilter'] as num?)?.toInt() ?? 1;
     final batteryIgnored = _checklist.containsKey('batteryIgnored')
         ? (_checklist['batteryIgnored'] == true)
@@ -2570,7 +2568,6 @@ class _NotificationsSettingsScreenState extends State<NotificationsSettingsScree
     final ringerText =
         ringerMode == 2 ? 'Normal' : (ringerMode == 1 ? 'Vibrate' : 'Silent');
     final alarmVolOk = alarmVol > 0;
-    final alarmPct = alarmMax > 0 ? ((alarmVol / alarmMax) * 100).round() : 100;
     final dndOk = dndFilter <= 1;
     final channelOk = chImportance >= 4;
     final voiceKeyOk = voice?.hasVoiceKey ?? false;
@@ -3847,7 +3844,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.1.2 (217)';
+        : 'v2.2.0 (218)';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -4405,11 +4402,13 @@ class _WakeWordSettingsScreenState extends State<WakeWordSettingsScreen> {
                         icon: const Icon(Icons.folder_open_rounded, size: 18),
                         label: const Text('Choose .ppn file'),
                       ),
-                      Theme(
-                        data: Theme.of(context).copyWith(
-                          dividerColor: Colors.transparent,
-                        ),
-                        child: ExpansionTile(
+                      Material(
+                        color: Colors.transparent,
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            dividerColor: Colors.transparent,
+                          ),
+                          child: ExpansionTile(
                           tilePadding: EdgeInsets.zero,
                           title: Text(
                             'Advanced',
@@ -4440,6 +4439,7 @@ class _WakeWordSettingsScreenState extends State<WakeWordSettingsScreen> {
                             ),
                           ],
                         ),
+                      ),
                       ),
                     ],
                   ),

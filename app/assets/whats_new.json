@@ -1,28 +1,36 @@
 {
-  "version": "2.1.2",
-  "title": "Fixes: clearer error messages, reports now go to the developer, more reliable update check",
+  "version": "2.2.0",
+  "title": "Feedback inbox, calmer Settings, new Orb-i look, and smoother launch",
   "highlights": [
     {
-      "id": "accurate_crash_clear_errors",
-      "icon": "bolt",
-      "title": "No false crash alarms & clearer AI errors",
-      "description": "Crash prompts now appear only for real crashes or ANRs, local shortcuts like \"What are my tasks?\" keep working even offline, and Gemini key errors explain exactly what to fix plus a Test key button.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "send_to_developer",
+      "id": "feedback_inbox",
       "icon": "chat",
-      "title": "Reports go straight to the developer",
-      "description": "Help & feedback adds a Send to developer button for direct uploads or pre-addressed email drafts while keeping Share another way and full privacy preview.",
+      "title": "Send feedback straight to us",
+      "description": "Report a bug, lag, or idea right from Help & feedback with an optional screenshot, simple privacy toggle, and My reports tracking.",
       "tryItLabel": "Open Settings",
       "tryItAction": "open_settings"
     },
     {
-      "id": "reliable_updater",
-      "icon": "download",
-      "title": "More reliable update check",
-      "description": "Compares the release tag directly if latest.json or the GitHub API is unavailable, and shows the Last checked time right in Updates & About.",
+      "id": "cleaner_settings",
+      "icon": "settings",
+      "title": "Cleaner Settings",
+      "description": "A calmer Settings hub with your profile card, grouped rows, live status chips, merged connection checks, and collapsible notification health.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "new_logo_intro",
+      "icon": "sparkles",
+      "title": "New logo and opening animation",
+      "description": "Meet the new Orb-i app icon, matching dark splash screen, and smooth floating intro animation with tap-to-skip and reduced-motion support.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "smoother_faster",
+      "icon": "bolt",
+      "title": "Smoother and faster",
+      "description": "Trimmed unused icon packages, switched the in-app mark to pure vector painting, and kept every screen crisp in light and dark modes.",
       "tryItLabel": null,
       "tryItAction": null
     }

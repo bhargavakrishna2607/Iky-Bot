@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **Direct Feedback Inbox (`Settings → Help & feedback`)**: Added a live Cloudflare Worker + KV inbox (`POST /v1/reports`, 180-day retention, `FeedbackGuard` idempotency and rate limits, optional Telegram alerts), `scripts/read_feedback.ps1`, `docs/feedback-inbox.md`, redesigned feedback form with `"Include app info"` plain-language toggle, `"My reports"` status list with Retry, and `"Share another way"` fallback on failure.
+- **New Orb-i Logo & Opening Animation**: Designed the vector `Orb-i` icon (plus saved `Wave-i` and `Halo-i` alternatives in `design/logo-alternatives/` and `scripts/switch_logo.ps1`), Android adaptive/monochrome/notification vector icons, README header artwork, midnight `#0E1014` splash with Android 12+ animated vector drawable, 2.8s single-controller Flutter floating intro with tap-to-skip and 600ms reduced-motion fade, and **Replay intro** in hidden diagnostics.
+
+### Changed
+- **Redesigned Settings Hub**: Rebuilt **Settings** with a top profile card, grouped calm sections (`You`, `Accounts`, `Alerts`, `Controls`, `Look & feel`, `Safety`, `Help`), reusable `SettingsSection`/`SettingsTile`/`StatusChip` widgets, merged **Check connection**, single collapsible notifications health card, collapsible wake-word **Advanced** slider, separated **Danger zone**, and overflow menu inside **Updates & About**.
+- **Release & Polish Guards**: Hardened `scripts/release.ps1` to require `FEEDBACK_ENDPOINT` in public builds (zero vendor keys, blocking `ADMIN_TOKEN`, Telegram token regex scan) and removed stale `flutter_launcher_icons`/`flutter_native_splash` configs and unused dependencies.
+
 ## [2.1.2] - 2026-12-23
 
 ### Fixed
