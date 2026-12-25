@@ -3655,7 +3655,9 @@ void main() {
           ),
         ),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(done, isFalse);
+      await tester.pump(const Duration(milliseconds: 350));
       expect(done, isTrue);
 
       bool skipped = false;

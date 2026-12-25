@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'help_feedback_screen.dart';
 import 'iky_live_screen.dart';
+import '../widgets/iky_intro_overlay.dart';
 
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
@@ -601,6 +602,23 @@ void showDiagnosticLogSheet(BuildContext context, IkyPalette pal) {
                                 },
                                 icon: const Icon(Icons.data_object_rounded, size: 17),
                                 label: const Text('Preview feedback JSON'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.of(c).push(
+                                    PageRouteBuilder<void>(
+                                      opaque: false,
+                                      pageBuilder: (rCtx, _, __) =>
+                                          IkyIntroOverlay(
+                                        appReady: true,
+                                        onFinished: () =>
+                                            Navigator.of(rCtx).maybePop(),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.replay_rounded, size: 17),
+                                label: const Text('Replay intro'),
                               ),
                             ],
                           ),

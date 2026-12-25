@@ -7,32 +7,35 @@
             android:height="108dp"
             android:viewportWidth="108"
             android:viewportHeight="108">
-            <group android:name="badge_group"
-                android:pivotX="54"
-                android:pivotY="54">
-                <path
-                    android:name="badge_bg"
-                    android:fillColor="#141414"
-                    android:pathData="M54,18 C73.88,18 90,34.12 90,54 C90,73.88 73.88,90 54,90 C34.12,90 18,73.88 18,54 C18,34.12 34.12,18 54,18 Z" />
-            </group>
             <path
                 android:name="i_stem"
-                android:pathData="M54,73 L54,48"
-                android:strokeColor="#F9F7F1"
-                android:strokeWidth="10.5"
+                android:pathData="M54,79 L54,53"
+                android:strokeColor="#F4F6FA"
+                android:strokeWidth="15"
                 android:strokeLineCap="round"
                 android:trimPathEnd="0" />
             <group
-                android:name="dot_group"
+                android:name="orb_group"
                 android:pivotX="54"
-                android:pivotY="33"
-                android:translateY="-14"
-                android:scaleX="0.2"
-                android:scaleY="0.2">
+                android:pivotY="34"
+                android:translateY="-18"
+                android:scaleX="0.25"
+                android:scaleY="0.25">
                 <path
-                    android:name="i_dot"
-                    android:fillColor="#F5E6A3"
-                    android:pathData="M54,27 A6,6 0 1,1 53.99,27 Z" />
+                    android:name="orb_dot"
+                    android:pathData="M54,22.5 A11.5,11.5 0 1,1 53.99,22.5 Z">
+                    <aapt:attr name="android:fillColor">
+                        <gradient
+                            android:startX="44"
+                            android:startY="24"
+                            android:endX="64"
+                            android:endY="44"
+                            android:type="linear">
+                            <item android:offset="0" android:color="#FFB49FF5"/>
+                            <item android:offset="1" android:color="#FF6FE3C8"/>
+                        </gradient>
+                    </aapt:attr>
+                </path>
             </group>
         </vector>
     </aapt:attr>
@@ -40,38 +43,38 @@
         <aapt:attr name="android:animation">
             <objectAnimator
                 android:propertyName="trimPathEnd"
-                android:startOffset="40"
-                android:duration="380"
+                android:startOffset="100"
+                android:duration="420"
                 android:valueFrom="0"
                 android:valueTo="1"
                 android:valueType="floatType"
                 android:interpolator="@android:interpolator/fast_out_slow_in" />
         </aapt:attr>
     </target>
-    <target android:name="dot_group">
+    <target android:name="orb_group">
         <aapt:attr name="android:animation">
             <set android:ordering="together">
                 <objectAnimator
                     android:propertyName="translateY"
-                    android:startOffset="160"
-                    android:duration="420"
-                    android:valueFrom="-14"
+                    android:startOffset="60"
+                    android:duration="560"
+                    android:valueFrom="-18"
                     android:valueTo="0"
                     android:valueType="floatType"
                     android:interpolator="@android:interpolator/overshoot" />
                 <objectAnimator
                     android:propertyName="scaleX"
-                    android:startOffset="160"
-                    android:duration="380"
-                    android:valueFrom="0.2"
+                    android:startOffset="60"
+                    android:duration="460"
+                    android:valueFrom="0.25"
                     android:valueTo="1"
                     android:valueType="floatType"
                     android:interpolator="@android:interpolator/overshoot" />
                 <objectAnimator
                     android:propertyName="scaleY"
-                    android:startOffset="160"
-                    android:duration="380"
-                    android:valueFrom="0.2"
+                    android:startOffset="60"
+                    android:duration="460"
+                    android:valueFrom="0.25"
                     android:valueTo="1"
                     android:valueType="floatType"
                     android:interpolator="@android:interpolator/overshoot" />
