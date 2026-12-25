@@ -7,6 +7,8 @@ proxy/.dev.vars
 env.json
 app/env.json
 !app/env.example.json
+.secrets/
+feedback-inbox/
 
 # OAuth & Service Credentials
 credentials.json

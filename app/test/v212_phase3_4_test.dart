@@ -58,13 +58,13 @@ void main() {
       expect(capturedShareArgs, isNull);
 
       endpointFail = true;
-      final fallbackToEmail = await both.submitFeedback(
+      final fallbackToQueue = await both.submitFeedback(
         type: FeedbackType.bug,
         message: 'Endpoint down',
         includeDiagnostics: false,
       );
-      expect(fallbackToEmail.queuedOffline, isTrue);
-      expect(capturedShareArgs?['recipientEmail'], 'dev@example.com');
+      expect(fallbackToQueue.queuedOffline, isTrue);
+      expect(capturedShareArgs, isNull);
 
       // Email-only with share sheet failing -> mailto fallback
       final emailOnly = FeedbackService(
@@ -89,7 +89,7 @@ void main() {
       expect(capturedMailto!.path, 'dev@example.com');
     });
 
-    testWidgets('HelpFeedbackScreen hides "Send to developer" when unconfigured and shows it when configured', (tester) async {
+    testWidgets('HelpFeedbackScreen enforces min 10 chars, shows Send, hides Share another way until failure, and lists My reports', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -104,30 +104,14 @@ void main() {
         skipPlatformInit: true,
       );
 
-      // Unconfigured public build
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: settings),
-            ChangeNotifierProvider.value(value: secrets),
-            Provider.value(value: FeedbackService(skipPlatformInit: true)),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const HelpFeedbackScreen(),
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.scrollUntilVisible(
-        find.text('Share another way'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Send to developer'), findsNothing);
-      expect(find.text('Share another way'), findsOneWidget);
+      final client = MockClient((req) async {
+        final decoded = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({'ok': true, 'id': decoded['reference_id']}),
+          201,
+        );
+      });
 
-      // Configured with FEEDBACK_EMAIL
       await tester.pumpWidget(
         MultiProvider(
           providers: [
@@ -135,8 +119,9 @@ void main() {
             ChangeNotifierProvider.value(value: secrets),
             Provider.value(
               value: FeedbackService(
+                httpClient: client,
                 skipPlatformInit: true,
-                feedbackEmailOverride: 'dev@example.com',
+                endpointOverride: 'https://feedback.example.invalid',
               ),
             ),
           ],
@@ -147,17 +132,31 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Send'), findsOneWidget);
+      expect(find.text('Share another way'), findsNothing);
+      expect(find.text('See exactly what will be sent'), findsNothing);
+
+      // Too short -> validation error
+      await tester.enterText(find.byType(TextField), 'short');
       await tester.scrollUntilVisible(
-        find.text('Goes to the Iky developer. Nothing is sent without your tap.'),
+        find.text('Send'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Send to developer'), findsOneWidget);
-      expect(find.text('Share another way'), findsOneWidget);
-      expect(
-        find.text('Goes to the Iky developer. Nothing is sent without your tap.'),
-        findsOneWidget,
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('Please write at least 10 characters.'), findsOneWidget);
+
+      // Valid message -> success state + My reports
+      await tester.enterText(
+        find.byType(TextField),
+        'This is a valid test bug report',
       );
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Thanks! Report IKY-'), findsOneWidget);
+      expect(find.text('My reports'), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
       await db.close();
     });
   });

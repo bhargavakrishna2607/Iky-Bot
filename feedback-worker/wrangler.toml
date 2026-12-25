@@ -4,4 +4,17 @@ compatibility_date = "2025-12-01"
 
 [vars]
 RATE_LIMIT_PER_HOUR = "10"
-MAX_BODY_BYTES = "1572864"
+RATE_LIMIT_PER_INSTALL_HOUR = "10"
+MAX_BODY_BYTES = "2200000"
+
+[[kv_namespaces]]
+binding = "FEEDBACK_KV"
+id = "085d3a988ef844c58944b45f766219ee"
+
+[[durable_objects.bindings]]
+name = "FEEDBACK_GUARD"
+class_name = "FeedbackGuard"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FeedbackGuard"]

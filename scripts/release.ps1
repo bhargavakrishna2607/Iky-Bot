@@ -8,7 +8,9 @@
     [switch]$SkipChecks,
     [switch]$SkipCommit,
     [switch]$SkipPush,
-    [switch]$SkipUpload
+    [switch]$SkipUpload,
+    [switch]$AllowEmptyFeedbackEndpoint,
+    [string]$OutputDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,12 +70,15 @@ if ((Test-Path $ChangelogPath) -and (-not $DryRun)) {
     }
 }
 
-# 4. Build configuration: PUBLIC mode builds with NO key defines; -Dev reads local gitignored keys
+# 4. Build configuration:
+#    - PUBLIC mode passes ONLY non-secret FEEDBACK_ENDPOINT (never vendor keys or --dart-define-from-file).
+#    - -Dev reads local gitignored keys via env.json.
 $DartDefineArgs = @()
+$PublicFeedbackEndpoint = ""
+$AppEnvJson = Join-Path $AppDir "env.json"
 if ($Dev) {
     $RootEnv = Join-Path $RootDir ".env"
     $AppEnv = Join-Path $AppDir ".env"
-    $AppEnvJson = Join-Path $AppDir "env.json"
     $needGenerate = $true
     if (Test-Path $AppEnvJson) {
         try {
@@ -98,6 +103,29 @@ if ($Dev) {
         throw "DEV build requires non-empty GEMINI_API_KEY and ELEVENLABS_API_KEY in local gitignored env files."
     }
     $DartDefineArgs += "--dart-define-from-file=env.json"
+} else {
+    if (Test-Path $AppEnvJson) {
+        try {
+            $pubEnvObj = Get-Content -Path $AppEnvJson -Raw -Encoding UTF8 | ConvertFrom-Json
+            $rawEp = if ($null -ne $pubEnvObj.FEEDBACK_ENDPOINT) { $pubEnvObj.FEEDBACK_ENDPOINT.ToString().Trim() } else { "" }
+            if (-not [string]::IsNullOrWhiteSpace($rawEp)) {
+                if (-not $rawEp.StartsWith("https://")) {
+                    throw "FEEDBACK_ENDPOINT must start with https:// for PUBLIC builds."
+                }
+                if ($rawEp -match 'AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,}|sk_[0-9A-Za-z]{20,}|(github_pat_|ghp_)[0-9A-Za-z_]{10,}|\d{8,11}:[A-Za-z0-9_-]{35}') {
+                    throw "FEEDBACK_ENDPOINT failed secret pattern safety check."
+                }
+                $PublicFeedbackEndpoint = $rawEp
+                $DartDefineArgs += "--dart-define=FEEDBACK_ENDPOINT=$PublicFeedbackEndpoint"
+                Write-Host "==> PUBLIC build includes non-secret FEEDBACK_ENDPOINT (zero vendor keys)." -ForegroundColor Cyan
+            }
+        } catch {
+            if ($_.Exception.Message -match '^FEEDBACK_ENDPOINT ') { throw }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($PublicFeedbackEndpoint) -and (-not $AllowEmptyFeedbackEndpoint)) {
+        throw "PUBLIC build requires non-empty FEEDBACK_ENDPOINT in app\env.json (deploy feedback-worker first, or pass -AllowEmptyFeedbackEndpoint only for local testing)."
+    }
 }
 
 # 5. Run static analysis, unit/widget tests, and signed release build
@@ -163,13 +191,19 @@ if ($Arm64Bytes -gt 33554432) {
 }
 
 # 6. Write public release artifacts & SHA256SUMS.txt
-Get-ChildItem -Path $RootDir -Filter "IkyBot-*.apk" | Remove-Item -Force
+$ArtifactDir = if ([string]::IsNullOrWhiteSpace($OutputDir)) { $RootDir } else { $OutputDir }
+if (-not (Test-Path $ArtifactDir)) {
+    New-Item -ItemType Directory -Path $ArtifactDir -Force | Out-Null
+}
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    Get-ChildItem -Path $ArtifactDir -Filter "IkyBot-*.apk" | Remove-Item -Force
+}
 $Arm64Name = "IkyBot-$CleanVer-arm64-v8a.apk"
 $Armv7Name = "IkyBot-$CleanVer-armeabi-v7a.apk"
-$Arm64Out = Join-Path $RootDir $Arm64Name
-$Armv7Out = Join-Path $RootDir $Armv7Name
-$SumsOut = Join-Path $RootDir "SHA256SUMS.txt"
-$LatestJsonOut = Join-Path $RootDir "latest.json"
+$Arm64Out = Join-Path $ArtifactDir $Arm64Name
+$Armv7Out = Join-Path $ArtifactDir $Armv7Name
+$SumsOut = Join-Path $ArtifactDir "SHA256SUMS.txt"
+$LatestJsonOut = Join-Path $ArtifactDir "latest.json"
 
 Copy-Item -Path $Arm64Built -Destination $Arm64Out -Force
 Copy-Item -Path $Armv7Built -Destination $Armv7Out -Force
@@ -177,11 +211,21 @@ Copy-Item -Path $Armv7Built -Destination $Armv7Out -Force
 # 7. Unzip and scan EVERY public APK binary & entry for secrets, emails, or personal data
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Test-PublicApkClean {
-    param([string]$ApkPath)
+    param(
+        [string]$ApkPath,
+        [string]$ExpectedFeedbackEndpoint = ""
+    )
     $apkFile = Split-Path -Leaf $ApkPath
     $hits = New-Object System.Collections.Generic.List[string]
     $placeholders = @("you@gmail.com", "your.email@gmail.com", "example@gmail.com")
     $allowedFeedbackEmail = ""
+    $adminTokenPath = Join-Path $RootDir ".secrets\feedback_admin_token"
+    $forbiddenAdminToken = ""
+    if (Test-Path $adminTokenPath) {
+        try {
+            $forbiddenAdminToken = (Get-Content -Path $adminTokenPath -Raw -Encoding UTF8).Trim()
+        } catch {}
+    }
     $appEnvPath = Join-Path $AppDir "env.json"
     if (Test-Path $appEnvPath) {
         try {
@@ -195,10 +239,12 @@ function Test-PublicApkClean {
     $rxAq = [regex]'AQ\.[0-9A-Za-z_-]{30,}'
     $rxSk = [regex]'sk_[0-9A-Za-z]{24,}'
     $rxGh = [regex]'(github_pat_[0-9A-Za-z_]{10,}|ghp_[0-9A-Za-z]{20,})'
+    $rxTg = [regex]'\b\d{8,11}:[A-Za-z0-9_-]{35}\b'
     $rxPriv = [regex]'-----BEGIN[^-]*PRIVATE KEY-----'
     $rxGmail = [regex]'(?i)[A-Za-z0-9._%+-]+@gmail\.com'
     $localUser = ($env:USERNAME -replace '[^A-Za-z0-9]', '')
     $rxName = if ($localUser.Length -ge 4) { [regex]("(?i)" + [regex]::Escape($localUser)) } else { $null }
+    $foundExpectedEndpoint = $false
 
     $zip = [System.IO.Compression.ZipFile]::OpenRead($ApkPath)
     try {
@@ -207,8 +253,17 @@ function Test-PublicApkClean {
             $ms = New-Object System.IO.MemoryStream
             $stream = $entry.Open()
             try { $stream.CopyTo($ms) } finally { $stream.Dispose() }
-            $text = [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+            $rawBytes = $ms.ToArray()
             $ms.Dispose()
+            $text = [System.Text.Encoding]::UTF8.GetString($rawBytes)
+
+            if ($ExpectedFeedbackEndpoint -ne "" -and $entry.FullName -match '^lib/.+/libapp\.so$') {
+                $ascii = [System.Text.Encoding]::ASCII.GetString($rawBytes)
+                $utf16 = [System.Text.Encoding]::Unicode.GetString($rawBytes)
+                if ($ascii.Contains($ExpectedFeedbackEndpoint) -or $utf16.Contains($ExpectedFeedbackEndpoint)) {
+                    $foundExpectedEndpoint = $true
+                }
+            }
 
             if ($rxAiza.IsMatch($text)) { $hits.Add("$($entry.FullName): AIza key pattern") }
             if ($rxAq.IsMatch($text)) { $hits.Add("$($entry.FullName): AQ. key pattern") }
@@ -218,7 +273,11 @@ function Test-PublicApkClean {
                 }
             }
             if ($rxGh.IsMatch($text)) { $hits.Add("$($entry.FullName): GitHub token pattern") }
+            if ($rxTg.IsMatch($text)) { $hits.Add("$($entry.FullName): Telegram bot token pattern") }
             if ($rxPriv.IsMatch($text)) { $hits.Add("$($entry.FullName): PEM private key header") }
+            if ($forbiddenAdminToken.Length -ge 16 -and $text.Contains($forbiddenAdminToken)) {
+                $hits.Add("$($entry.FullName): feedback ADMIN_TOKEN leak")
+            }
             foreach ($m in $rxGmail.Matches($text)) {
                 $valLower = $m.Value.ToLowerInvariant()
                 if (($placeholders -notcontains $valLower) -and ($valLower -ne $allowedFeedbackEmail)) {
@@ -241,12 +300,16 @@ function Test-PublicApkClean {
         $detail = ($hits | Select-Object -Unique) -join "; "
         throw "PUBLIC APK SECURITY SCAN FAILED for ${apkFile}: $detail"
     }
+    if ($ExpectedFeedbackEndpoint -ne "" -and (-not $foundExpectedEndpoint)) {
+        throw "PUBLIC APK ENDPOINT CHECK FAILED for ${apkFile}: configured FEEDBACK_ENDPOINT not detected in libapp.so"
+    }
     $mb = [Math]::Round(((Get-Item $ApkPath).Length) / 1MB, 2)
-    Write-Host "==> APK scan PASSED ($apkFile, ${mb} MB): 0 secret/PII hits" -ForegroundColor Green
+    $epNote = if ($ExpectedFeedbackEndpoint -ne "") { "; FEEDBACK_ENDPOINT verified" } else { "" }
+    Write-Host "==> APK scan PASSED ($apkFile, ${mb} MB): 0 secret/PII hits$epNote" -ForegroundColor Green
 }
 
-Test-PublicApkClean -ApkPath $Arm64Out
-Test-PublicApkClean -ApkPath $Armv7Out
+Test-PublicApkClean -ApkPath $Arm64Out -ExpectedFeedbackEndpoint $PublicFeedbackEndpoint
+Test-PublicApkClean -ApkPath $Armv7Out -ExpectedFeedbackEndpoint $PublicFeedbackEndpoint
 
 $ShaArm64 = (Get-FileHash -Path $Arm64Out -Algorithm SHA256).Hash.ToLowerInvariant()
 $ShaArmv7 = (Get-FileHash -Path $Armv7Out -Algorithm SHA256).Hash.ToLowerInvariant()

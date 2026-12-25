@@ -207,6 +207,7 @@ void main() {
       unawaited(voiceService.prewarmTls());
       unawaited(emailService.prewarmCache());
       unawaited(wakeWordService.initialize());
+      unawaited(feedbackService.retryPendingQueue());
       if (secretStore.hasGoogleAuth) {
         unawaited(googleAuthService.restoreSessionSilently());
       }

@@ -106,6 +106,16 @@ See [docs/](docs/setup.md) for architecture, release signing, and troubleshootin
 
 ---
 
+## Feedback Inbox
+
+Users send bugs and suggestions from **Settings → Help & feedback** straight into a Cloudflare KV-backed inbox (`feedback-worker/`, 180-day expiry). See [docs/feedback-inbox.md](docs/feedback-inbox.md) for admin commands.
+
+To review incoming reports with Antigravity:
+
+> `Run scripts\read_feedback.ps1 -New and summarize the issues`
+
+---
+
 ## FAQ
 
 **Does Iky cost anything?**  

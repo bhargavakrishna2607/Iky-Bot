@@ -3130,7 +3130,8 @@ class PrivacySettingsScreen extends StatelessWidget {
                 '• Reply text is sent to ElevenLabs only if you add a voice key.\n'
                 '• Email and calendar data are read on the phone and only sent to Gemini when you ask about them.\n'
                 '• Optional "Hey Iky" wake word audio stays 100% on-device; nothing is recorded or sent until you trigger it.\n'
-                '• No Iky server, no analytics, and no ads.',
+                '• Feedback reports are sent only when you tap Send: your message, optional screenshot, and (if toggled on) scrubbed app version, device model, speed, and permission status — never chats, keys, emails, or names.\n'
+                '• No analytics, and no ads.',
                 style: TextStyle(
                   fontSize: 14,
                   height: 1.5,

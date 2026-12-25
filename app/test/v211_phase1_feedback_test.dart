@@ -177,7 +177,7 @@ void main() {
       expect(okRes.referenceId, postedRef);
       expect(shareCalled, isFalse);
 
-      // Failure queues offline and falls back to share sheet
+      // Failure queues offline (share sheet is NOT auto-opened — shown as secondary link in UI)
       shouldFail = true;
       final failRes = await svc.submitFeedback(
         type: FeedbackType.bug,
@@ -185,8 +185,8 @@ void main() {
         includeDiagnostics: false,
       );
       expect(failRes.queuedOffline, isTrue);
-      expect(failRes.openedShareSheet, isTrue);
-      expect(shareCalled, isTrue);
+      expect(failRes.openedShareSheet, isFalse);
+      expect(shareCalled, isFalse);
       expect(await svc.getPendingQueueCount(), 1);
 
       // Retry drains queue once endpoint recovers
@@ -196,7 +196,7 @@ void main() {
       expect(await svc.getPendingQueueCount(), 0);
     });
 
-    testWidgets('HelpFeedbackScreen keeps reported reply OFF until explicitly toggled, and Settings links to it', (tester) async {
+    testWidgets('HelpFeedbackScreen uses plain app info toggle, removes JSON preview, and keeps reported reply OFF until toggled', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -223,7 +223,10 @@ void main() {
         skipPlatformInit: true,
         autoInit: false,
       );
-      final fb = FeedbackService(skipPlatformInit: true);
+      final fb = FeedbackService(
+        skipPlatformInit: true,
+        endpointOverride: 'https://feedback.example.invalid',
+      );
 
       await tester.pumpWidget(
         MultiProvider(
@@ -248,23 +251,17 @@ void main() {
 
       expect(find.text('Help & feedback'), findsOneWidget);
       expect(find.text('Wrong or cut-off reply'), findsOneWidget);
-      expect(find.text('Include this message'), findsOneWidget);
+      expect(find.text('Include app info'), findsOneWidget);
+      expect(find.text('See exactly what will be sent'), findsNothing);
+      expect(find.text('Share another way'), findsNothing);
+      expect(find.text('Include this reply'), findsOneWidget);
+      final replySwitch = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+      expect(replySwitch.value, isFalse);
 
-      // Open preview: reported_reply must NOT appear while switch is OFF
-      await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+      // Info icon opens plain-language sheet (no JSON)
+      await tester.tap(find.byIcon(Icons.info_outline_rounded));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('See exactly what will be sent'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('See exactly what will be sent'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Cut-off sample reply text'), findsNothing);
-
-      // Toggle ON inside preview -> text appears
-      await tester.tap(find.byType(SwitchListTile).last);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Cut-off sample reply text'), findsOneWidget);
-
-      // Close preview sheet before rendering SettingsScreen
+      expect(find.text('What app info includes'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
 

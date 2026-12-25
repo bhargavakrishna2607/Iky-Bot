@@ -426,6 +426,56 @@ class FeedbackPrivacySanitizer {
   }
 }
 
+enum _FeedbackPostStatus {
+  sent,
+  rateLimited,
+  conflict,
+  inProgress,
+  rejected,
+  failed,
+}
+
+enum FeedbackReportLocalStatus { sent, queued, failed }
+
+class FeedbackReportSummary {
+  final String id;
+  final String typeLabel;
+  final String messageSnippet;
+  final FeedbackReportLocalStatus status;
+  final String createdAtIso;
+
+  const FeedbackReportSummary({
+    required this.id,
+    required this.typeLabel,
+    required this.messageSnippet,
+    required this.status,
+    required this.createdAtIso,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type_label': typeLabel,
+        'message_snippet': messageSnippet,
+        'status': status.name,
+        'created_at': createdAtIso,
+      };
+
+  factory FeedbackReportSummary.fromJson(Map<String, dynamic> json) {
+    final stRaw = (json['status'] ?? 'sent').toString();
+    final st = FeedbackReportLocalStatus.values.firstWhere(
+      (e) => e.name == stRaw,
+      orElse: () => FeedbackReportLocalStatus.sent,
+    );
+    return FeedbackReportSummary(
+      id: (json['id'] ?? '').toString(),
+      typeLabel: (json['type_label'] ?? 'Feedback').toString(),
+      messageSnippet: (json['message_snippet'] ?? '').toString(),
+      status: st,
+      createdAtIso: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
 /// Builds bounded (<= 16 KB), privacy-safe diagnostic JSON snapshots for feedback reports.
 class FeedbackService {
   static const MethodChannel _systemChannel = MethodChannel('iky/system');
@@ -434,8 +484,13 @@ class FeedbackService {
   static const String _buildFeedbackEmail =
       String.fromEnvironment('FEEDBACK_EMAIL');
   static const String _prefQueueKey = 'iky_feedback_offline_queue_v1';
+  static const String _prefMyReportsKey = 'iky_feedback_my_reports_v1';
+  static const String _prefInstallIdKey = 'iky_feedback_install_id_v1';
   static const int maxDiagnosticsBytes = 16 * 1024;
+  static const int maxScreenshotBytes = 1572864; // 1.5 MiB
   static const int maxQueueItems = 10;
+  static const int maxMyReports = 30;
+  static const int minMessageChars = 10;
 
   final http.Client? _httpClient;
   final String _endpointOverride;
@@ -466,6 +521,101 @@ class FeedbackService {
 
   String get endpointUrl => _endpointOverride.trim();
   bool get hasDirectEndpoint => endpointUrl.startsWith('https://');
+  Uri get submitUri {
+    final parsed = Uri.parse(endpointUrl);
+    if (parsed.path.isEmpty || parsed.path == '/') {
+      return parsed.replace(path: '/v1/reports');
+    }
+    return parsed;
+  }
+
+  Future<String> _getOrCreateInstallId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = (prefs.getString(_prefInstallIdKey) ?? '').trim();
+      if (existing.isNotEmpty) return existing;
+      final rng = Random.secure();
+      const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+      final id = 'inst-${List.generate(16, (_) => chars[rng.nextInt(chars.length)]).join()}';
+      await prefs.setString(_prefInstallIdKey, id);
+      return id;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<List<FeedbackReportSummary>> getMyReports() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList(_prefMyReportsKey) ?? const [];
+      final out = <FeedbackReportSummary>[];
+      for (final item in raw) {
+        try {
+          out.add(FeedbackReportSummary.fromJson(
+            jsonDecode(item) as Map<String, dynamic>,
+          ));
+        } catch (_) {}
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _recordMyReport({
+    required String id,
+    required String typeLabel,
+    required String message,
+    required FeedbackReportLocalStatus status,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = await getMyReports();
+      final clean = FeedbackPrivacySanitizer.scrub(message.trim())
+          .replaceAll(RegExp(r'\s+'), ' ');
+      final snippet = clean.length > 72 ? '${clean.substring(0, 72)}…' : clean;
+      final updated = <FeedbackReportSummary>[
+        FeedbackReportSummary(
+          id: id,
+          typeLabel: typeLabel,
+          messageSnippet: snippet,
+          status: status,
+          createdAtIso: DateTime.now().toUtc().toIso8601String(),
+        ),
+        ...existing.where((r) => r.id != id),
+      ];
+      final trimmed = updated.take(maxMyReports).toList();
+      await prefs.setStringList(
+        _prefMyReportsKey,
+        trimmed.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _updateMyReportStatus(
+    String id,
+    FeedbackReportLocalStatus status,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = await getMyReports();
+      final updated = existing
+          .map((r) => r.id == id
+              ? FeedbackReportSummary(
+                  id: r.id,
+                  typeLabel: r.typeLabel,
+                  messageSnippet: r.messageSnippet,
+                  status: status,
+                  createdAtIso: r.createdAtIso,
+                )
+              : r)
+          .toList();
+      await prefs.setStringList(
+        _prefMyReportsKey,
+        updated.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+    } catch (_) {}
+  }
   String get feedbackEmail => _feedbackEmailOverride.trim();
   bool get hasFeedbackEmail =>
       feedbackEmail.isNotEmpty && feedbackEmail.contains('@');
@@ -479,7 +629,7 @@ class FeedbackService {
   static String generateReferenceId() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final rng = Random.secure();
-    final suffix = List.generate(4, (_) => chars[rng.nextInt(chars.length)]).join();
+    final suffix = List.generate(8, (_) => chars[rng.nextInt(chars.length)]).join();
     return 'IKY-$suffix';
   }
 
@@ -847,31 +997,96 @@ class FeedbackService {
 
     if (hasDirectEndpoint) {
       // Attempt direct HTTPS POST to configured Cloudflare Worker
-      final postOk = await _postEnvelope(envelope, screenshot: screenshot);
-      if (postOk) {
+      final outcome = await _postEnvelope(envelope, screenshot: screenshot);
+      if (outcome == _FeedbackPostStatus.sent) {
+        await _recordMyReport(
+          id: refId,
+          typeLabel: type.label,
+          message: message,
+          status: FeedbackReportLocalStatus.sent,
+        );
         DiagnosticLogService.instance
             .log('Feedback', 'Sent direct report $refId');
         return FeedbackSubmitResult(
           sentDirectly: true,
           referenceId: refId,
-          message: 'Thanks, your reference is $refId',
+          message: 'Thanks! Report $refId sent',
         );
       }
 
-      // Queue for retry when offline/error AND fall back automatically to email/share sheet
+      if (outcome == _FeedbackPostStatus.rateLimited) {
+        await _recordMyReport(
+          id: refId,
+          typeLabel: type.label,
+          message: message,
+          status: FeedbackReportLocalStatus.failed,
+        );
+        return FeedbackSubmitResult(
+          queuedOffline: false,
+          referenceId: refId,
+          message:
+              'Too many reports sent recently. Please try again in a bit ($refId).',
+        );
+      }
+
+      if (outcome == _FeedbackPostStatus.conflict) {
+        await _recordMyReport(
+          id: refId,
+          typeLabel: type.label,
+          message: message,
+          status: FeedbackReportLocalStatus.failed,
+        );
+        return FeedbackSubmitResult(
+          queuedOffline: false,
+          referenceId: refId,
+          message:
+              'This report reference was already used with different details ($refId). Please send again.',
+        );
+      }
+
+      if (outcome == _FeedbackPostStatus.rejected) {
+        await _recordMyReport(
+          id: refId,
+          typeLabel: type.label,
+          message: message,
+          status: FeedbackReportLocalStatus.failed,
+        );
+        return FeedbackSubmitResult(
+          queuedOffline: false,
+          referenceId: refId,
+          message:
+              "Couldn't upload report ($refId). Please shorten the message or screenshot and try again.",
+        );
+      }
+
+      if (outcome == _FeedbackPostStatus.inProgress) {
+        await _enqueueOffline(envelope, screenshotPath: screenshot?.path);
+        await _recordMyReport(
+          id: refId,
+          typeLabel: type.label,
+          message: message,
+          status: FeedbackReportLocalStatus.queued,
+        );
+        return FeedbackSubmitResult(
+          queuedOffline: true,
+          referenceId: refId,
+          message:
+              'Report delivery is still in progress ($refId). Saved to retry automatically.',
+        );
+      }
+
+      // Queue for automatic retry when offline/timeout/5xx (UI shows Share another way link)
       await _enqueueOffline(envelope, screenshotPath: screenshot?.path);
-      final shared = await shareViaSheet(
-        reportEnvelope: envelope,
-        screenshot: screenshot,
-        addressToDeveloper: hasFeedbackEmail,
+      await _recordMyReport(
+        id: refId,
+        typeLabel: type.label,
+        message: message,
+        status: FeedbackReportLocalStatus.queued,
       );
       return FeedbackSubmitResult(
         queuedOffline: true,
-        openedShareSheet: shared,
         referenceId: refId,
-        message: shared
-            ? "Couldn't send directly — queued for retry ($refId) and opened ${hasFeedbackEmail ? 'email draft' : 'share sheet'}."
-            : "Couldn't send directly — saved to retry when online ($refId).",
+        message: "Saved offline — we'll retry sending $refId automatically.",
       );
     }
 
@@ -925,29 +1140,51 @@ class FeedbackService {
     );
   }
 
-  Future<bool> _postEnvelope(
+  Future<_FeedbackPostStatus> _postEnvelope(
     Map<String, dynamic> envelope, {
     PickedScreenshot? screenshot,
   }) async {
     final client = _httpClient ?? http.Client();
     try {
       final payload = Map<String, dynamic>.from(envelope);
+      final installId = await _getOrCreateInstallId();
+      if (installId.isNotEmpty) {
+        payload['install_id'] = installId;
+      }
       if (screenshot != null && screenshot.path.isNotEmpty) {
         final f = File(screenshot.path);
-        if (f.existsSync() && f.lengthSync() <= 1100000) {
+        if (f.existsSync() && f.lengthSync() <= maxScreenshotBytes) {
           payload['screenshot_jpeg_base64'] = base64Encode(await f.readAsBytes());
         }
       }
       final resp = await client
           .post(
-            Uri.parse(endpointUrl),
+            submitUri,
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 10));
-      return resp.statusCode >= 200 && resp.statusCode < 300;
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return _FeedbackPostStatus.sent;
+      }
+      if (resp.statusCode == 429) {
+        return _FeedbackPostStatus.rateLimited;
+      }
+      if (resp.statusCode == 409) {
+        try {
+          final decoded = jsonDecode(resp.body);
+          if (decoded is Map && decoded['in_progress'] == true) {
+            return _FeedbackPostStatus.inProgress;
+          }
+        } catch (_) {}
+        return _FeedbackPostStatus.conflict;
+      }
+      if (resp.statusCode == 400 || resp.statusCode == 413) {
+        return _FeedbackPostStatus.rejected;
+      }
+      return _FeedbackPostStatus.failed;
     } catch (_) {
-      return false;
+      return _FeedbackPostStatus.failed;
     } finally {
       if (_httpClient == null) client.close();
     }
@@ -993,14 +1230,24 @@ class FeedbackService {
           final decoded = jsonDecode(item) as Map<String, dynamic>;
           final env = Map<String, dynamic>.from(decoded['envelope'] as Map);
           final imgPath = decoded['screenshot_path']?.toString();
-          final ok = await _postEnvelope(
+          final status = await _postEnvelope(
             env,
             screenshot: imgPath != null && imgPath.isNotEmpty
                 ? PickedScreenshot(path: imgPath, name: 'queued.jpg', bytes: 0)
                 : null,
           );
-          if (ok) {
+          if (status == _FeedbackPostStatus.sent) {
             sent++;
+            final rid = (env['reference_id'] ?? '').toString();
+            if (rid.isNotEmpty) {
+              await _updateMyReportStatus(rid, FeedbackReportLocalStatus.sent);
+            }
+          } else if (status == _FeedbackPostStatus.conflict ||
+              status == _FeedbackPostStatus.rejected) {
+            final rid = (env['reference_id'] ?? '').toString();
+            if (rid.isNotEmpty) {
+              await _updateMyReportStatus(rid, FeedbackReportLocalStatus.failed);
+            }
           } else {
             remaining.add(item);
           }

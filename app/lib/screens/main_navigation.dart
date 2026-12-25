@@ -185,7 +185,7 @@ class _MainNavigationState extends State<MainNavigation>
         backgroundColor: pal.card,
         title: const Text('Iky closed unexpectedly'),
         content: const Text(
-          'Would you like to preview and send a crash report? Nothing is sent automatically.',
+          'Would you like to send a crash report? Nothing is sent automatically.',
         ),
         actions: [
           TextButton(
@@ -194,7 +194,7 @@ class _MainNavigationState extends State<MainNavigation>
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Preview & send'),
+            child: const Text('Send report'),
           ),
         ],
       ),
