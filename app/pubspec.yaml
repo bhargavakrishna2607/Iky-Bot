@@ -43,8 +43,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
-  flutter_launcher_icons: ^0.14.3
-  flutter_native_splash: ^2.4.4
 
 flutter:
   uses-material-design: true
@@ -57,25 +55,3 @@ flutter:
           weight: 400
         - asset: assets/fonts/Poppins-SemiBold.ttf
           weight: 600
-
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "assets/icon/iky_logo.png"
-  adaptive_icon_background: "#141414"
-  adaptive_icon_foreground: "assets/icon/iky_foreground.png"
-  adaptive_icon_monochrome: "assets/icon/iky_monochrome.png"
-  remove_alpha_ios: true
-
-flutter_native_splash:
-  color: "#F9F7F1"
-  color_dark: "#121315"
-  image: "assets/icon/iky_badge.png"
-  android_12:
-    color: "#F9F7F1"
-    color_dark: "#121315"
-    image: "assets/icon/iky_badge.png"
-    icon_background_color: "#141414"
-    icon_background_color_dark: "#141414"
-  ios: false
-  web: false
