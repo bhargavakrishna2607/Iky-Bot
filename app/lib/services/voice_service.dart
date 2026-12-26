@@ -449,6 +449,8 @@ class VoiceService extends ChangeNotifier {
     var text = raw.trim();
     if (text.isEmpty) return '';
 
+    // Strip fenced code blocks first so embedded syntax never gets spoken.
+    text = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' Code is on screen. ');
     text = text.replaceAllMapped(
       RegExp(r'\[([^\]]+)\]\([^)]+\)'),
       (m) => m.group(1) ?? '',
@@ -457,12 +459,20 @@ class VoiceService extends ChangeNotifier {
 
     text = text
         .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'```[\s\S]*?```'), '')
         .replaceAll('**', '')
         .replaceAll('__', '')
         .replaceAll('`', '')
         .replaceAll(RegExp(r'^[\-\*•]\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'\s*>\s*'), ', then ')
+        .replaceAll(RegExp(r'\s*&\s*'), ' and ')
+        .replaceAll('|', ' ')
         .replaceAll('---', ' ');
+
+    // Remove inline emphasis markers (*word* / _word_) without touching snake_case identifiers.
+    text = text.replaceAllMapped(
+      RegExp(r'(^|[\s(])[_*]([^_\n*]+)[_*](?=[\s.,!?:;)]|$)'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
 
     text = text.replaceAll(
       RegExp(
@@ -506,10 +516,33 @@ class VoiceService extends ChangeNotifier {
   }
 
   static List<String> splitSentences(String cleanedText) {
+    final raw = cleanedText.trim();
+    if (raw.isEmpty) return const [];
+    // Protect common abbreviations and decimal numbers so speech doesn't break awkwardly.
+    const sentinel = '\u0007';
+    final protected = raw
+        .replaceAllMapped(
+          RegExp(r'\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|e\.g|i\.e)\.',
+              caseSensitive: false),
+          (m) => m.group(0)!.replaceAll('.', sentinel),
+        )
+        // Protect the internal dot of a.m./p.m. always; protect trailing dot mid-sentence only.
+        .replaceAllMapped(
+          RegExp(r'\b(a|p)\.m\.(?=\s+[A-Z])', caseSensitive: false),
+          (m) => '${m.group(1)}${sentinel}m.',
+        )
+        .replaceAllMapped(
+          RegExp(r'\b(a|p)\.m\.(?!\s+[A-Z])', caseSensitive: false),
+          (m) => '${m.group(1)}${sentinel}m$sentinel',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d)\.(\d)'),
+          (m) => '${m.group(1)}$sentinel${m.group(2)}',
+        );
     final matches =
-        RegExp(r'[^.!?]+(?:[.!?]+|$)').allMatches(cleanedText.trim());
+        RegExp(r'[^.!?]+(?:[.!?]+|$)').allMatches(protected);
     return matches
-        .map((m) => m.group(0)?.trim() ?? '')
+        .map((m) => (m.group(0) ?? '').replaceAll(sentinel, '.').trim())
         .where((s) => s.isNotEmpty)
         .toList();
   }

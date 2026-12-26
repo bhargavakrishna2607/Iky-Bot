@@ -505,6 +505,109 @@ class HomeScreen extends StatelessWidget {
                   },
                 ),
 
+                // Gentle, zero-cost on-device proactive suggestion strip
+                Builder(
+                  builder: (context) {
+                    final overdueCount = context.select<TaskProvider, int>(
+                      (tp) {
+                        final now = DateTime.now();
+                        final todayIso = DateFormat('yyyy-MM-dd').format(now);
+                        return tp.todos
+                            .where(
+                              (t) =>
+                                  !t.done &&
+                                  t.dueDate != null &&
+                                  t.dueDate!.compareTo(todayIso) < 0,
+                            )
+                            .length;
+                      },
+                    );
+                    final dueTodayCount = context.select<TaskProvider, int>(
+                      (tp) {
+                        final todayIso =
+                            DateFormat('yyyy-MM-dd').format(DateTime.now());
+                        return tp.todos
+                            .where((t) => !t.done && t.dueDate == todayIso)
+                            .length;
+                      },
+                    );
+                    final hour = DateTime.now().hour;
+                    String? nudgeText;
+                    String? nudgePrompt;
+                    IconData nudgeIcon = Icons.auto_awesome_rounded;
+                    Color nudgeTint = pal.tealTint;
+
+                    if (overdueCount > 0) {
+                      nudgeText = overdueCount == 1
+                          ? '1 overdue to-do — want to reschedule or knock it out?'
+                          : '$overdueCount overdue to-dos — want help prioritizing them?';
+                      nudgePrompt =
+                          'Show my overdue to-dos and suggest what to tackle first';
+                      nudgeIcon = Icons.schedule_rounded;
+                      nudgeTint = pal.coralTint;
+                    } else if (dueTodayCount >= 3) {
+                      nudgeText =
+                          '$dueTodayCount to-dos today — want a focused order of attack?';
+                      nudgePrompt =
+                          'Help me prioritize my to-dos and schedule for today';
+                      nudgeIcon = Icons.lightbulb_outline_rounded;
+                      nudgeTint = pal.purpleTint;
+                    } else if (hour >= 6 && hour < 11 && dueTodayCount > 0) {
+                      nudgeText =
+                          'Good morning — $dueTodayCount ${dueTodayCount == 1 ? 'item' : 'items'} queued for today.';
+                      nudgePrompt = 'Give me a concise morning briefing for today';
+                      nudgeIcon = Icons.wb_sunny_outlined;
+                      nudgeTint = pal.yellowTint;
+                    }
+
+                    if (nudgeText == null) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Pressable(
+                        onTap: () => _triggerQuickChat(context, nudgePrompt!),
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: nudgeTint,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: pal.border.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(nudgeIcon, size: 18, color: pal.textPrimary),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  nudgeText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 17,
+                                color: pal.textSecondary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
                 const SizedBox(height: 22),
 
                 // Quick Actions 2x2 Grid (full crisp labels, zero truncation)

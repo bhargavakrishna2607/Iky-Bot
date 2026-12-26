@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../utils/startup_trace.dart';
 
-/// Phase 4 — "Iky arrives and floats" cold-start opening choreography (2.8 s).
+/// Calm, crisp "Iky arrives and floats" cold-start opening choreography (2.0 s).
 /// - Single [AnimationController] + single [CustomPainter] inside [RepaintBoundary]
 /// - Runs concurrently with app initialization (never delays startup)
 /// - Holds gracefully at the floating phase if `appReady` is still false
@@ -17,7 +17,7 @@ class IkyIntroOverlay extends StatefulWidget {
     super.key,
     required this.appReady,
     required this.onFinished,
-    this.duration = const Duration(milliseconds: 2800),
+    this.duration = const Duration(milliseconds: 2000),
   });
 
   @override
@@ -238,7 +238,7 @@ class _IkyArrivesPainter extends CustomPainter {
 
     // 0.0-0.5s (0.000-0.178): ambient midnight glow fades in
     final glowIn = Curves.easeOut.transform((v / 0.178).clamp(0.0, 1.0));
-    final breath = math.sin((v * 2.8 / 2.4) * 2 * math.pi);
+    final breath = math.sin((v * 2.0 / 2.2) * 2 * math.pi);
     final glowAlpha = (0.28 * glowIn * (0.88 + 0.12 * breath)) * masterAlpha;
 
     final ambientR = size.shortestSide * (0.42 + 0.04 * breath);
@@ -264,9 +264,9 @@ class _IkyArrivesPainter extends CustomPainter {
     final squash = math.sin(landT * math.pi) * 0.14;
     final stemT = Curves.easeOutCubic.transform(((v - 0.16) / 0.23).clamp(0.0, 1.0));
 
-    // 1.1-2.2s (0.393-0.786): gentle +/-6dp float on a 2.4s cycle
+    // 1.1-2.2s (0.393-0.786): gentle +/-6dp float scaled to the 2.0s intro
     final floatBlend = Curves.easeInOut.transform(((v - 0.393) / 0.10).clamp(0.0, 1.0));
-    final bobOffset = floatBlend * (6.0 * math.sin(((v - 0.393) * 2.8 / 2.4) * 2 * math.pi));
+    final bobOffset = floatBlend * (6.0 * math.sin(((v - 0.393) * 2.0 / 2.2) * 2 * math.pi));
     final shadowScale = 1.0 - (bobOffset / 44.0);
 
     // 2.2-2.8s (0.786-1.000): orb glides upward toward Home orb position while fading

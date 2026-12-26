@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iky_bot/widgets/iky_intro_overlay.dart';
 
 void main() {
-  testWidgets('IkyIntroOverlay completes in ~2.8s when ready and logs timeline', (tester) async {
+  testWidgets('IkyIntroOverlay completes in ~2.0s when ready and logs timeline', (tester) async {
     bool finished = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -14,12 +14,12 @@ void main() {
       ),
     );
     expect(finished, isFalse);
-    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 1000));
     expect(finished, isFalse);
-    await tester.pump(const Duration(milliseconds: 1400));
-    expect(finished, isFalse); // 2.6s still finishing glide
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(finished, isFalse); // 1.8s still finishing glide
     await tester.pump(const Duration(milliseconds: 300));
-    expect(finished, isTrue); // 2.9s completed cleanly
+    expect(finished, isTrue); // 2.1s completed cleanly
   });
 
   testWidgets('IkyIntroOverlay holds when appReady is false, then completes once ready', (tester) async {

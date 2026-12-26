@@ -60,14 +60,15 @@ class MemoryService {
         .join('\n');
 
     final prompt = '''
-Extract ONLY durable, useful personal context from this conversation AND update the rolling summary.
+Extract ONLY high-signal, durable personal facts from this conversation AND update the rolling summary.
 Categories: preference, routine, person, goal, fact.
-Rules:
-- Save concise durable personal facts the user directly stated about themselves (name pronunciation, personal routines, preferred reminder times they asked for, important people, ongoing goals).
-- Do NOT infer habits or preferences from tool actions or UI clicks (NEVER save lines like "Prefers to keep all task reminders enabled", "Likes keeping notifications active", or "Deletes tasks at night"). Only extract facts the user explicitly expressed.
-- Do NOT save one-off transcripts, transient questions, greetings, or generic trivia.
-- NEVER save health diagnoses/medications, finances/bank/salary, passwords/keys, government IDs, street addresses, or other people's private details. Mark sensitive=true if anything sensitive appears.
-- If a fact updates or overlaps an existing memory ID below, set update_id to that ID instead of repeating it.
+Quality rules:
+- Save concise, standalone facts the user directly stated about themselves: name/pronunciation, recurring schedules or focus hours, communication style preferences, important people and their roles, ongoing study/work goals, or standing constraints.
+- Write each fact in clean third-person phrasing (e.g. "Prefers concise bullet replies", "Has morning workouts at 6:30 AM on weekdays", "Working toward finishing thesis by March").
+- Deduplicate aggressively: if a fact refines, corrects, or paraphrases an existing memory below, set update_id to that exact existing ID instead of creating a duplicate.
+- Do NOT infer habits from tool calls or UI clicks (NEVER save "Prefers to keep reminders enabled", "Deletes tasks at night", or similar).
+- Do NOT save one-off errands, temporary questions, greetings, timestamps, or generic trivia.
+- NEVER save health diagnoses/medications, finances/bank/salary, passwords/keys, government IDs, street addresses, or private details about other people. Set sensitive=true if anything like that appears.
 
 Existing memories:
 $existingBlock
@@ -79,7 +80,7 @@ Recent messages:
 $transcript
 
 Return STRICT JSON only:
-{"rolling_summary":"1-3 short sentences","memories":[{"update_id":null,"text":"concise fact","category":"preference|routine|person|goal|fact","sensitive":false}]}
+{"rolling_summary":"1-3 short sentences","memories":[{"update_id":null,"text":"concise standalone fact","category":"preference|routine|person|goal|fact","sensitive":false}]}
 ''';
 
     final model = (modelOverride != null && modelOverride.trim().isNotEmpty)

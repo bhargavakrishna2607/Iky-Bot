@@ -431,15 +431,16 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
   String _stateHint() {
     switch (_state) {
       case IkyLiveState.speaking:
+        return 'Tap the orb anytime to interrupt';
       case IkyLiveState.processing:
-        return 'Tap the orb to interrupt';
+        return 'Working on it — tap to cancel';
       case IkyLiveState.listening:
       case IkyLiveState.interrupted:
-        return 'Tap the orb when you finish';
+        return 'Go ahead — tap the orb when done';
       case IkyLiveState.error:
         return 'Check microphone access and retry';
       case IkyLiveState.idle:
-        return 'Tap the orb to talk';
+        return 'Tap the orb whenever you\'re ready';
     }
   }
 

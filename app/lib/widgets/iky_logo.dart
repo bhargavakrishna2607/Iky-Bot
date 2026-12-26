@@ -33,9 +33,14 @@ class IkyLogo extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * (26 / 108)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.2),
-            blurRadius: size * 0.22,
-            offset: Offset(0, size * 0.08),
+            color: Colors.black.withValues(alpha: 0.26),
+            blurRadius: size * 0.24,
+            offset: Offset(0, size * 0.09),
+          ),
+          BoxShadow(
+            color: const Color(0xFF6FE3C8).withValues(alpha: 0.08),
+            blurRadius: size * 0.28,
+            spreadRadius: -size * 0.06,
           ),
         ],
       ),
@@ -63,6 +68,14 @@ class _IkyOrbIPainter extends CustomPainter {
           colors: [Color(0xFF0E1014), Color(0xFF181C26)],
         ).createShader(rect);
       canvas.drawRRect(rr, bgPaint);
+      // Hairline glass rim so the midnight mark stays crisp on #0E1014 dark surfaces.
+      canvas.drawRRect(
+        rr.deflate(0.75 * s),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 * s
+          ..color = const Color(0x28FFFFFF),
+      );
     }
 
     // Subtle radial halo behind the floating orb

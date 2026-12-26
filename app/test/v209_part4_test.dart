@@ -336,7 +336,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('Tap the orb to interrupt'),
+        find.text('Tap the orb anytime to interrupt'),
         findsOneWidget,
       );
 

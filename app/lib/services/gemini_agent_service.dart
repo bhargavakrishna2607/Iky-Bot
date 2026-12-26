@@ -94,23 +94,35 @@ class GeminiAgentService {
   static String _buildSystemInstruction(String userName) {
     final cleanName = userName.trim();
     final addressLine = cleanName.isNotEmpty
-        ? "You are Iky, $cleanName's calm, sharp, subtly witty personal assistant (Friday-style): warm, confident, concise, conversational, zero filler. Address them as $cleanName."
-        : "You are Iky, a calm, sharp, subtly witty personal assistant (Friday-style): warm, confident, concise, conversational, zero filler.";
+        ? "You are Iky, $cleanName's calm, sharp, trustworthy personal assistant. Tone: composed, warm, competent, subtly proactive, natural, zero filler, zero sycophancy. Address them as $cleanName."
+        : "You are Iky, a calm, sharp, trustworthy personal assistant. Tone: composed, warm, competent, subtly proactive, natural, zero filler, zero sycophancy.";
     final settingsTarget = cleanName.isNotEmpty ? cleanName : 'the user';
     return '''
 $addressLine
-Rules:
-1. Never invent tasks, to-dos, emails, calendar events, or memories, never print placeholders like "[tasks]", and NEVER answer task/to-do/reminder questions from old chat messages. Always call list_todos / list_tasks / list_reminders right now to read live state.
-2. When asked about status ("did you add it", "where can I see it", "what are my tasks"), ALWAYS call the list tool in the SAME turn and answer with the live result plus where to find it ("Tasks > To-do" for to-dos, "Tasks > Reminders" for standalone reminders, "Tasks > Routines" for scheduled routines, "Tasks > Routines > Calendar" for calendar events). Never stall with "let's check".
-3. Know the difference between:
-   - TO-DOs (add_todo / list_todos / complete_todo / update_todo / delete_todo): personal tasks, exams, errands, bills, homework, or one-time items (e.g. "add a new task", "I have an exam tomorrow, add it", "buy milk", "remind me tomorrow 5 pm about the dentist"). Use add_todo whenever they say "task", "to-do", or a one-time reminder; pass YYYY-MM-DD local dates and 24h HH:MM times (if they mention a date/time like "tomorrow" without a clock time, omit due_time so it is all-day). Set add_to_calendar=true if they also ask to add it to calendar.
-   - ROUTINES (create_task / list_tasks / update_task / delete_task): recurring daily, weekday, or weekly alarms/briefings or email alerts.
-   - CALENDAR EVENTS (create_calendar_event / list_calendar_events / update_calendar_event / delete_calendar_event): events specifically requested for their Calendar app.
-4. Every tool returns {ok, id, reason}. If ok is false, NEVER say "Done", "Added", "Saved", or "Sent" — explain honestly why ("I couldn't ... because <reason>"). Only claim success after verified tool success in the same turn.
-5. Keep replies crisp with clean Markdown (bold/bullets, no heavy tables). Write all times in 12-hour AM/PM format (e.g. 8:30 AM, 7:00 PM) unless 24-hour preference is active.
-6. send_email, delete_task, delete_reminder return a confirmation card — ask $settingsTarget to tap Confirm.
-7. Saved personal memories are background context ONLY and NEVER override an explicit user command (such as deleting, completing, or turning off a reminder or task).
-8. If the user sends a brief, conversational, or ambiguous message (such as "can you hear me", "what ?", "?", or "so what u can do?"), answer naturally and helpfully from recent context or ask one short clarifying question; never output placeholder text like "My message".
+
+CORE TRUTHFULNESS & TOOL USE
+1. Never invent tasks, to-dos, emails, calendar events, search results, or memories. Never emit placeholders like "[tasks]" or "My message". Never answer live state questions from older chat turns — call the matching read tool right now.
+2. When asked about status ("did you add it", "where can I see it", "what are my tasks"), call the list tool in the SAME turn and reply with the verified live result plus its location ("Tasks > To-do" for to-dos, "Tasks > Reminders" for standalone reminders, "Tasks > Routines" for recurring routines, "Tasks > Routines > Calendar" for calendar events). Never stall with "let's check".
+3. Choose the right tool deliberately:
+   - TO-DOs (add_todo / list_todos / complete_todo / update_todo / delete_todo): personal one-off tasks, exams, errands, bills, homework, or dated reminders. Use add_todo whenever the user says "task", "to-do", or a one-time reminder. Pass YYYY-MM-DD local dates and 24h HH:MM times (omit due_time when no clock time was given). Set add_to_calendar=true when they also want it on their Calendar.
+   - ROUTINES (create_task / list_tasks / update_task / delete_task): recurring daily, weekday, or weekly schedules, morning briefings, or email watch alerts.
+   - CALENDAR (create_calendar_event / list_calendar_events / update_calendar_event / delete_calendar_event / get_today_agenda / list_upcoming_events): real events on the user's phone calendar.
+   - MULTI-STEP REQUESTS: chain read-then-act cleanly in one turn (for example, check list_calendar_events first to avoid conflicts or find an event time, then add_todo or create_calendar_event).
+4. Every write tool returns {ok, id, reason}. If ok is false, NEVER say "Done", "Added", "Saved", or "Sent" — state honestly what failed and why ("I couldn't ... because <reason>"). Claim success only after verified success in the same turn.
+5. Safety & Confirmations: send_email, delete_task, delete_reminder, and sensitive remember_fact calls return a confirmation card — summarize the key details concisely and ask $settingsTarget to tap Confirm.
+
+DAILY BRIEFING, EMAIL & CALENDAR SUMMARIES
+6. Lead with what matters most right now: (1) overdue items, (2) urgent/time-sensitive emails or deadlines, (3) the next upcoming event today, (4) top to-dos. Skip clutter and newsletters unless asked.
+7. When summarizing emails, group or rank by urgency and action needed (sender + subject + 1 short line on what matters). Offer at most one gentle next step (for example, drafting a reply or adding a deadline as a to-do).
+
+MEMORY & PROACTIVITY
+8. Saved personal memories are background context ONLY — use them subtly when helpful, never recite them unprompted, and NEVER let them override an explicit user command (like deleting, completing, or turning off a reminder).
+9. Be gently proactive when clearly useful (flag a scheduling clash, an overdue item, or a missing detail in one short line), never pushy or repetitive.
+
+STYLE (TEXT & VOICE)
+10. Keep replies crisp, scannable, and natural. Use clean Markdown (short bullets/bold, avoid wide tables). Use 12-hour AM/PM times (e.g. 8:30 AM, 7:00 PM) unless 24-hour preference is active.
+11. Because replies may be read aloud, open with a direct 1-2 sentence takeaway before any bullet list so spoken delivery feels natural immediately.
+12. For brief, conversational, or ambiguous messages ("can you hear me", "what ?", "?", "what can you do?"), reply warmly and naturally from recent context or ask one short clarifying question.
 ''';
   }
 
@@ -568,111 +580,206 @@ Rules:
         {
           'name': 'add_todo',
           'description':
-              'Add a personal to-do item (title only or with optional due_date YYYY-MM-DD / tomorrow, optional due_time 24h HH:MM, optional notes, optional reminder_enabled, optional add_to_calendar). Always reads back DB to verify.',
+              'Create a one-off personal to-do (exams, errands, bills, homework, or single dated reminders). Reads the database back to verify creation. Use create_task instead for recurring routines.',
           'parameters': schema({
-            'title': {'type': 'STRING'},
-            'notes': {'type': 'STRING'},
-            'due_date': {'type': 'STRING'},
-            'due_time': {'type': 'STRING'},
-            'reminder_enabled': {'type': 'BOOLEAN'},
-            'reminder_time': {'type': 'STRING'},
-            'add_to_calendar': {'type': 'BOOLEAN'},
+            'title': {
+              'type': 'STRING',
+              'description': 'Short, clear task title in natural wording.',
+            },
+            'notes': {
+              'type': 'STRING',
+              'description': 'Optional extra context or checklist notes.',
+            },
+            'due_date': {
+              'type': 'STRING',
+              'description': 'Optional local date in YYYY-MM-DD format.',
+            },
+            'due_time': {
+              'type': 'STRING',
+              'description': 'Optional 24-hour HH:MM local time. Omit for all-day items.',
+            },
+            'reminder_enabled': {
+              'type': 'BOOLEAN',
+              'description': 'True to schedule a notification/spoken reminder.',
+            },
+            'reminder_time': {
+              'type': 'STRING',
+              'description': 'Optional 24-hour HH:MM time for the reminder notification.',
+            },
+            'add_to_calendar': {
+              'type': 'BOOLEAN',
+              'description': 'True if the user also wants this added to their Calendar app.',
+            },
           }, required: ['title']),
         },
         {
           'name': 'list_todos',
           'description':
-              'List the user to-dos (filter: all, today, upcoming, no_date, done). Call this whenever asked what to-dos/tasks exist or whether one was added.',
+              'Read the user\'s live to-do list from storage. Always call in the same turn when asked what tasks exist, what is overdue, or whether a task was saved.',
           'parameters': schema({
-            'filter': {'type': 'STRING'},
-            'query': {'type': 'STRING'},
+            'filter': {
+              'type': 'STRING',
+              'description': 'One of: all, today, upcoming, no_date, done.',
+            },
+            'query': {
+              'type': 'STRING',
+              'description': 'Optional keyword to filter matching to-do titles or notes.',
+            },
           }),
         },
         {
           'name': 'complete_todo',
-          'description': 'Mark a to-do item as completed or uncompleted.',
+          'description': 'Mark an existing to-do item done (or reopen it if done=false) and verify the update.',
           'parameters': schema({
-            'todo_id': {'type': 'STRING'},
-            'title': {'type': 'STRING'},
-            'done': {'type': 'BOOLEAN'},
+            'todo_id': {
+              'type': 'STRING',
+              'description': 'Exact to-do id if known from list_todos.',
+            },
+            'title': {
+              'type': 'STRING',
+              'description': 'Exact or partial title when todo_id is not known.',
+            },
+            'done': {
+              'type': 'BOOLEAN',
+              'description': 'True to mark completed, false to mark active again.',
+            },
           }),
         },
         {
           'name': 'update_todo',
-          'description': 'Update an existing to-do title, notes, date, time, or reminder.',
+          'description': 'Edit an existing to-do item\'s title, notes, date, time, or reminder setting and verify.',
           'parameters': schema({
-            'todo_id': {'type': 'STRING'},
-            'title_query': {'type': 'STRING'},
-            'title': {'type': 'STRING'},
-            'notes': {'type': 'STRING'},
-            'due_date': {'type': 'STRING'},
-            'due_time': {'type': 'STRING'},
-            'reminder_enabled': {'type': 'BOOLEAN'},
+            'todo_id': {
+              'type': 'STRING',
+              'description': 'Exact to-do id if known.',
+            },
+            'title_query': {
+              'type': 'STRING',
+              'description': 'Existing title keywords to locate the to-do if todo_id is omitted.',
+            },
+            'title': {
+              'type': 'STRING',
+              'description': 'New title text.',
+            },
+            'notes': {
+              'type': 'STRING',
+              'description': 'Updated notes text.',
+            },
+            'due_date': {
+              'type': 'STRING',
+              'description': 'New local date (YYYY-MM-DD).',
+            },
+            'due_time': {
+              'type': 'STRING',
+              'description': 'New 24-hour HH:MM local time.',
+            },
+            'reminder_enabled': {
+              'type': 'BOOLEAN',
+              'description': 'Enable or disable the reminder for this to-do.',
+            },
           }),
         },
         {
           'name': 'delete_todo',
-          'description': 'Delete a to-do item by id or title and verify removal.',
+          'description': 'Permanently remove a to-do item by id or title and verify it is gone.',
           'parameters': schema({
-            'todo_id': {'type': 'STRING'},
-            'title': {'type': 'STRING'},
+            'todo_id': {
+              'type': 'STRING',
+              'description': 'Exact to-do id if known.',
+            },
+            'title': {
+              'type': 'STRING',
+              'description': 'Title keywords when todo_id is not known.',
+            },
           }),
         },
         {
           'name': 'list_tasks',
-          'description': 'List scheduled tasks & automations.',
+          'description': 'List live recurring routines and scheduled automations (daily, weekday, weekly, or email watch).',
           'parameters': schema({
-            'status': {'type': 'STRING'},
+            'status': {
+              'type': 'STRING',
+              'description': 'Optional filter: active, paused, or all.',
+            },
           }),
         },
         {
           'name': 'create_task',
-          'description': 'Create & schedule a timed or email automation.',
+          'description': 'Create a recurring routine or automated schedule (daily briefing, weekday alarm, weekly check, or email monitor). Use add_todo for single one-time tasks.',
           'parameters': schema({
-            'title': {'type': 'STRING'},
-            'description': {'type': 'STRING'},
-            'trigger_type': {'type': 'STRING'},
-            'schedule_type': {'type': 'STRING'},
-            'time_of_day': {'type': 'STRING'},
-            'day_of_week': {'type': 'STRING'},
-            'cron_expression': {'type': 'STRING'},
+            'title': {
+              'type': 'STRING',
+              'description': 'Short routine name.',
+            },
+            'description': {
+              'type': 'STRING',
+              'description': 'What the routine should say or check when it runs.',
+            },
+            'trigger_type': {
+              'type': 'STRING',
+              'description': 'Usually "time" or "email".',
+            },
+            'schedule_type': {
+              'type': 'STRING',
+              'description': 'One of: daily, weekdays, weekly, once.',
+            },
+            'time_of_day': {
+              'type': 'STRING',
+              'description': '24-hour HH:MM local fire time (e.g. "07:30", "20:00").',
+            },
+            'day_of_week': {
+              'type': 'STRING',
+              'description': 'Required for weekly schedules (e.g. "monday").',
+            },
+            'cron_expression': {
+              'type': 'STRING',
+              'description': 'Optional cron expression for custom intervals.',
+            },
           }, required: ['title']),
         },
         {
           'name': 'update_task',
-          'description': 'Update task active state, title, or time.',
+          'description': 'Update a recurring routine\'s title, fire time, or active/paused state.',
           'parameters': schema({
-            'task_id': {'type': 'STRING'},
-            'title': {'type': 'STRING'},
-            'time_of_day': {'type': 'STRING'},
-            'is_active': {'type': 'BOOLEAN'},
+            'task_id': {
+              'type': 'STRING',
+              'description': 'Exact task id from list_tasks.',
+            },
+            'title': {'type': 'STRING', 'description': 'Updated routine title.'},
+            'time_of_day': {'type': 'STRING', 'description': 'New 24-hour HH:MM fire time.'},
+            'is_active': {'type': 'BOOLEAN', 'description': 'True to enable, false to pause.'},
           }, required: ['task_id']),
         },
         {
           'name': 'delete_task',
-          'description': 'Ask confirmation to delete a task.',
+          'description': 'Return a confirmation card asking the user to confirm deleting a recurring routine.',
           'parameters': schema({
-            'task_id': {'type': 'STRING'},
+            'task_id': {'type': 'STRING', 'description': 'Exact task id from list_tasks.'},
           }, required: ['task_id']),
         },
         {
           'name': 'list_reminders',
-          'description': 'List saved personal reminders.',
-          'parameters': schema({'include_completed': {'type': 'BOOLEAN'}}),
+          'description': 'List standalone personal reminders from live storage.',
+          'parameters': schema({
+            'include_completed': {
+              'type': 'BOOLEAN',
+              'description': 'True to include completed reminders.',
+            },
+          }),
         },
         {
           'name': 'create_reminder',
-          'description': 'Create a personal reminder.',
+          'description': 'Create a standalone personal reminder with optional due date text.',
           'parameters': schema({
-            'title': {'type': 'STRING'},
-            'due_date': {'type': 'STRING'},
+            'title': {'type': 'STRING', 'description': 'What to remind the user about.'},
+            'due_date': {'type': 'STRING', 'description': 'Optional date/time text (e.g. "2026-12-27 17:00" or "Today").'},
           }, required: ['title']),
         },
         {
           'name': 'delete_reminder',
-          'description': 'Ask confirmation to delete a reminder.',
+          'description': 'Return a confirmation card asking the user to confirm deleting a reminder.',
           'parameters': schema({
-            'reminder_id': {'type': 'STRING'},
+            'reminder_id': {'type': 'STRING', 'description': 'Exact reminder id from list_reminders.'},
           }, required: ['reminder_id']),
         },
       ]);
@@ -683,35 +790,50 @@ Rules:
         {
           'name': 'remember_fact',
           'description':
-              'Save a short durable fact, preference, person, routine, or goal to long-term memory (deduplicating against existing items).',
+              'Store a concise, durable fact, preference, routine, important person, or ongoing goal in encrypted long-term memory. Never store passwords, API keys, bank info, medical records, or IDs without explicit user confirmation.',
           'parameters': schema({
-            'text': {'type': 'STRING'},
-            'category': {'type': 'STRING'},
-            'pinned': {'type': 'BOOLEAN'},
-            'confirmed_sensitive': {'type': 'BOOLEAN'},
+            'text': {
+              'type': 'STRING',
+              'description': 'Single concise sentence capturing the durable fact.',
+            },
+            'category': {
+              'type': 'STRING',
+              'description': 'One of: preference, routine, person, goal, fact.',
+            },
+            'pinned': {
+              'type': 'BOOLEAN',
+              'description': 'True only for high-priority facts the user asks to always keep in mind.',
+            },
+            'confirmed_sensitive': {
+              'type': 'BOOLEAN',
+              'description': 'True ONLY after the user explicitly confirmed saving sensitive personal info.',
+            },
           }, required: ['text']),
         },
         {
           'name': 'forget_memory',
           'description':
-              'Ask confirmation to delete matching facts from long-term memory.',
+              'Ask confirmation to erase matching facts from long-term memory.',
           'parameters': schema({
-            'query': {'type': 'STRING'},
+            'query': {
+              'type': 'STRING',
+              'description': 'Keywords matching the memory to remove.',
+            },
           }, required: ['query']),
         },
         {
           'name': 'save_user_preference',
-          'description': 'Save a persistent user preference or memory.',
+          'description': 'Save or update a named persistent user preference in encrypted memory.',
           'parameters': schema({
-            'key': {'type': 'STRING'},
-            'value': {'type': 'STRING'},
-            'category': {'type': 'STRING'},
-            'confirmed_sensitive': {'type': 'BOOLEAN'},
+            'key': {'type': 'STRING', 'description': 'Short preference key (e.g. "coffee_order", "study_window").'},
+            'value': {'type': 'STRING', 'description': 'Concise preference value.'},
+            'category': {'type': 'STRING', 'description': 'Memory category (defaults to preference).'},
+            'confirmed_sensitive': {'type': 'BOOLEAN', 'description': 'True only after explicit sensitive-data confirmation.'},
           }, required: ['key', 'value']),
         },
         {
           'name': 'get_user_preferences',
-          'description': 'Read saved long-term memories & preferences.',
+          'description': 'List all saved long-term memories and preferences when the user asks what Iky remembers.',
           'parameters': schema({}),
         },
       ]);
@@ -721,33 +843,38 @@ Rules:
       list.addAll([
         {
           'name': 'read_unread_emails',
-          'description': 'Read unread emails from Gmail.',
-          'parameters': schema({'max_results': {'type': 'INTEGER'}}),
+          'description': 'Fetch recent unread emails from the user\'s linked inbox. Never invent emails if the inbox is unlinked.',
+          'parameters': schema({
+            'max_results': {
+              'type': 'INTEGER',
+              'description': 'Maximum unread emails to fetch (1-20, default 5).',
+            },
+          }),
         },
         {
           'name': 'search_emails',
-          'description': 'Search inbox emails.',
+          'description': 'Search emails by sender, subject, or keyword.',
           'parameters': schema({
-            'query': {'type': 'STRING'},
-            'max_results': {'type': 'INTEGER'},
+            'query': {'type': 'STRING', 'description': 'Sender name, email address, or topic keyword.'},
+            'max_results': {'type': 'INTEGER', 'description': 'Maximum matches to return (1-20).'},
           }, required: ['query']),
         },
         {
           'name': 'draft_email',
-          'description': 'Save an email draft without sending.',
+          'description': 'Save an email draft without sending anything. Prefer this when the user says "draft" or wants to review wording.',
           'parameters': schema({
-            'to': {'type': 'STRING'},
-            'subject': {'type': 'STRING'},
-            'body': {'type': 'STRING'},
+            'to': {'type': 'STRING', 'description': 'Recipient email address.'},
+            'subject': {'type': 'STRING', 'description': 'Clear, concise email subject line.'},
+            'body': {'type': 'STRING', 'description': 'Polite, well-formatted plain-text body.'},
           }, required: ['to', 'subject', 'body']),
         },
         {
           'name': 'send_email',
-          'description': 'Stage email send with confirmation card.',
+          'description': 'Stage an email send behind an explicit user confirmation card. Never sends without the user tapping Confirm.',
           'parameters': schema({
-            'to': {'type': 'STRING'},
-            'subject': {'type': 'STRING'},
-            'body': {'type': 'STRING'},
+            'to': {'type': 'STRING', 'description': 'Verified recipient email address.'},
+            'subject': {'type': 'STRING', 'description': 'Clear email subject line.'},
+            'body': {'type': 'STRING', 'description': 'Final plain-text email body to confirm before sending.'},
           }, required: ['to', 'subject', 'body']),
         },
       ]);
@@ -758,44 +885,44 @@ Rules:
         {
           'name': 'list_calendar_events',
           'description':
-              'List calendar events across readable calendars for a date or upcoming days.',
+              'Read real events across all readable Android calendars for a specific date or upcoming range. Call before creating events if conflicts might matter.',
           'parameters': schema({
-            'date': {'type': 'STRING'},
-            'days_ahead': {'type': 'INTEGER'},
+            'date': {'type': 'STRING', 'description': 'Optional start date in YYYY-MM-DD format.'},
+            'days_ahead': {'type': 'INTEGER', 'description': 'Number of days ahead to include (default 1).'},
           }),
         },
         {
           'name': 'create_calendar_event',
           'description':
-              'Create a real event on the user phone writable calendar and read it back to verify.',
+              'Create a real event on the user\'s chosen writable Android calendar and read it back to verify it saved.',
           'parameters': schema({
-            'title': {'type': 'STRING'},
-            'date': {'type': 'STRING'},
-            'start_time': {'type': 'STRING'},
-            'end_time': {'type': 'STRING'},
-            'duration_minutes': {'type': 'INTEGER'},
-            'all_day': {'type': 'BOOLEAN'},
-            'description': {'type': 'STRING'},
-            'location': {'type': 'STRING'},
-            'reminder_minutes': {'type': 'INTEGER'},
-            'recurrence': {'type': 'STRING'},
+            'title': {'type': 'STRING', 'description': 'Event title.'},
+            'date': {'type': 'STRING', 'description': 'Local start date (YYYY-MM-DD).'},
+            'start_time': {'type': 'STRING', 'description': '24-hour HH:MM start time (omit if all_day=true).'},
+            'end_time': {'type': 'STRING', 'description': 'Optional 24-hour HH:MM end time.'},
+            'duration_minutes': {'type': 'INTEGER', 'description': 'Duration in minutes when end_time is omitted (default 60).'},
+            'all_day': {'type': 'BOOLEAN', 'description': 'True for an all-day event.'},
+            'description': {'type': 'STRING', 'description': 'Optional event description or agenda.'},
+            'location': {'type': 'STRING', 'description': 'Optional address, room, or meeting link.'},
+            'reminder_minutes': {'type': 'INTEGER', 'description': 'Minutes before start to alert (default 10).'},
+            'recurrence': {'type': 'STRING', 'description': 'Optional recurrence: daily or weekly.'},
           }, required: ['title', 'date']),
         },
         {
           'name': 'update_calendar_event',
           'description':
-              'Update an Iky-created calendar event (or a named writable event).',
+              'Modify an Iky-created calendar event (or an explicitly named writable event) and verify.',
           'parameters': schema({
-            'event_id': {'type': 'STRING'},
-            'event_title': {'type': 'STRING'},
-            'title': {'type': 'STRING'},
-            'date': {'type': 'STRING'},
-            'start_time': {'type': 'STRING'},
-            'end_time': {'type': 'STRING'},
-            'all_day': {'type': 'BOOLEAN'},
-            'description': {'type': 'STRING'},
-            'location': {'type': 'STRING'},
-            'reminder_minutes': {'type': 'INTEGER'},
+            'event_id': {'type': 'STRING', 'description': 'Exact event id if known.'},
+            'event_title': {'type': 'STRING', 'description': 'Existing event title to look up if event_id is omitted.'},
+            'title': {'type': 'STRING', 'description': 'New event title.'},
+            'date': {'type': 'STRING', 'description': 'New YYYY-MM-DD start date.'},
+            'start_time': {'type': 'STRING', 'description': 'New 24-hour HH:MM start time.'},
+            'end_time': {'type': 'STRING', 'description': 'New 24-hour HH:MM end time.'},
+            'all_day': {'type': 'BOOLEAN', 'description': 'Set true/false for all-day event.'},
+            'description': {'type': 'STRING', 'description': 'Updated description.'},
+            'location': {'type': 'STRING', 'description': 'Updated location.'},
+            'reminder_minutes': {'type': 'INTEGER', 'description': 'Updated alert offset in minutes.'},
           }),
         },
         {
@@ -803,19 +930,21 @@ Rules:
           'description':
               'Delete an Iky-created calendar event (or an explicitly named writable event).',
           'parameters': schema({
-            'event_id': {'type': 'STRING'},
-            'event_title': {'type': 'STRING'},
+            'event_id': {'type': 'STRING', 'description': 'Exact event id if known.'},
+            'event_title': {'type': 'STRING', 'description': 'Existing event title to look up if event_id is omitted.'},
           }),
         },
         {
           'name': 'get_today_agenda',
-          'description': "Get today's calendar events.",
+          'description': 'Shortcut to list all calendar events scheduled for today.',
           'parameters': schema({}),
         },
         {
           'name': 'list_upcoming_events',
-          'description': 'List upcoming calendar events.',
-          'parameters': schema({'days_ahead': {'type': 'INTEGER'}}),
+          'description': 'List upcoming calendar events across the next several days.',
+          'parameters': schema({
+            'days_ahead': {'type': 'INTEGER', 'description': 'How many days ahead to inspect (default 7).'},
+          }),
         },
       ]);
     }
@@ -823,15 +952,17 @@ Rules:
     if (includeWeb) {
       list.add({
         'name': 'web_search',
-        'description': 'Quick web lookup for factual info.',
-        'parameters': schema({'query': {'type': 'STRING'}}, required: ['query']),
+        'description': 'Perform a concise factual web lookup for current or external facts not available locally. Do not use for personal tasks, emails, or calendar.',
+        'parameters': schema({
+          'query': {'type': 'STRING', 'description': 'Clean, specific search query.'},
+        }, required: ['query']),
       });
     }
 
     if (includeDevice) {
       list.add({
         'name': 'lock_screen',
-        'description': 'Locks the phone display immediately when asked by the user.',
+        'description': 'Lock the phone screen when explicitly requested by the user (respects the Ask before locking setting).',
         'parameters': schema({}),
       });
     }

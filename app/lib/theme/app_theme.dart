@@ -16,6 +16,52 @@ class AppSpacing {
   static const EdgeInsets cardPadding = EdgeInsets.all(cardPad);
 }
 
+/// Shared corner radius tokens across cards, sheets, controls, and pills.
+class AppRadius {
+  AppRadius._();
+
+  static const double sm = 12.0;
+  static const double md = 16.0;
+  static const double lg = 22.0;
+  static const double xl = 28.0;
+  static const double pill = 999.0;
+}
+
+/// Subtle, calm elevation helpers matching the flat-border dark aesthetic.
+class AppElevation {
+  AppElevation._();
+
+  static List<BoxShadow> soft(bool isDark) => isDark
+      ? const []
+      : const [
+          BoxShadow(
+            color: AppColors.shadowSubtle,
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ];
+
+  static List<BoxShadow> glow(Color color, {double alpha = 0.22}) => [
+        BoxShadow(
+          color: color.withValues(alpha: alpha),
+          blurRadius: 22,
+          spreadRadius: -2,
+          offset: const Offset(0, 6),
+        ),
+      ];
+}
+
+/// Unified calm motion timings and curves across transitions and micro-interactions.
+class AppMotion {
+  AppMotion._();
+
+  static const Duration fast = Duration(milliseconds: 160);
+  static const Duration normal = Duration(milliseconds: 260);
+  static const Duration emphasis = Duration(milliseconds: 380);
+  static const Curve standard = Curves.easeOutCubic;
+  static const Curve gentle = Curves.easeInOutCubic;
+}
+
 class AppTheme {
   static ThemeData get lightTheme => _buildTheme(Brightness.light);
   static ThemeData get darkTheme => _buildTheme(Brightness.dark);

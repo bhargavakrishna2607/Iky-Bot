@@ -403,15 +403,15 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const IkyLogo(size: 104)
+                            const IkyLogo(size: 88)
                                 .animate()
                                 .scale(
-                                  begin: const Offset(0.84, 0.84),
-                                  duration: 420.ms,
-                                  curve: Curves.easeOutBack,
+                                  begin: const Offset(0.86, 0.86),
+                                  duration: 360.ms,
+                                  curve: Curves.easeOutCubic,
                                 )
-                                .fadeIn(duration: 300.ms),
-                            const SizedBox(height: 28),
+                                .fadeIn(duration: 260.ms),
+                            const SizedBox(height: 22),
                             Text(
                               'Meet Iky',
                               style: TextStyle(

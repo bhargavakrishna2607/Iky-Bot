@@ -1,12 +1,14 @@
 class BriefingItem {
   final String title;
   final String time;
-  final String category; // "calendar", "email", "reminder"
+  final String category; // "calendar", "email", "reminder", "todo"
+  final String priority; // "urgent", "next", "today", "inbox"
 
   BriefingItem({
     required this.title,
     required this.time,
     required this.category,
+    this.priority = 'today',
   });
 
   factory BriefingItem.fromJson(Map<String, dynamic> json) {
@@ -14,6 +16,7 @@ class BriefingItem {
       title: json['title'] ?? '',
       time: json['time'] ?? '',
       category: json['category'] ?? 'calendar',
+      priority: json['priority'] ?? 'today',
     );
   }
 }

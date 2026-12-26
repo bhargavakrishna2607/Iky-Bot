@@ -20,8 +20,9 @@ class AppColors {
   static const Color textOnDark = Color(0xFFFFFFFF);
 
   static const Color darkTextPrimary = Color(0xFFF3F4F7);
-  static const Color darkTextSecondary = Color(0xFFA2A8B6);
-  static const Color darkTextTertiary = Color(0xFF6B7280);
+  static const Color darkTextSecondary = Color(0xFFA8AFBE);
+  // >= 4.8:1 contrast on darkCard (#171A21) for accessible metadata/captions.
+  static const Color darkTextTertiary = Color(0xFF8E96A6);
 
   // Signature Accents (Mint + Muted Lavender + Soft Amber/Coral)
   static const Color pastelTeal = Color(0xFF6EE7C8);

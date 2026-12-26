@@ -2452,8 +2452,9 @@ class LocalDbService {
     await db.delete('memories');
   }
 
-  /// Scores stored memories by pinned state, keyword match with [query], and recency,
-  /// returning at most [limit] concise items and updating their `last_used_at`.
+  /// Scores stored memories by pinned state, exact + stem token overlap,
+  /// category intent match, and recency. Updates `last_used_at` only on items
+  /// that actually matched the query so unrelated items keep honest recency.
   Future<List<MemoryItem>> retrieveRelevantMemories(
     String query, {
     int limit = 10,
@@ -2463,27 +2464,70 @@ class LocalDbService {
     final qTokens = _tokensFor(query);
     final qLow = query.trim().toLowerCase();
 
-    final scored = <({MemoryItem item, double score})>[];
+    final boostedCategories = <String>{};
+    if (RegExp(r'\b(prefer|preference|like|always|never|style|format|tone)\b')
+        .hasMatch(qLow)) {
+      boostedCategories.add('preference');
+    }
+    if (RegExp(r'\b(routine|morning|evening|night|daily|weekly|habit|schedule)\b')
+        .hasMatch(qLow)) {
+      boostedCategories.add('routine');
+    }
+    if (RegExp(r'\b(goal|exam|study|project|deadline|target|plan|finish)\b')
+        .hasMatch(qLow)) {
+      boostedCategories.add('goal');
+    }
+    if (RegExp(r'\b(who|person|friend|mom|dad|sister|brother|boss|team|email|call)\b')
+        .hasMatch(qLow)) {
+      boostedCategories.add('person');
+    }
+
+    final scored = <({MemoryItem item, double score, bool matched})>[];
     for (final m in all) {
       double score = 0;
       if (m.pinned) score += 100;
       final mTokens = _tokensFor('${m.text} ${m.category}');
-      final overlap = qTokens.intersection(mTokens).length;
-      score += overlap * 15;
-      if (qLow.length >= 4 && m.text.toLowerCase().contains(qLow)) {
-        score += 20;
+      final exactOverlap = qTokens.intersection(mTokens).length;
+      score += exactOverlap * 15;
+
+      // Lightweight 4-char prefix stem matching for plurals & inflections.
+      int stemMatches = 0;
+      if (qTokens.isNotEmpty) {
+        for (final qt in qTokens) {
+          if (qt.length < 4 || mTokens.contains(qt)) continue;
+          final stem = qt.substring(0, 4);
+          if (mTokens.any((mt) => mt.length >= 4 && mt.startsWith(stem))) {
+            stemMatches++;
+          }
+        }
+        score += stemMatches * 8;
       }
+
+      final substrMatch =
+          qLow.length >= 4 && m.text.toLowerCase().contains(qLow);
+      if (substrMatch) score += 20;
+
+      final catBoost = boostedCategories.contains(m.category.toLowerCase());
+      if (catBoost) score += 12;
+
       // Recency boost up to 10 points (decay over 30 days)
       final ageHours =
           DateTime.now().difference(m.lastUsedAt).inHours.clamp(0, 720);
       score += (720 - ageHours) / 72.0;
-      scored.add((item: m, score: score));
+
+      final matched =
+          exactOverlap > 0 || stemMatches > 0 || substrMatch || catBoost;
+      scored.add((item: m, score: score, matched: matched));
     }
 
     scored.sort((a, b) => b.score.compareTo(a.score));
-    final selected = scored.take(limit).map((e) => e.item).toList();
+    final top = scored.take(limit).toList();
+    final selected = top.map((e) => e.item).toList();
     final nowIso = DateTime.now().toIso8601String();
-    for (final m in selected) {
+    final toTouch = qLow.isEmpty
+        ? const <MemoryItem>[]
+        : top.where((e) => e.matched).map((e) => e.item).toList();
+    for (final m in toTouch) {
       if (inMemoryOnly) {
         final cur = _memMemories[m.id];
         if (cur != null) {
