@@ -403,7 +403,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const IkyLogo(size: 88)
+                            const IkyLogo(size: 58)
                                 .animate()
                                 .scale(
                                   begin: const Offset(0.86, 0.86),

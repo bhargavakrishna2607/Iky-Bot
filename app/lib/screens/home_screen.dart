@@ -171,7 +171,7 @@ class HomeScreen extends StatelessWidget {
                         textColor: pal.textPrimary,
                       ),
                       _BriefingStatPill(
-                        label: '${b.unreadEmailsCount} unread',
+                        label: '${b.unreadEmailsCount} important emails',
                         tint: pal.yellowTint,
                         textColor: pal.textPrimary,
                       ),
@@ -685,7 +685,7 @@ class HomeScreen extends StatelessWidget {
                                 isListening: voiceIsListening,
                                 isSpeaking: voiceIsSpeaking,
                                 soundLevel: voiceSoundLevel,
-                                size: 40,
+                                size: 34,
                                 showLabel: false,
                                 showIdleOrb: true,
                                 onTap: () {

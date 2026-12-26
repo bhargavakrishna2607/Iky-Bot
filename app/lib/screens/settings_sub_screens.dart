@@ -3844,7 +3844,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
     final settings = context.read<SettingsProvider>();
     final versionLabel = updater != null
         ? 'v${updater.currentVersion} (${updater.buildNumber})'
-        : 'v2.2.1 (219)';
+        : 'v2.2.2 (220)';
 
     return Scaffold(
       backgroundColor: pal.bg,
@@ -3869,7 +3869,7 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                     children: [
                       Row(
                         children: [
-                          const IkyLogo(size: 52),
+                          const IkyLogo(size: 40),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(

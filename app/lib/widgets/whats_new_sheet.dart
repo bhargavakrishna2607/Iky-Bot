@@ -79,8 +79,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.1').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.1").toString(),
+      version: (decoded['version'] ?? '2.2.2').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.2").toString(),
       highlights: list,
     );
   }
@@ -91,22 +91,22 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.1',
-        title: "What's new in 2.2.1",
+        version: '2.2.2',
+        title: "What's new in 2.2.2",
         highlights: [
           WhatsNewHighlight(
-            id: 'refined_opening',
+            id: 'refined_brand_intro',
             iconKey: 'sparkles',
-            title: 'Faster, calmer opening',
+            title: 'Smaller, sharper logo & 1.5s intro',
             description:
-                'A refined 1.75-second arrival animation and sharper Orb-i mark with crisp dual-tone rim lighting.',
+                'Slimmed the Orb-i mark across splash, onboarding, chat, and About, and replaced the old intro with a calm 1.5-second horizontal lockup reveal.',
           ),
           WhatsNewHighlight(
-            id: 'written_briefing',
+            id: 'accurate_email_briefing',
             iconKey: 'notifications',
-            title: 'Smarter Daily Briefing',
+            title: 'Much smarter email & briefing accuracy',
             description:
-                'Tap Daily Briefing to read prioritized items (Urgent, Next, Today, Inbox) even without voice enabled.',
+                'Reads message snippets cleanly on IMAP/Gmail, filters newsletters and promos using RFC headers and Gmail labels, and sorts calendar events chronologically.',
           ),
         ],
       );
@@ -178,7 +178,7 @@ class _WhatsNewScreenState extends State<WhatsNewScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
               child: Row(
                 children: [
-                  const IkyLogo(size: 32),
+                  const IkyLogo(size: 28),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(

@@ -120,7 +120,7 @@ flutter test --reporter expanded
 Configure local signing (`app/android/key.properties` from [app/android/key.properties.example](app/android/key.properties.example)) and build signed public split-ABI APKs:
 
 ```powershell
-.\scripts\release.ps1 -Version 2.2.1 -BuildNumber 219 -SkipUpload
+.\scripts\release.ps1 -Version 2.2.2 -BuildNumber 220 -SkipUpload
 ```
 
 See [docs/setup.md](docs/setup.md) and [docs/release-process.md](docs/release-process.md) for local dev builds (`-Dev`) and publishing steps.

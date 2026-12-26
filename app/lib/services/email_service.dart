@@ -175,6 +175,202 @@ class EmailService {
     } catch (_) {}
   }
 
+  static final RegExp _bulkSenderRx = RegExp(
+    r'\b(no[-_.]?reply|donotreply|newsletter|marketing|promo|promotions|offers?|deals?|sales?|digest|updates?|notifications?|alerts?|bounce|mailer-daemon|news@|info@|hello@)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _urgentSignalRx = RegExp(
+    r'\b(urgent|asap|action required|deadline|due today|due soon|overdue|invoice|payment due|bill due|interview|exam|flight|boarding|reschedule|approval|meeting|confirm your|rsvp)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _securitySignalRx = RegExp(
+    r'\b(otp|verification code|one[- ]time password|security alert|new sign[- ]in|password reset|2fa|passcode)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _promoSignalRx = RegExp(
+    r'\b(unsubscribe|sale|%\s*off|discount|limited time|special offer|newsletter|weekly digest|roundup|webinar|black friday|cyber monday|free trial|upgrade now|promo code|coupon)\b',
+    caseSensitive: false,
+  );
+
+  /// Extracts a clean human-readable display name from an RFC From header.
+  static String formatSenderName(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return 'Unknown sender';
+    final angle = RegExp(r'^"?([^"<]+?)"?\s*<[^>]+>$').firstMatch(s);
+    if (angle != null && angle.group(1)!.trim().isNotEmpty) {
+      return angle.group(1)!.trim();
+    }
+    final bareEmail = RegExp(r'<([^>]+)>').firstMatch(s);
+    if (bareEmail != null) return bareEmail.group(1)!.trim();
+    return s;
+  }
+
+  /// Strips HTML `<style>`/`<script>` blocks, tags, entities, and quoted reply
+  /// chains into a clean short snippet without storing bodies on disk.
+  static String cleanHtmlSnippet(String raw, {int maxChars = 220}) {
+    if (raw.trim().isEmpty) return '';
+    var s = raw
+        .replaceAll(RegExp(r'<style[\s\S]*?</style>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<script[\s\S]*?</script>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<!--[\s\S]*?-->'), ' ')
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'");
+    // Drop common quoted reply tails so summaries reflect the new message.
+    final quoteMatch = RegExp(r'\bOn\s+.{10,80}\bwrote:').firstMatch(s);
+    if (quoteMatch != null && quoteMatch.start > 30) {
+      s = s.substring(0, quoteMatch.start);
+    }
+    s = s
+        .replaceAll(RegExp(r'^\s*>.*$', multiLine: true), ' ')
+        .replaceAll(RegExp(r'https?://\S{45,}'), '[link]')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.length <= maxChars) return s;
+    final cut = s.substring(0, maxChars - 3);
+    final sp = cut.lastIndexOf(' ');
+    return '${(sp > maxChars ~/ 2 ? cut.substring(0, sp) : cut).trim()}...';
+  }
+
+  /// Classifies an email using RFC headers, Gmail labels, sender patterns,
+  /// and subject/snippet signals so promos never drown real messages.
+  static ({
+    String category,
+    int priorityScore,
+    bool isBulk,
+    String senderDisplay,
+  }) classifyEmail(Map<String, dynamic> mail) {
+    final rawSender = (mail['sender'] ?? '').toString();
+    final senderDisplay = formatSenderName(rawSender);
+    final senderLow = rawSender.toLowerCase();
+    final subject = (mail['subject'] ?? '').toString();
+    final snippet = (mail['snippet'] ?? '').toString();
+    final combined = '$subject $snippet';
+    final labels = (mail['label_ids'] is List)
+        ? (mail['label_ids'] as List)
+            .map((e) => e.toString().toUpperCase())
+            .toSet()
+        : const <String>{};
+    final hasUnsub = mail['has_list_unsubscribe'] == true ||
+        (mail['list_unsubscribe'] ?? '').toString().trim().isNotEmpty;
+    final precedence = (mail['precedence'] ?? '').toString().toLowerCase();
+    final autoSub = (mail['auto_submitted'] ?? '').toString().toLowerCase();
+
+    final isBulkHeader = hasUnsub ||
+        precedence == 'bulk' ||
+        precedence == 'list' ||
+        precedence == 'junk' ||
+        (autoSub.isNotEmpty && autoSub != 'no');
+    final isPromoLabel = labels.contains('CATEGORY_PROMOTIONS') ||
+        labels.contains('CATEGORY_SOCIAL') ||
+        labels.contains('CATEGORY_FORUMS');
+    final isBulkSender = _bulkSenderRx.hasMatch(senderLow);
+    final isPromoText = _promoSignalRx.hasMatch(combined);
+    final isUrgent = _urgentSignalRx.hasMatch(combined);
+    final isSecurity = _securitySignalRx.hasMatch(combined);
+    final isReply = RegExp(r'^(re|fwd):', caseSensitive: false).hasMatch(subject.trim());
+
+    if (isSecurity) {
+      return (
+        category: 'security',
+        priorityScore: 25,
+        isBulk: true,
+        senderDisplay: senderDisplay,
+      );
+    }
+
+    if (isPromoLabel || (hasUnsub && !isUrgent) || (isPromoText && !isUrgent)) {
+      return (
+        category: 'promo',
+        priorityScore: -20,
+        isBulk: true,
+        senderDisplay: senderDisplay,
+      );
+    }
+
+    if (isBulkHeader || isBulkSender || labels.contains('CATEGORY_UPDATES')) {
+      return (
+        category: isUrgent ? 'primary' : 'automated',
+        priorityScore: isUrgent ? 45 : 5,
+        isBulk: !isUrgent,
+        senderDisplay: senderDisplay,
+      );
+    }
+
+    int score = 30;
+    if (isUrgent) score += 35;
+    if (isReply) score += 12;
+    return (
+      category: 'primary',
+      priorityScore: score,
+      isBulk: false,
+      senderDisplay: senderDisplay,
+    );
+  }
+
+  /// Prepares a compact, ranked inbox summary payload for Gemini & Briefing.
+  static Map<String, dynamic> buildRankedInboxSnapshot(
+    List<Map<String, dynamic>> rawEmails, {
+    int maxReturned = 8,
+  }) {
+    final important = <Map<String, dynamic>>[];
+    final automated = <Map<String, dynamic>>[];
+    final promoSenders = <String>[];
+    int promoCount = 0;
+
+    for (final mail in rawEmails) {
+      final cls = classifyEmail(mail);
+      final rawSubj = (mail['subject'] ?? '').toString().trim();
+      final compact = <String, dynamic>{
+        'id': (mail['id'] ?? '').toString(),
+        'sender': cls.senderDisplay,
+        'subject': rawSubj.isNotEmpty ? rawSubj : '(No subject)',
+        'snippet': cleanHtmlSnippet(
+          (mail['snippet'] ?? mail['body'] ?? '').toString(),
+          maxChars: 200,
+        ),
+        'date': (mail['date'] ?? '').toString(),
+        'category': cls.category,
+        'priority_score': cls.priorityScore,
+      };
+      if (cls.category == 'promo') {
+        promoCount++;
+        if (promoSenders.length < 4 && !promoSenders.contains(cls.senderDisplay)) {
+          promoSenders.add(cls.senderDisplay);
+        }
+      } else if (cls.category == 'primary') {
+        important.add(compact);
+      } else {
+        automated.add(compact);
+      }
+    }
+
+    important.sort((a, b) =>
+        (b['priority_score'] as int).compareTo(a['priority_score'] as int));
+    automated.sort((a, b) =>
+        (b['priority_score'] as int).compareTo(a['priority_score'] as int));
+
+    final merged = <Map<String, dynamic>>[
+      ...important.take(maxReturned),
+      if (important.length < maxReturned)
+        ...automated.take(maxReturned - important.length),
+    ];
+
+    return {
+      'total_unread_scanned': rawEmails.length,
+      'important_count': important.length,
+      'automated_count': automated.length,
+      'filtered_promo_count': promoCount,
+      'filtered_promo_senders': promoSenders,
+      'emails': merged,
+    };
+  }
+
   /// Drops cached email headers and closes any pooled IMAP connection cleanly.
   Future<void> invalidateCacheAndClosePool() async {
     _unreadHeaderCache = null;
@@ -296,6 +492,11 @@ class EmailService {
     );
   }
 
+  bool get hasFreshUnreadCache =>
+      _unreadHeaderCache != null &&
+      _unreadHeaderCacheAt != null &&
+      DateTime.now().difference(_unreadHeaderCacheAt!) <= _unreadCacheTtl;
+
   Future<List<Map<String, dynamic>>> readUnreadEmails({
     int maxResults = 5,
     bool forceRefresh = false,
@@ -396,7 +597,9 @@ class EmailService {
         .toList();
     final fetched = await Future.wait(ids.map((id) async {
       final detailResp = await _gmailGet('/messages/$id?format=metadata'
-          '&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date');
+          '&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date'
+          '&metadataHeaders=List-Unsubscribe&metadataHeaders=Auto-Submitted'
+          '&metadataHeaders=Precedence');
       if (detailResp.statusCode != 200) return null;
       final d = jsonDecode(detailResp.body) as Map<String, dynamic>;
       final payload = d['payload'] as Map<String, dynamic>? ?? {};
@@ -410,13 +613,21 @@ class EmailService {
         return '';
       }
 
+      final cleanSnippet = cleanHtmlSnippet((d['snippet'] ?? '').toString());
+      final unsub = headerVal('List-Unsubscribe');
       return <String, dynamic>{
         'id': id,
         'sender': headerVal('From').isNotEmpty ? headerVal('From') : 'Unknown sender',
         'subject': headerVal('Subject').isNotEmpty ? headerVal('Subject') : '(No subject)',
-        'snippet': (d['snippet'] ?? '').toString(),
+        'snippet': cleanSnippet,
         'date': headerVal('Date'),
-        'body': (d['snippet'] ?? '').toString(),
+        'label_ids': (d['labelIds'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
+        'has_list_unsubscribe': unsub.trim().isNotEmpty,
+        'auto_submitted': headerVal('Auto-Submitted'),
+        'precedence': headerVal('Precedence'),
+        'body': cleanSnippet,
       };
     }));
     return fetched.whereType<Map<String, dynamic>>().toList();
@@ -480,18 +691,18 @@ class EmailService {
       final sender = msg.fromEmail ?? msg.decodeSender().join(', ');
       final subject = msg.decodeSubject() ?? '(No subject)';
       final dt = msg.decodeDate()?.toLocal().toString() ?? '';
+      final listUnsub = (msg.getHeaderValue('list-unsubscribe') ?? '').trim();
+      final autoSub = (msg.getHeaderValue('auto-submitted') ?? '').trim();
+      final precedence = (msg.getHeaderValue('precedence') ?? '').trim();
       String cleanBody = '';
       String snippet = '';
       if (includeBody) {
         var body = msg.decodeTextPlainPart() ?? '';
         if (body.trim().isEmpty) {
-          final htmlPart = msg.decodeTextHtmlPart() ?? '';
-          body = htmlPart.replaceAll(RegExp(r'<[^>]+>'), ' ');
+          body = msg.decodeTextHtmlPart() ?? '';
         }
-        cleanBody = body.trim();
-        final compact = cleanBody.replaceAll(RegExp(r'\s+'), ' ');
-        snippet =
-            compact.length > 180 ? '${compact.substring(0, 177)}...' : compact;
+        snippet = cleanHtmlSnippet(body, maxChars: 220);
+        cleanBody = snippet;
       }
 
       results.add({
@@ -501,6 +712,9 @@ class EmailService {
         'subject': subject,
         'snippet': snippet,
         'date': dt,
+        'has_list_unsubscribe': listUnsub.isNotEmpty,
+        'auto_submitted': autoSub,
+        'precedence': precedence,
         if (cleanBody.isNotEmpty) 'body': cleanBody,
       });
     }

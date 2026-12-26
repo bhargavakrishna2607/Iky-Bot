@@ -16,21 +16,21 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.2.1 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.2.2 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.2.1');
+      expect(manifest.version, '2.2.2');
       expect(
         manifest.title,
-        'Faster calm opening, smarter written briefings, sharper AI & cleaner voice',
+        'Refined compact logo, calm 1.5s launch, and much sharper email & briefing results',
       );
       expect(manifest.highlights.length, 4);
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'refined_opening',
-          'written_briefing',
-          'smarter_brain_memory',
-          'natural_voice',
+          'compact_logo',
+          'editorial_intro',
+          'email_accuracy',
+          'briefing_precision',
         ]),
       );
     });

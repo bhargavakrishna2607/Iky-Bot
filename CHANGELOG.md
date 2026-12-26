@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-26
+
+### Changed
+- **Smaller, Balanced Orb-i Mark**: Re-proportioned `Orb-i` cleanly across vector icons, Android adaptive foreground/monochrome layers, splash PNGs (`fg_scale: 0.44`), `android12_animated_icon.xml` (`500 ms`, zero overshoot), onboarding (`58 dp`), About (`40 dp`), chat header (`28 dp`), What's New (`28 dp`), and Home orb (`34 dp`). Removed fuzzy neon halos and floating ground shadow ovals; fixed `y` descender spacing on `docs/screenshots/iky_header.png`.
+- **Redesigned Opening Animation (`1.50 s`)**: Replaced the bouncing/ripple painter with a calm matte-obsidian (`#0E1014`) horizontal lockup reveal (`[Orb-i 38 dp] Iky`) using `easeOutQuart`, brief resting hold (holds until `appReady`), instant tap-to-skip, and `500 ms` reduced-motion fade.
+- **Email & Daily Briefing Accuracy**: Added shared `EmailService.classifyEmail`, `formatSenderName`, `cleanHtmlSnippet` (strips `<style>`/`<script>`/HTML/quoted replies without persisting bodies), and `buildRankedInboxSnapshot`. Fetched `List-Unsubscribe`, `Auto-Submitted`, `Precedence` headers and Gmail `labelIds`, passed `includeBody: true` cleanly for chat email summary/search tools (scanning up to 12–20 unread emails so promos never bury human messages), sorted `BriefingService` calendar events chronologically, and kept promo counts separate from important unread totals.
+
 ## [2.2.1] - 2026-12-26
 
 ### Added

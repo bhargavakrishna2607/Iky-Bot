@@ -53,11 +53,10 @@ def svg_orb_i(size: int = 512) -> str:
     </linearGradient>
   </defs>
   <rect width="108" height="108" rx="26" fill="url(#bg)"/>
-  <circle cx="54" cy="36" r="28" fill="url(#halo)"/>
-  <ellipse cx="54" cy="84" rx="13" ry="3.2" fill="#6FE3C8" fill-opacity="0.16"/>
-  <rect x="46" y="51" width="16" height="30" rx="8" fill="url(#stem)"/>
-  <circle cx="54" cy="34" r="11.5" fill="url(#orb)"/>
-  <circle cx="50.5" cy="30.2" r="3.2" fill="#FFFFFF" fill-opacity="0.45"/>
+  <circle cx="54" cy="40" r="22" fill="url(#halo)"/>
+  <rect x="48" y="52.5" width="12" height="23.5" rx="6" fill="url(#stem)"/>
+  <circle cx="54" cy="39" r="9.2" fill="url(#orb)"/>
+  <circle cx="51.2" cy="36.0" r="2.4" fill="#FFFFFF" fill-opacity="0.42"/>
 </svg>
 """
 
@@ -146,27 +145,8 @@ def render_concept(
     def rad(v: float) -> float:
         return v * (s / 108.0) * fg_scale
 
-    # Draw subtle radial halo for Orb-i (color mode only)
-    if not monochrome and concept == "orb-i":
-        halo_r = int(rad(28))
-        if halo_r > 2:
-            halo = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-            hd = ImageDraw.Draw(halo)
-            cx, cy = px(54), px(35)
-            for i in range(18, 0, -1):
-                t = i / 18.0
-                alpha = int(58 * (1 - t) ** 1.7)
-                rr = halo_r * t
-                hd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(143, 232, 212, alpha))
-            img.alpha_composite(halo)
-        # Soft ground shadow
-        sh = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(sh)
-        sd.ellipse(
-            [px(40), px(81.5), px(68), px(87.5)],
-            fill=(111, 227, 200, 42),
-        )
-        img.alpha_composite(sh)
+    # Keep Orb-i clean and flat without fuzzy neon halo or floating shadow oval.
+    # (Matches the crisp Android adaptive vector and Flutter IkyLogo painter.)
 
     # Stem helper
     def draw_rounded_bar(x0, y0, x1, y1, r, top_col, bot_col, alpha=255):
@@ -222,8 +202,8 @@ def render_concept(
         img.alpha_composite(hl)
 
     if concept == "orb-i":
-        draw_rounded_bar(46, 51, 62, 81, 8, STEM_TOP, STEM_BOT)
-        draw_grad_circle(54, 34, 11.5)
+        draw_rounded_bar(48, 52.5, 60, 76, 6, STEM_TOP, STEM_BOT)
+        draw_grad_circle(54, 39, 9.2)
     elif concept == "wave-i":
         draw_rounded_bar(36, 55, 43.5, 73, 3.75, STEM_BOT, STEM_BOT, alpha=210)
         draw_rounded_bar(49.5, 47, 58.5, 81, 4.5, STEM_TOP, STEM_BOT)
@@ -288,28 +268,26 @@ def write_android_vectors(concept: str) -> None:
     )
 
     if concept == "orb-i":
-        fg_body = """    <path android:pathData="M54,81m-13,0a13,3 0,1 0,26 0a13,3 0,1 0,-26 0"
-        android:fillColor="#296FE3C8"/>
-    <path android:pathData="M54,51a8,8 0,0 1,8 8v14a8,8 0,0 1,-16 0v-14a8,8 0,0 1,8 -8z">
+        fg_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="54" android:startY="51" android:endX="54" android:endY="81" android:type="linear">
+            <gradient android:startX="54" android:startY="52.5" android:endX="54" android:endY="76" android:type="linear">
                 <item android:offset="0" android:color="#FFF4F6FA"/>
                 <item android:offset="1" android:color="#FFCED7E8"/>
             </gradient>
         </aapt:attr>
     </path>
-    <path android:pathData="M54,34m-11.5,0a11.5,11.5 0,1 0,23 0a11.5,11.5 0,1 0,-23 0">
+    <path android:pathData="M54,39m-9.2,0a9.2,9.2 0,1 0,18.4 0a9.2,9.2 0,1 0,-18.4 0">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="44" android:startY="24" android:endX="64" android:endY="44" android:type="linear">
+            <gradient android:startX="46" android:startY="31" android:endX="62" android:endY="47" android:type="linear">
                 <item android:offset="0" android:color="#FFB49FF5"/>
                 <item android:offset="1" android:color="#FF6FE3C8"/>
             </gradient>
         </aapt:attr>
     </path>
-    <path android:pathData="M50.5,30.2m-3.2,0a3.2,3.2 0,1 0,6.4 0a3.2,3.2 0,1 0,-6.4 0"
-        android:fillColor="#73FFFFFF"/>"""
-        mono_body = """    <path android:pathData="M54,51a8,8 0,0 1,8 8v14a8,8 0,0 1,-16 0v-14a8,8 0,0 1,8 -8z" android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M54,34m-11.5,0a11.5,11.5 0,1 0,23 0a11.5,11.5 0,1 0,-23 0" android:fillColor="#FFFFFFFF"/>"""
+    <path android:pathData="M51.2,36.0m-2.4,0a2.4,2.4 0,1 0,4.8 0a2.4,2.4 0,1 0,-4.8 0"
+        android:fillColor="#6BFFFFFF"/>"""
+        mono_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M54,39m-9.2,0a9.2,9.2 0,1 0,18.4 0a9.2,9.2 0,1 0,-18.4 0" android:fillColor="#FFFFFFFF"/>"""
     elif concept == "wave-i":
         fg_body = """    <path android:pathData="M39.75,55a3.75,3.75 0,0 1,3.75 3.75v10.5a3.75,3.75 0,0 1,-7.5 0v-10.5a3.75,3.75 0,0 1,3.75 -3.75z" android:fillColor="#D2CED7E8"/>
     <path android:pathData="M54,47a4.5,4.5 0,0 1,4.5 4.5v25a4.5,4.5 0,0 1,-9 0v-25a4.5,4.5 0,0 1,4.5 -4.5z" android:fillColor="#FFF4F6FA"/>
@@ -425,9 +403,9 @@ def write_android_pngs(concept: str) -> None:
         m_dir.mkdir(parents=True, exist_ok=True)
         render_concept(concept, px_sz, with_bg=True, rounded=True).save(m_dir / "ic_launcher.png")
 
-        # Splash PNGs (static match for Android <12 and fallback)
+        # Splash PNGs (refined compact scale for Android <12 and fallback)
         sp_sz = splash_sizes[dens]
-        sp = render_concept(concept, sp_sz, with_bg=False, fg_scale=0.68)
+        sp = render_concept(concept, sp_sz, with_bg=False, fg_scale=0.44)
         d_dir.mkdir(parents=True, exist_ok=True)
         sp.save(d_dir / "splash.png")
         sp.save(d_dir / "android12splash.png")
@@ -501,16 +479,16 @@ def build_readme_header(concept: str) -> None:
         r = 210 * t
         gd.ellipse([210 - r, 160 - r, 210 + r, 160 + r], fill=(138, 202, 224, int(22 * (1 - t) ** 1.6)))
     img.alpha_composite(glow)
-    ico = render_concept(concept, 176, with_bg=True, rounded=True)
-    img.alpha_composite(ico, (122, 72))
+    ico = render_concept(concept, 120, with_bg=True, rounded=True)
+    img.alpha_composite(ico, (150, 100))
     try:
-        big = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 84)
-        sub = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 30)
+        big = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 72)
+        sub = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 26)
     except Exception:
         big = ImageFont.load_default()
         sub = big
-    d.text((342, 92), "Iky", fill=(246, 248, 252, 255), font=big)
-    d.text((346, 194), "Private, standalone Android AI assistant.", fill=(180, 190, 208, 255), font=sub)
+    d.text((308, 92), "Iky", fill=(246, 248, 252, 255), font=big)
+    d.text((312, 202), "Private, on-device Android AI assistant.", fill=(168, 175, 190, 255), font=sub)
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     img.save(DOCS_DIR / "iky_header.png")
 

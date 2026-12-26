@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iky_bot/widgets/iky_intro_overlay.dart';
 
 void main() {
-  testWidgets('IkyIntroOverlay completes in ~1.75s when ready and logs timeline', (tester) async {
+  testWidgets('IkyIntroOverlay completes in ~1.50s when ready and logs timeline', (tester) async {
     bool finished = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -14,12 +14,12 @@ void main() {
       ),
     );
     expect(finished, isFalse);
-    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 800));
     expect(finished, isFalse);
-    await tester.pump(const Duration(milliseconds: 650));
-    expect(finished, isFalse); // 1.55s still finishing gentle dissolve
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(finished, isTrue); // 1.85s completed cleanly
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(finished, isFalse); // 1.35s still completing dissolve
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(finished, isTrue); // 1.60s completed cleanly
   });
 
   testWidgets('IkyIntroOverlay holds when appReady is false, then completes once ready', (tester) async {
@@ -32,7 +32,7 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 3200));
+    await tester.pump(const Duration(milliseconds: 2000));
     expect(finished, isFalse);
 
     await tester.pumpWidget(
@@ -43,11 +43,11 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 600));
     expect(finished, isTrue);
   });
 
-  testWidgets('IkyIntroOverlay supports tap-to-skip and 600ms reduced-motion fade', (tester) async {
+  testWidgets('IkyIntroOverlay supports tap-to-skip and 500ms reduced-motion fade', (tester) async {
     bool skipped = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -73,9 +73,9 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(reducedDone, isFalse);
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(reducedDone, isTrue);
   });
 }

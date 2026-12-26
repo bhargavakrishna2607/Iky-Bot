@@ -9,27 +9,27 @@
             android:viewportHeight="108">
             <path
                 android:name="i_stem"
-                android:pathData="M54,79 L54,53"
+                android:pathData="M54,71 L54,56"
                 android:strokeColor="#F4F6FA"
-                android:strokeWidth="15"
+                android:strokeWidth="9.5"
                 android:strokeLineCap="round"
                 android:trimPathEnd="0" />
             <group
                 android:name="orb_group"
                 android:pivotX="54"
-                android:pivotY="34"
-                android:translateY="-18"
-                android:scaleX="0.25"
-                android:scaleY="0.25">
+                android:pivotY="43"
+                android:translateY="-6"
+                android:scaleX="0.72"
+                android:scaleY="0.72">
                 <path
                     android:name="orb_dot"
-                    android:pathData="M54,22.5 A11.5,11.5 0 1,1 53.99,22.5 Z">
+                    android:pathData="M54,35.6 A7.4,7.4 0 1,1 53.99,35.6 Z">
                     <aapt:attr name="android:fillColor">
                         <gradient
-                            android:startX="44"
-                            android:startY="24"
-                            android:endX="64"
-                            android:endY="44"
+                            android:startX="47"
+                            android:startY="36"
+                            android:endX="61"
+                            android:endY="50"
                             android:type="linear">
                             <item android:offset="0" android:color="#FFB49FF5"/>
                             <item android:offset="1" android:color="#FF6FE3C8"/>
@@ -43,8 +43,8 @@
         <aapt:attr name="android:animation">
             <objectAnimator
                 android:propertyName="trimPathEnd"
-                android:startOffset="100"
-                android:duration="420"
+                android:startOffset="40"
+                android:duration="340"
                 android:valueFrom="0"
                 android:valueTo="1"
                 android:valueType="floatType"
@@ -56,28 +56,28 @@
             <set android:ordering="together">
                 <objectAnimator
                     android:propertyName="translateY"
-                    android:startOffset="60"
-                    android:duration="560"
-                    android:valueFrom="-18"
+                    android:startOffset="40"
+                    android:duration="380"
+                    android:valueFrom="-6"
                     android:valueTo="0"
                     android:valueType="floatType"
-                    android:interpolator="@android:interpolator/overshoot" />
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
                 <objectAnimator
                     android:propertyName="scaleX"
-                    android:startOffset="60"
-                    android:duration="460"
-                    android:valueFrom="0.25"
+                    android:startOffset="40"
+                    android:duration="380"
+                    android:valueFrom="0.72"
                     android:valueTo="1"
                     android:valueType="floatType"
-                    android:interpolator="@android:interpolator/overshoot" />
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
                 <objectAnimator
                     android:propertyName="scaleY"
-                    android:startOffset="60"
-                    android:duration="460"
-                    android:valueFrom="0.25"
+                    android:startOffset="40"
+                    android:duration="380"
+                    android:valueFrom="0.72"
                     android:valueTo="1"
                     android:valueType="floatType"
-                    android:interpolator="@android:interpolator/overshoot" />
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
             </set>
         </aapt:attr>
     </target>

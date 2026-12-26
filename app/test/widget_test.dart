@@ -3001,6 +3001,8 @@ void main() {
       expect(find.text('Added Have an exam — Tomorrow'), findsOneWidget);
       expect(find.textContaining('###'), findsNothing);
       expect(find.textContaining('**'), findsNothing);
+      await tester.ensureVisible(find.text('I have an exam tomorrow'));
+      await tester.pump(const Duration(milliseconds: 150));
       await tester.tap(find.text('I have an exam tomorrow'));
       await tester.pump(const Duration(milliseconds: 200));
       expect(tappedTab, 1);

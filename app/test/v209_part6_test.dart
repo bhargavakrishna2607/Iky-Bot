@@ -53,14 +53,14 @@ void main() {
       }
     });
 
-    testWidgets('IkyIntroOverlay choreographs full ~1.75s animation before exiting',
+    testWidgets('IkyIntroOverlay choreographs full ~1.50s animation before exiting',
         (tester) async {
       bool done = false;
       const overlay = IkyIntroOverlay(
         appReady: true,
         onFinished: _noop,
       );
-      expect(overlay.duration.inMilliseconds, inInclusiveRange(1600, 1950));
+      expect(overlay.duration.inMilliseconds, inInclusiveRange(1400, 1800));
 
       await tester.pumpWidget(
         MaterialApp(
@@ -71,7 +71,7 @@ void main() {
           ),
         ),
       );
-      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 700));
       expect(done, isFalse);
       expect(find.text('Iky'), findsOneWidget);
 

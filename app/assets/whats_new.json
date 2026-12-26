@@ -1,36 +1,36 @@
 {
-  "version": "2.2.1",
-  "title": "Faster calm opening, smarter written briefings, sharper AI & cleaner voice",
+  "version": "2.2.2",
+  "title": "Refined compact logo, calm 1.5s launch, and much sharper email & briefing results",
   "highlights": [
     {
-      "id": "refined_opening",
+      "id": "compact_logo",
       "icon": "sparkles",
-      "title": "Faster, calmer opening",
-      "description": "A refined 1.75-second Orb-i arrival animation (600 ms reduced motion, tap-to-skip) and sharper dark-mode logo rim without distracting particles.",
+      "title": "Smaller, sharper Orb-i mark",
+      "description": "Slimmed and balanced the logo across Android launcher/splash icons, onboarding (58 dp), About (40 dp), chat header (28 dp), and Home orb (34 dp) with zero fuzzy halos.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "written_briefing",
-      "icon": "notifications",
-      "title": "Smarter written Daily Briefing",
-      "description": "Tap Daily Briefing on Home to read prioritized items (Urgent, Next, Today, Inbox), skipping finished meetings and surfacing overdue tasks first — even in text-only mode.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "smarter_brain_memory",
+      "id": "editorial_intro",
       "icon": "bolt",
-      "title": "Sharper AI tools & memory",
-      "description": "Enriched descriptions across all 28 assistant tools, spoken-first replies, gentle Home nudges for overdue tasks, stem/category memory retrieval, and honest recency tracking.",
+      "title": "Redesigned 1.5-second opening",
+      "description": "A clean matte-obsidian horizontal lockup reveal ([Orb-i] Iky) with zero bounce, zero rings, and zero particles — plus tap-to-skip and 500 ms reduced motion.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "natural_voice",
-      "icon": "mic",
-      "title": "Cleaner spoken replies",
-      "description": "Improved speech cleanup for code blocks, symbols, and abbreviations (like Dr. and a.m./p.m.) plus calmer live voice turn-taking cues.",
+      "id": "email_accuracy",
+      "icon": "chat",
+      "title": "Real email summaries without spam",
+      "description": "Fetches clean message snippets on both IMAP and Gmail REST (stripping CSS/HTML/quotes), filters newsletters and promos via List-Unsubscribe/Auto-Submitted/Precedence/labels, and ranks important senders first.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "briefing_precision",
+      "icon": "notifications",
+      "title": "Sharper Daily Briefing",
+      "description": "Sorts today's calendar events chronologically, skips finished meetings, excludes promos from headlines, and counts important unread messages separately.",
       "tryItLabel": null,
       "tryItAction": null
     }

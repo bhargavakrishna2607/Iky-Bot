@@ -74,6 +74,11 @@ class _FakeCalendarService extends CalendarService {
 
   @override
   Future<List<Map<String, dynamic>>> getTodayAgenda() async => [
+        // Deliberately out of chronological order to confirm BriefingService sorts by time.
+        {
+          'title': 'Client sync',
+          'start_time': '05:00 PM',
+        },
         {
           'title': 'Early standup',
           'start_time': '09:00 AM',
@@ -114,12 +119,14 @@ void main() {
       nowOverride: DateTime(2026, 12, 26, 11, 30),
     );
 
+    expect(briefing.unreadEmailsCount, 1); // promo newsletter excluded!
     expect(briefing.items.first.title, 'Submit tax form');
     expect(briefing.items.first.priority, 'urgent');
     expect(briefing.speechText, contains('overdue'));
     expect(briefing.speechText, contains('Design review'));
     expect(briefing.speechText, isNot(contains('Early standup')));
     expect(briefing.speechText, contains('Action required: Project invoice deadline'));
+    expect(briefing.speechText, contains('1 promo filtered'));
     expect(briefing.speechText, isNot(contains('Over to you.')));
 
     // Empty / null email subjects never render "null".
@@ -188,18 +195,68 @@ void main() {
     expect(parts[2], 'Ready?');
   });
 
-  test('Updater offers v2.2.1+219 to v2.2.0+218 devices and reports upToDate on v2.2.1+219', () async {
+  test('EmailService cleans HTML/CSS/quotes and separates promos from real human mail', () {
+    final cleaned = EmailService.cleanHtmlSnippet(
+      '<html><style>.btn{color:#fff;}</style><script>alert(1)</script>'
+      '<p>Hi Alex,&nbsp;can we move the demo to 3 PM?</p>'
+      'On Fri, Dec 25, 2026 Alex wrote: &gt; old quote</html>',
+    );
+    expect(cleaned, isNot(contains('.btn')));
+    expect(cleaned, isNot(contains('alert')));
+    expect(cleaned, isNot(contains('old quote')));
+    expect(cleaned, contains('Hi Alex, can we move the demo to 3 PM?'));
+
+    final ranked = EmailService.buildRankedInboxSnapshot([
+      {
+        'id': 'm1',
+        'sender': 'Store <deals@shop.example.com>',
+        'subject': '50% off weekend sale',
+        'snippet': 'Unsubscribe anytime',
+        'has_list_unsubscribe': true,
+      },
+      {
+        'id': 'm2',
+        'sender': 'Cloud <noreply@cloud.example.com>',
+        'subject': 'New sign-in detected',
+        'snippet': 'Verification code 123456',
+        'auto_submitted': 'auto-generated',
+      },
+      {
+        'id': 'm3',
+        'sender': '"Priya Rao" <priya@acme.example.com>',
+        'subject': 'Re: Sprint deadline moved to Monday',
+        'snippet': 'Can you confirm the updated slides?',
+        'label_ids': ['INBOX'],
+      },
+      {
+        'id': 'm4',
+        'sender': 'News <digest@blog.example.com>',
+        'subject': 'Weekly roundup',
+        'label_ids': ['CATEGORY_PROMOTIONS'],
+      },
+    ]);
+
+    expect(ranked['total_unread_scanned'], 4);
+    expect(ranked['important_count'], 1);
+    expect(ranked['filtered_promo_count'], 2);
+    expect(ranked['automated_count'], 1);
+    final emails = ranked['emails'] as List<Map<String, dynamic>>;
+    expect(emails.first['sender'], 'Priya Rao');
+    expect(emails.first['category'], 'primary');
+  });
+
+  test('Updater offers v2.2.2+220 to v2.2.1+219 devices and reports upToDate on v2.2.2+220', () async {
     final latestJson = jsonEncode({
-      'versionName': '2.2.1',
-      'build': 219,
-      'notes': '- Faster calm opening\n- Written Daily Briefing sheet',
+      'versionName': '2.2.2',
+      'build': 220,
+      'notes': '- Smaller sharp logo & 1.5s intro\n- Real email & briefing accuracy',
       'apks': {
         'arm64-v8a': {
-          'name': 'IkyBot-2.2.1-arm64-v8a.apk',
+          'name': 'IkyBot-2.2.2-arm64-v8a.apk',
           'sha256': '1111111111111111111111111111111111111111111111111111111111111111',
         },
         'armeabi-v7a': {
-          'name': 'IkyBot-2.2.1-armeabi-v7a.apk',
+          'name': 'IkyBot-2.2.2-armeabi-v7a.apk',
           'sha256': '2222222222222222222222222222222222222222222222222222222222222222',
         },
       },
@@ -211,7 +268,7 @@ void main() {
           '',
           302,
           headers: {
-            'location': 'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.2.1',
+            'location': 'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.2.2',
           },
         );
       }
@@ -220,24 +277,24 @@ void main() {
     });
 
     final prev = AppUpdaterService(
-      versionOverride: '2.2.0',
-      buildNumberOverride: 2218,
+      versionOverride: '2.2.1',
+      buildNumberOverride: 2219,
       httpClient: client,
       supportedAbisOverride: const ['arm64-v8a'],
     );
     await prev.initialize();
     await prev.checkForUpdates(forceRefresh: true);
     expect(prev.status, UpdateCheckStatus.updateAvailable);
-    expect(prev.latestRelease?.version, '2.2.1');
-    expect(prev.latestRelease?.buildNumber, 219);
+    expect(prev.latestRelease?.version, '2.2.2');
+    expect(prev.latestRelease?.buildNumber, 220);
     expect(
       AppUpdaterService.selectApkAsset(prev.latestRelease!.assets, const ['arm64-v8a'])?.name,
-      'IkyBot-2.2.1-arm64-v8a.apk',
+      'IkyBot-2.2.2-arm64-v8a.apk',
     );
 
     final cur = AppUpdaterService(
-      versionOverride: '2.2.1',
-      buildNumberOverride: 2219,
+      versionOverride: '2.2.2',
+      buildNumberOverride: 2220,
       httpClient: client,
       supportedAbisOverride: const ['arm64-v8a'],
     );
@@ -290,7 +347,11 @@ void main() {
 
     expect(find.text('Listen'), findsOneWidget);
     expect(find.text('Prioritize'), findsOneWidget);
-    await tester.ensureVisible(find.text('Overdue reading'));
+    await tester.scrollUntilVisible(
+      find.text('Overdue reading'),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('Urgent'), findsWidgets);
     expect(find.text('Overdue reading'), findsOneWidget);

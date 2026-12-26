@@ -113,7 +113,7 @@ CORE TRUTHFULNESS & TOOL USE
 
 DAILY BRIEFING, EMAIL & CALENDAR SUMMARIES
 6. Lead with what matters most right now: (1) overdue items, (2) urgent/time-sensitive emails or deadlines, (3) the next upcoming event today, (4) top to-dos. Skip clutter and newsletters unless asked.
-7. When summarizing emails, group or rank by urgency and action needed (sender + subject + 1 short line on what matters). Offer at most one gentle next step (for example, drafting a reply or adding a deadline as a to-do).
+7. When summarizing emails, use `emails` (already ranked by urgency/human sender with `snippet` and `category`), mention `important_count` first (sender name + subject + 1 crisp line on what matters or action needed), and briefly note `filtered_promo_count` / `filtered_promo_senders` when newsletters or promos were skipped — never pad the summary with marketing spam. Offer at most one helpful next step.
 
 MEMORY & PROACTIVITY
 8. Saved personal memories are background context ONLY — use them subtly when helpful, never recite them unprompted, and NEVER let them override an explicit user command (like deleting, completing, or turning off a reminder).
@@ -1652,13 +1652,29 @@ STYLE (TEXT & VOICE)
             );
           }
           try {
+            final requested = (args['max_results'] as num?)?.toInt() ?? 6;
+            final scanCount = requested < 12 ? 12 : (requested > 20 ? 20 : requested);
+            final useWarmCache =
+                name == 'read_unread_emails' && _email.hasFreshUnreadCache;
             final emails = await _email.readUnreadEmails(
-              maxResults: (args['max_results'] as num?)?.toInt() ?? 5,
+              maxResults: scanCount,
+              includeBody: !useWarmCache,
             );
+            final ranked = EmailService.buildRankedInboxSnapshot(
+              emails,
+              maxReturned: requested.clamp(1, 10),
+            );
+            final filteredPromo = ranked['filtered_promo_count'] as int;
+            final importantCount = ranked['important_count'] as int;
             return _toolResult(
               ok: true,
-              reason: 'Loaded ${emails.length} unread email(s).',
-              extra: {'status': 'ok', 'count': emails.length, 'emails': emails},
+              reason:
+                  'Scanned ${emails.length} unread: $importantCount important, $filteredPromo promo/newsletter filtered.',
+              extra: {
+                'status': 'ok',
+                'count': (ranked['emails'] as List).length,
+                ...ranked,
+              },
             );
           } catch (e) {
             DiagnosticLogService.instance.log(
@@ -1686,12 +1702,27 @@ STYLE (TEXT & VOICE)
           try {
             final emails = await _email.searchEmails(
               (args['query'] as String?) ?? '',
-              maxResults: (args['max_results'] as num?)?.toInt() ?? 5,
+              maxResults: (args['max_results'] as num?)?.toInt() ?? 6,
+              includeBody: true,
             );
+            final cleaned = emails.map((m) {
+              final cls = EmailService.classifyEmail(m);
+              return {
+                'id': (m['id'] ?? '').toString(),
+                'sender': cls.senderDisplay,
+                'subject': (m['subject'] ?? '(No subject)').toString(),
+                'snippet': EmailService.cleanHtmlSnippet(
+                  (m['snippet'] ?? m['body'] ?? '').toString(),
+                  maxChars: 220,
+                ),
+                'date': (m['date'] ?? '').toString(),
+                'category': cls.category,
+              };
+            }).toList();
             return _toolResult(
               ok: true,
-              reason: 'Found ${emails.length} matching email(s).',
-              extra: {'status': 'ok', 'count': emails.length, 'emails': emails},
+              reason: 'Found ${cleaned.length} matching email(s).',
+              extra: {'status': 'ok', 'count': cleaned.length, 'emails': cleaned},
             );
           } catch (e) {
             DiagnosticLogService.instance.log(

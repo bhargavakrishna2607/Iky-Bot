@@ -18,9 +18,8 @@
     </linearGradient>
   </defs>
   <rect width="108" height="108" rx="26" fill="url(#bg)"/>
-  <circle cx="54" cy="36" r="28" fill="url(#halo)"/>
-  <ellipse cx="54" cy="84" rx="13" ry="3.2" fill="#6FE3C8" fill-opacity="0.16"/>
-  <rect x="46" y="51" width="16" height="30" rx="8" fill="url(#stem)"/>
-  <circle cx="54" cy="34" r="11.5" fill="url(#orb)"/>
-  <circle cx="50.5" cy="30.2" r="3.2" fill="#FFFFFF" fill-opacity="0.45"/>
+  <circle cx="54" cy="40" r="22" fill="url(#halo)"/>
+  <rect x="48" y="52.5" width="12" height="23.5" rx="6" fill="url(#stem)"/>
+  <circle cx="54" cy="39" r="9.2" fill="url(#orb)"/>
+  <circle cx="51.2" cy="36.0" r="2.4" fill="#FFFFFF" fill-opacity="0.42"/>
 </svg>

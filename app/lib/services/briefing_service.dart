@@ -12,28 +12,10 @@ class BriefingService {
 
   BriefingService(this._db, this._email, this._calendar);
 
-  static final RegExp _urgentEmailRx = RegExp(
-    r'\b(urgent|asap|action required|deadline|due today|overdue|invoice|payment|interview|exam|flight|otp|verification|approval|meeting|reschedule)\b',
-    caseSensitive: false,
-  );
-  static final RegExp _lowSignalEmailRx = RegExp(
-    r'\b(newsletter|digest|unsubscribe|promo|promotion|sale|discount|deal|offer|marketing|webinar|weekly roundup)\b',
-    caseSensitive: false,
-  );
-
-  /// Scores unread emails so urgent/actionable mail surfaces before newsletters.
-  static int scoreEmailUrgency(Map<String, dynamic> mail) {
-    final subject = (mail['subject'] ?? '').toString();
-    final snippet = (mail['snippet'] ?? '').toString();
-    final combined = '$subject $snippet';
-    int score = 10;
-    if (_urgentEmailRx.hasMatch(combined)) score += 30;
-    if (RegExp(r'\b(re:|fwd:)\b', caseSensitive: false).hasMatch(subject)) {
-      score += 8;
-    }
-    if (_lowSignalEmailRx.hasMatch(combined)) score -= 20;
-    return score;
-  }
+  /// Scores unread emails using the shared [EmailService.classifyEmail] engine
+  /// so urgent human messages beat automated updates and promos.
+  static int scoreEmailUrgency(Map<String, dynamic> mail) =>
+      EmailService.classifyEmail(mail).priorityScore;
 
   /// Parses common `HH:MM` or `h:mm AM/PM` start time strings into minutes since midnight.
   static int? parseMinutesOfDay(String raw) {
@@ -73,7 +55,7 @@ class BriefingService {
 
     if (_email.isConfigured) {
       try {
-        unread = await _email.readUnreadEmails(maxResults: 8);
+        unread = await _email.readUnreadEmails(maxResults: 12);
       } catch (_) {}
     }
 
@@ -92,14 +74,38 @@ class BriefingService {
         .toList()
       ..sort((a, b) => (a.dueTime ?? '99:99').compareTo(b.dueTime ?? '99:99'));
 
-    // Prioritize urgent unread emails and drop low-signal promos when urgent mail exists.
-    final rankedUnread = List<Map<String, dynamic>>.from(unread)
-      ..sort((a, b) => scoreEmailUrgency(b).compareTo(scoreEmailUrgency(a)));
-    final topEmail = rankedUnread.isNotEmpty ? rankedUnread.first : null;
-    final topEmailUrgent =
-        topEmail != null && scoreEmailUrgency(topEmail) >= 35;
+    // Classify unread emails: separate important primary mail from promos/newsletters.
+    final rankedPrimary = <({Map<String, dynamic> mail, int score, String sender, String subject})>[];
+    final rankedAuto = <({Map<String, dynamic> mail, int score, String sender, String subject})>[];
+    int promoCount = 0;
+    for (final mail in unread) {
+      final cls = EmailService.classifyEmail(mail);
+      final rawSubj = (mail['subject'] ?? '').toString().trim();
+      final cleanSubj = rawSubj.isNotEmpty ? rawSubj : '(No subject)';
+      if (cls.category == 'promo') {
+        promoCount++;
+      } else if (cls.category == 'primary') {
+        rankedPrimary.add((
+          mail: mail,
+          score: cls.priorityScore,
+          sender: cls.senderDisplay,
+          subject: cleanSubj,
+        ));
+      } else {
+        rankedAuto.add((
+          mail: mail,
+          score: cls.priorityScore,
+          sender: cls.senderDisplay,
+          subject: cleanSubj,
+        ));
+      }
+    }
+    rankedPrimary.sort((a, b) => b.score.compareTo(a.score));
+    rankedAuto.sort((a, b) => b.score.compareTo(a.score));
+    final topPrimary = rankedPrimary.isNotEmpty ? rankedPrimary.first : null;
+    final topPrimaryUrgent = topPrimary != null && topPrimary.score >= 55;
 
-    // Prioritize upcoming calendar events today (don't read already-ended meetings as "next").
+    // Sort upcoming calendar events chronologically; skip meetings already ended.
     final upcomingAgenda = <Map<String, dynamic>>[];
     for (final evt in agenda) {
       final startMins =
@@ -108,8 +114,11 @@ class BriefingService {
         upcomingAgenda.add(evt);
       }
     }
-    final activeAgenda =
-        upcomingAgenda.isNotEmpty ? upcomingAgenda : <Map<String, dynamic>>[];
+    upcomingAgenda.sort((a, b) {
+      final ma = parseMinutesOfDay((a['start_time'] ?? '').toString()) ?? 1440;
+      final mb = parseMinutesOfDay((b['start_time'] ?? '').toString()) ?? 1440;
+      return ma.compareTo(mb);
+    });
 
     final items = <BriefingItem>[];
     for (final todo in overdueTodos.take(2)) {
@@ -120,25 +129,22 @@ class BriefingService {
         priority: 'urgent',
       ));
     }
-    if (topEmail != null && topEmailUrgent) {
-      final subj = (topEmail['subject'] ?? '').toString().trim();
-      final sender = (topEmail['sender'] ?? '').toString().trim();
+    if (topPrimary != null && topPrimaryUrgent) {
       items.add(BriefingItem(
-        title:
-            "Email: ${subj.isNotEmpty ? subj : '(No subject)'}${sender.isNotEmpty ? ' from $sender' : ''}",
+        title: 'Email: ${topPrimary.subject} from ${topPrimary.sender}',
         time: 'Priority',
         category: 'email',
         priority: 'urgent',
       ));
     }
-    for (final evt in activeAgenda.take(3)) {
+    for (final evt in upcomingAgenda.take(3)) {
       items.add(BriefingItem(
         title: (evt['title'] ?? 'Event').toString(),
         time: TimeFormatter.formatEmbeddedTimes(
           (evt['start_time'] ?? '').toString(),
         ),
         category: 'calendar',
-        priority: evt == activeAgenda.first ? 'next' : 'today',
+        priority: evt == upcomingAgenda.first ? 'next' : 'today',
       ));
     }
     for (final todo in todayTodos.take(3)) {
@@ -151,14 +157,11 @@ class BriefingService {
         priority: 'today',
       ));
     }
-    for (final mail in rankedUnread.take(2)) {
-      if (topEmailUrgent && mail == topEmail) continue;
-      final subj = (mail['subject'] ?? '').toString().trim();
-      final sender = (mail['sender'] ?? '').toString().trim();
+    for (final entry in rankedPrimary.take(2)) {
+      if (topPrimaryUrgent && entry == topPrimary) continue;
       items.add(BriefingItem(
-        title:
-            "Email: ${subj.isNotEmpty ? subj : '(No subject)'}${sender.isNotEmpty ? ' from $sender' : ''}",
-        time: (mail['date'] ?? '').toString(),
+        title: 'Email: ${entry.subject} from ${entry.sender}',
+        time: (entry.mail['date'] ?? '').toString(),
         category: 'email',
         priority: 'inbox',
       ));
@@ -193,18 +196,19 @@ class BriefingService {
 
     if (!_calendar.isConfigured) {
       parts.add('Calendar access is not enabled yet.');
-    } else if (activeAgenda.isNotEmpty) {
-      final firstTitle = (activeAgenda.first['title'] ?? 'an event').toString();
+    } else if (upcomingAgenda.isNotEmpty) {
+      final firstTitle =
+          (upcomingAgenda.first['title'] ?? 'an event').toString();
       final firstTime = TimeFormatter.formatEmbeddedTimes(
-        (activeAgenda.first['start_time'] ?? '').toString(),
+        (upcomingAgenda.first['start_time'] ?? '').toString(),
       );
       parts.add(
-        activeAgenda.length == 1
-            ? 'You have one event left today: $firstTitle at $firstTime.'
-            : 'You have ${activeAgenda.length} events ahead today, next is $firstTitle at $firstTime.',
+        upcomingAgenda.length == 1
+            ? 'One event left today: $firstTitle at $firstTime.'
+            : '${upcomingAgenda.length} events ahead today, next is $firstTitle at $firstTime.',
       );
     } else if (agenda.isNotEmpty) {
-      parts.add('Your earlier calendar events are done — the rest of today is open.');
+      parts.add('Earlier calendar events are done — the rest of today is open.');
     } else {
       parts.add('Your calendar is clear today.');
     }
@@ -218,22 +222,27 @@ class BriefingService {
 
     if (!_email.isConfigured) {
       parts.add('Email is not linked yet.');
-    } else if (topEmail != null) {
-      final subj = (topEmail['subject'] ?? '').toString().trim();
-      final label = subj.isNotEmpty ? subj : 'a new message';
-      final urgentNote =
-          topEmailUrgent ? 'including a priority message: ' : 'led by ';
+    } else if (unread.isEmpty) {
+      parts.add('Your inbox is clear.');
+    } else if (rankedPrimary.isEmpty) {
+      final autoText = rankedAuto.isNotEmpty ? ' and automated updates' : '';
       parts.add(
-        "Inbox has ${unread.length} unread, $urgentNote$label.",
+        'Nothing urgent in email — ${unread.length} unread are newsletters$autoText.',
       );
     } else {
-      parts.add('Your inbox is clear.');
+      final promoTail = promoCount > 0
+          ? ' ($promoCount ${promoCount == 1 ? 'promo' : 'promos'} filtered)'
+          : '';
+      final urgentLead = topPrimaryUrgent ? 'priority message: ' : '';
+      parts.add(
+        '${rankedPrimary.length} important unread ${rankedPrimary.length == 1 ? 'email' : 'emails'}$promoTail, topped by $urgentLead${topPrimary!.subject} from ${topPrimary.sender}.',
+      );
     }
 
     return MorningBriefing(
       greeting: display.isNotEmpty ? 'Hello, $display!' : 'Hello!',
       dateText: DateFormat('EEEE, MMMM d').format(now),
-      unreadEmailsCount: unread.length,
+      unreadEmailsCount: rankedPrimary.length,
       scheduleItemsCount: agenda.length,
       remindersCount: reminders.length + openTodos.length,
       speechText: parts.join(' '),
