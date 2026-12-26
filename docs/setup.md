@@ -26,6 +26,9 @@ Edit `app\env.json` with your local keys:
 - `GMAIL_ADDRESS` / `GMAIL_APP_PASSWORD` *(optional)*: Can also be configured inside the app UI
 - `CALENDAR_ICAL_URL` *(optional)*: Public/private `.ics` URL fallback
 - `GOOGLE_WEB_CLIENT_ID` *(optional)*: Web OAuth Client ID (`serverClientId`) if using Google Sign-In
+- `FEEDBACK_ENDPOINT` *(public builds)*: Non-secret HTTPS URL for the optional `feedback-worker/` inbox
+
+> Public release builds (`scripts\release.ps1` without `-Dev`) pass **only** `FEEDBACK_ENDPOINT` — never vendor API keys.
 
 ### Option B: Generating `app/env.json` from a root `.env`
 Create `.env` in the repository root (gitignored) with `KEY=value` lines and run:

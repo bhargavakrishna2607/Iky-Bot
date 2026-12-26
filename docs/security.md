@@ -29,6 +29,7 @@ Iky follows defense-in-depth across repository hygiene, Android build hardening,
 
 ---
 
-## 4. Direct Mode Key Restriction vs. Proxy Mode
-- **Direct Mode (`PROXY_URL` empty)**: Gemini requests include `X-Android-Package: <package>` and `X-Android-Cert: <release-sha1-uppercase-no-colons>` headers so you can restrict your Google API key to Android apps in Google Cloud Console. Note that direct-mode APKs still embed the configured API keys in compiled Dart code.
-- **Proxy Mode (`PROXY_URL` + `PROXY_APP_TOKEN` set)**: Recommended for maximum security. Zero Gemini or ElevenLabs keys exist anywhere in the release APK; see [Proxy Setup](proxy-setup.md).
+## 4. Public BYOK Builds vs. Optional Proxy Mode
+- **Public BYOK Builds (default)**: Public release APKs contain **zero** Gemini, ElevenLabs, OAuth, or Telegram keys (only the optional non-secret `FEEDBACK_ENDPOINT`). Users verify their own keys inside onboarding; requests include `X-Android-Package: <package>` and `X-Android-Cert: <release-sha1-uppercase-no-colons>` headers so keys can be restricted to Android apps in Google Cloud Console.
+- **Personal `-Dev` Builds (local only)**: Built into gitignored `dist-dev/` and never uploaded or shared.
+- **Proxy Mode (`PROXY_URL` + `PROXY_APP_TOKEN` set)**: Optional Cloudflare Worker (`proxy/`) for custom deployments that hold vendor keys server-side; see [Proxy Setup](proxy-setup.md).

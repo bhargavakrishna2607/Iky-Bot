@@ -1,29 +1,33 @@
-# Architecture (Standalone On-Device Design)
+# Architecture Overview
 
-Starting with **v2.0.0**, Iky operates 100% locally on the Android device inside `app/` with no companion server process.
+Iky is a **standalone, on-device Android assistant** built with Flutter, Dart, SQLCipher, and native Kotlin services. There is **no mandatory backend server**.
 
 ---
 
-## Component Overview
+## System Diagram
 
 ```text
-+-------------------------------------------------------------------+
-|                        Flutter UI Layer                           |
-|  HomeScreen | ChatScreen | TasksScreen | SettingsScreen | Guide   |
-+-------------------------------------------------------------------+
-|                        Provider State                             |
-|    ChatProvider  |  TaskProvider  |  SettingsProvider             |
-+-------------------------------------------------------------------+
-|                        Core Services                              |
-|  GeminiAgentService  |  VoiceService  |  BriefingService          |
-|  EmailService        |  CalendarService                           |
-|  GoogleAuthService   |  SecretStoreService                        |
-+-------------------------------------------------------------------+
-|            Local Persistence, Scheduling & OS Bridges             |
-|  LocalDbService (sqflite WAL)  |  AlarmAudioService               |
-|  LocalNotificationService      |  BackgroundWorkerService         |
-|  MainActivity MethodChannel ("iky/system")                        |
-+-------------------------------------------------------------------+
++-----------------------------------------------------------------------+
+|                           Flutter UI Layer                            |
+|  HomeScreen · ChatScreen · IkyLiveScreen · TasksScreen                |
+|  SettingsScreen (+ sub-screens) · OnboardingScreen · Help & Feedback  |
++-----------------------------------------------------------------------+
+|                            Provider State                             |
+|        ChatProvider   ·   TaskProvider   ·   SettingsProvider         |
++-----------------------------------------------------------------------+
+|                             Core Services                             |
+|  GeminiAgentService     ·  BriefingService     ·  MemoryService       |
+|  VoiceService           ·  EmailService        ·  CalendarService     |
+|  DeviceActionService    ·  WakeWordService     ·  WebSearchService    |
+|  AppUpdaterService      ·  FeedbackService     ·  SpeedCheckService   |
+|  SecretStoreService     ·  SafeLogger          ·  DiagnosticLog       |
++-----------------------------------------------------------------------+
+|             Persistence, Scheduling & Native Android Layer            |
+|  LocalDbService (SQLCipher AES-256, WAL, schema v9, pre-mig backups)  |
+|  AlarmAudioService + Kotlin ReminderAlarmReceiver / PlaybackService   |
+|  LocalNotificationService · BackgroundWorkerService (WorkManager)     |
+|  Android Device Admin (screen lock) · MethodChannel("iky/system")     |
++-----------------------------------------------------------------------+
 ```
 
 ---
@@ -31,21 +35,36 @@ Starting with **v2.0.0**, Iky operates 100% locally on the Android device inside
 ## Subsystems
 
 ### 1. AI Conversation & Tool Calling (`GeminiAgentService`)
-- Discovers available Gemini models at startup via `ListModels` (`discoverFastestModel()`), prefers the fastest Flash/Flash-Lite tier with `thinkingBudget: 0`, and caches the selection.
-- Streams replies over Server-Sent Events (`streamGenerateContent?alt=sse`) directly from Dart `http`.
-- Executes on-device function calls (`list_tasks`, `create_task`, `update_task`, `delete_task`, `read_unread_emails`, `search_emails`, `summarize_emails`, `draft_email`, `send_email` with explicit user confirmation, `get_today_agenda`, `web_search`).
-- Preserves raw model response `parts` verbatim (`thoughtSignature` + `functionCall.id`) across tool-call turns to comply with Gemini API validation rules.
+- Discovers supported Flash/Flash-Lite models once via `ListModels` (`x-goog-api-key` header), prioritizes fast models with `thinkingBudget: 0` (when supported), and caches the active model.
+- Streams replies over byte-buffered SSE (`streamGenerateContent?alt=sse`) with cutoff auto-continuation, cancellation support, and explicit HTTP error mapping.
+- Executes verified on-device tools across **to-dos**, **routines**, **reminders**, **long-term memories**, **email**, **calendar**, **web search**, and **screen lock**. Every write reads back from storage (`{ok, id, reason}`) before confirming, and destructive/external actions return confirmation cards.
+- Preserves full Gemini response `parts` (`thoughtSignature` + `functionCall.id`) across multi-turn tool chains.
 
-### 2. Spoken Voice Synthesis (`VoiceService`)
-- Uses curated ElevenLabs premade voices (**Alice** default, **Lily**, **Sarah**) over `eleven_turbo_v2_5`.
-- Cleans markdown, emoji, URLs, and time strings (`"07:00"` -> `"seven a.m."`), splits text into sentences, starts playback on the first sentence immediately, and caches synthesized MP3 segments under app support `tts_cache/` keyed by SHA-256 `(voiceId + sentence)`.
-- Polls Android `AudioManager` via `MethodChannel("iky/system")` (`getAudioState`) before speaking to warn when media/ringer volume is muted or very low.
+### 2. Smarter Daily Briefing (`BriefingService`)
+- Aggregates readable calendar events, unread emails, overdue/today to-dos, and active reminders.
+- Scores and prioritizes urgent emails, overdue items, and the next upcoming calendar event (skipping already-ended events) into both structured cards and a concise spoken rundown.
 
-### 3. On-Device Storage (`LocalDbService` & `SecretStoreService`)
-- **`sqflite` (WAL mode + `busy_timeout`)**: stores conversations, chat messages, scheduled tasks/routines, user preferences, processed email deduplication IDs, and `task_audit_log` (recording `create`, `fire`, `complete`, `snooze`, `audio_skip` events with caller metadata).
-- **`flutter_secure_storage`**: encrypts user OAuth tokens, Gmail App Passwords, and calendar URLs via Android Keystore (`encryptedSharedPreferences: true`), backed up by non-secret email status flags in `SharedPreferences` so linked accounts survive app updates cleanly.
+### 3. Long-Term Memory (`MemoryService` + `LocalDbService`)
+- Separate encrypted `memories` table surviving **Clear chat history**.
+- Lightweight non-blocking extraction runs periodically on user turns while filtering out sensitive facts (health, finances, IDs, credentials, addresses) and behavioral inferences from tool clicks.
+- Retrieval combines pinned weight, token/prefix/stem overlap, category intent boosts, and recency — updating `last_used_at` only on items actually matched or pinned.
 
-### 4. Exact Alarms, Notification Actions & Safety Net
-- **`AlarmAudioService` (`android_alarm_manager_plus`)**: registers `RTC_WAKEUP` exact alarms (`allowWhileIdle: true`, `wakeup: true`) pointing to `@pragma('vm:entry-point') ikySpokenAlarmEntry`.
-- On fire: displays an Android notification (`channel: iky_reminders`, title **`Reminder`**, **`Done`** & **`Snooze 10 min`** background actions via `ActionBroadcastReceiver`), appends `"Reminder: <task> - <note>"` directly to SQLite Chat, updates task status / schedules the next repeat occurrence, and plays cached ElevenLabs audio.
-- **`BackgroundWorkerService` (`workmanager`)**: runs periodic checks every 15 minutes to catch any overdue reminder if OS Doze/alarm limits delayed delivery, silently restores Google Sign-In tokens, and refreshes upcoming notifications.
+### 4. Voice, Dictation & Wake Word (`VoiceService`, `IkyLiveScreen`, `WakeWordService`)
+- Curated ElevenLabs premade voices (**Alice**, **Lily**, **Sarah**) synthesized via `eleven_turbo_v2_5`, split into sentences for fast time-to-first-audio, normalized for spoken delivery (times, symbols, Markdown stripped), and cached locally under `tts_cache/` by SHA-256 hash.
+- Continuous accumulating speech recognition (up to 120 s) with configurable silence wait and locale (`en_IN` / `en_US`), full-screen **Iky Live** hands-free mode with barge-in, and optional on-device `"Hey Iky"` wake word via user-supplied Picovoice AccessKey + `.ppn` file.
+
+### 5. Storage, Backups & Migration Safety (`LocalDbService` + `SecretStoreService`)
+- **SQLCipher (`iky_bot_encrypted.db`, WAL + `busy_timeout`, schema v9)** encrypted with a 32-byte key in Android Keystore (`flutter_secure_storage`).
+- Keeps the 2 latest pre-migration backup snapshots in app-private storage, auto-restores on failed migration, logs before/after counts for the hidden **Upgrade check**, and maintains tombstones + fired-occurrence ledgers so deleted reminders never resurrect.
+
+### 6. Exact Alarms & Safety Net (`AlarmAudioService` + `BackgroundWorkerService`)
+- Unified spoken reminder pipeline across routines, to-do reminders, chat reminders, snoozes, and test clips using exact alarms (`setAlarmClock` / `SCHEDULE_EXACT_ALARM`) and a native foreground `mediaPlayback` service (`WakeLock` + `USAGE_ALARM`).
+- Periodic WorkManager checks reconcile overdue items and orphans without resurrecting tombstoned items.
+
+### 7. Optional Edge Services (Non-Mandatory)
+- **`feedback-worker/`**: Optional Cloudflare Worker + KV (180-day TTL) + `FeedbackGuard` Durable Object for voluntary user feedback submitted from **Settings → Help & feedback**.
+- **`proxy/`**: Optional Cloudflare Worker allowing custom builders to keep vendor API keys off-device.
+
+### 8. Updates & Observability (`AppUpdaterService`, `StartupTrace`, `PerformanceTracker`)
+- Token-free GitHub Releases checks (`HEAD /releases/latest` redirect → `latest.json` → API fallback), ABI-matched APK selection (`arm64-v8a` / `armeabi-v7a`), `SHA256SUMS.txt` verification, and Android `FileProvider` install flow.
+- Hidden **7-tap Version Diagnostics** expose startup timings, frame p50/p90/p99 metrics, task/alarm audit logs, and upgrade checks — all redacted via `SafeLogger`.
