@@ -79,8 +79,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.0').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.0").toString(),
+      version: (decoded['version'] ?? '2.2.1').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.1").toString(),
       highlights: list,
     );
   }
@@ -91,24 +91,22 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.0',
-        title: "What's new in 2.2.0",
+        version: '2.2.1',
+        title: "What's new in 2.2.1",
         highlights: [
           WhatsNewHighlight(
-            id: 'feedback_inbox',
-            iconKey: 'chat',
-            title: 'Send feedback straight to us',
+            id: 'refined_opening',
+            iconKey: 'sparkles',
+            title: 'Faster, calmer opening',
             description:
-                'Share bugs or ideas in one tap, attach an optional screenshot, and track every report inside My reports.',
-            tryItLabel: 'Open Settings',
-            tryItAction: 'open_settings',
+                'A refined 1.75-second arrival animation and sharper Orb-i mark with crisp dual-tone rim lighting.',
           ),
           WhatsNewHighlight(
-            id: 'cleaner_settings',
-            iconKey: 'settings',
-            title: 'Cleaner Settings',
+            id: 'written_briefing',
+            iconKey: 'notifications',
+            title: 'Smarter Daily Briefing',
             description:
-                'A calmer Settings hub with a profile card, clear status chips, collapsible health checks, and separated danger actions.',
+                'Tap Daily Briefing to read prioritized items (Urgent, Next, Today, Inbox) even without voice enabled.',
           ),
         ],
       );

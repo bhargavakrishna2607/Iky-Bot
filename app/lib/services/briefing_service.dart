@@ -121,8 +121,11 @@ class BriefingService {
       ));
     }
     if (topEmail != null && topEmailUrgent) {
+      final subj = (topEmail['subject'] ?? '').toString().trim();
+      final sender = (topEmail['sender'] ?? '').toString().trim();
       items.add(BriefingItem(
-        title: "Email: ${topEmail['subject']} from ${topEmail['sender']}",
+        title:
+            "Email: ${subj.isNotEmpty ? subj : '(No subject)'}${sender.isNotEmpty ? ' from $sender' : ''}",
         time: 'Priority',
         category: 'email',
         priority: 'urgent',
@@ -150,8 +153,11 @@ class BriefingService {
     }
     for (final mail in rankedUnread.take(2)) {
       if (topEmailUrgent && mail == topEmail) continue;
+      final subj = (mail['subject'] ?? '').toString().trim();
+      final sender = (mail['sender'] ?? '').toString().trim();
       items.add(BriefingItem(
-        title: "Email: ${mail['subject']} from ${mail['sender']}",
+        title:
+            "Email: ${subj.isNotEmpty ? subj : '(No subject)'}${sender.isNotEmpty ? ' from $sender' : ''}",
         time: (mail['date'] ?? '').toString(),
         category: 'email',
         priority: 'inbox',
@@ -213,9 +219,12 @@ class BriefingService {
     if (!_email.isConfigured) {
       parts.add('Email is not linked yet.');
     } else if (topEmail != null) {
-      final urgentNote = topEmailUrgent ? 'including a priority message: ' : 'led by ';
+      final subj = (topEmail['subject'] ?? '').toString().trim();
+      final label = subj.isNotEmpty ? subj : 'a new message';
+      final urgentNote =
+          topEmailUrgent ? 'including a priority message: ' : 'led by ';
       parts.add(
-        "Inbox has ${unread.length} unread, $urgentNote${topEmail['subject']}.",
+        "Inbox has ${unread.length} unread, $urgentNote$label.",
       );
     } else {
       parts.add('Your inbox is clear.');

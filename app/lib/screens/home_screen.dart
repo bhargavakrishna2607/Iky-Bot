@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../models/briefing.dart';
 import '../providers/chat_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/task_provider.dart';
@@ -28,6 +29,319 @@ class HomeScreen extends StatelessWidget {
     final chatProvider = context.read<ChatProvider>();
     onNavigateTab?.call(1);
     chatProvider.sendMessage(prompt);
+  }
+
+  Future<void> _openBriefingSheet(BuildContext context) async {
+    final pal = IkyPalette.of(context);
+    final briefingService = context.read<BriefingService>();
+    final settings = context.read<SettingsProvider>();
+    final voiceService = context.read<VoiceService>();
+    final briefingFuture = briefingService.buildTodayBriefing(
+      userName: settings.userName,
+      spokenName: settings.spokenName,
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: pal.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.74,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        builder: (_, scrollCtrl) => FutureBuilder<MorningBriefing>(
+          future: briefingFuture,
+          builder: (ctx, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: pal.border,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    const CircularProgressIndicator(strokeWidth: 2.2),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Preparing your briefing...',
+                      style: TextStyle(color: pal.textSecondary),
+                    ),
+                  ],
+                ),
+              );
+            }
+            if (snap.hasError || !snap.hasData) {
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Could not load your briefing right now.',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Close'),
+                    ),
+                  ],
+                ),
+              );
+            }
+            final b = snap.data!;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: pal.border,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Daily Briefing',
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w700,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              b.dateText,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: pal.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        constraints: const BoxConstraints(
+                          minWidth: 48,
+                          minHeight: 48,
+                        ),
+                        onPressed: () => Navigator.pop(sheetCtx),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _BriefingStatPill(
+                        label: '${b.scheduleItemsCount} events',
+                        tint: pal.tealTint,
+                        textColor: pal.textPrimary,
+                      ),
+                      _BriefingStatPill(
+                        label: '${b.unreadEmailsCount} unread',
+                        tint: pal.yellowTint,
+                        textColor: pal.textPrimary,
+                      ),
+                      _BriefingStatPill(
+                        label: '${b.remindersCount} open items',
+                        tint: pal.purpleTint,
+                        textColor: pal.textPrimary,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: ListView(
+                      controller: scrollCtrl,
+                      children: [
+                        Text(
+                          b.speechText,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.48,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        if (b.items.isEmpty)
+                          Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: pal.cardSubtle,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Text(
+                              'Nothing urgent right now — enjoy a calm day.',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: pal.textSecondary,
+                              ),
+                            ),
+                          )
+                        else
+                          ...b.items.map((item) {
+                            final (badge, tint) = switch (item.priority) {
+                              'urgent' => ('Urgent', pal.coralTint),
+                              'next' => ('Next', pal.tealTint),
+                              'inbox' => ('Inbox', pal.yellowTint),
+                              _ => ('Today', pal.purpleTint),
+                            };
+                            final icon = switch (item.category) {
+                              'calendar' => Icons.event_rounded,
+                              'email' => Icons.mail_outline_rounded,
+                              'reminder' => Icons.notifications_none_rounded,
+                              _ => Icons.check_circle_outline_rounded,
+                            };
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: pal.cardSubtle,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: pal.border.withValues(alpha: 0.7),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      icon,
+                                      size: 18,
+                                      color: pal.textSecondary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.title,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: pal.textPrimary,
+                                            ),
+                                          ),
+                                          if (item.time.trim().isNotEmpty)
+                                            Text(
+                                              item.time,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: pal.textSecondary,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tint,
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        badge,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: pal.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            if (voiceService.isSpeaking) {
+                              unawaited(voiceService.stopSpeaking());
+                            } else {
+                              unawaited(voiceService.speak(b.speechText));
+                            }
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                          label: const Text('Listen'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetCtx);
+                            _triggerQuickChat(
+                              context,
+                              'Walk me through my priorities for today',
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 17,
+                          ),
+                          label: const Text('Prioritize'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleBriefing(BuildContext context) async {
@@ -383,28 +697,52 @@ class HomeScreen extends StatelessWidget {
                               ),
                               const SizedBox(width: 14),
                               Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Daily Briefing',
-                                      style: TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w700,
-                                        color: pal.textPrimary,
-                                      ),
+                                child: Pressable(
+                                  onTap: () => _openBriefingSheet(context),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 2,
                                     ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      voiceIsSpeaking
-                                          ? 'Speaking as $voiceName...'
-                                          : 'Mail, schedule & top reminders aloud',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: pal.textSecondary,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Daily Briefing',
+                                          style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w700,
+                                            color: pal.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          voiceIsSpeaking
+                                              ? 'Speaking as $voiceName...'
+                                              : 'Mail, schedule & priorities',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: pal.textSecondary,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Open written briefing',
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                                onPressed: () => _openBriefingSheet(context),
+                                icon: Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: pal.textSecondary,
                                 ),
                               ),
                             ],
@@ -1379,6 +1717,39 @@ class _QuickActionTile extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BriefingStatPill extends StatelessWidget {
+  final String label;
+  final Color tint;
+  final Color textColor;
+
+  const _BriefingStatPill({
+    required this.label,
+    required this.tint,
+    required this.textColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: tint,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: textColor,
         ),
       ),
     );

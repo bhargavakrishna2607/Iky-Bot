@@ -1,36 +1,36 @@
 {
-  "version": "2.2.0",
-  "title": "Feedback inbox, calmer Settings, new Orb-i look, and smoother launch",
+  "version": "2.2.1",
+  "title": "Faster calm opening, smarter written briefings, sharper AI & cleaner voice",
   "highlights": [
     {
-      "id": "feedback_inbox",
-      "icon": "chat",
-      "title": "Send feedback straight to us",
-      "description": "Report a bug, lag, or idea right from Help & feedback with an optional screenshot, simple privacy toggle, and My reports tracking.",
-      "tryItLabel": "Open Settings",
-      "tryItAction": "open_settings"
-    },
-    {
-      "id": "cleaner_settings",
-      "icon": "settings",
-      "title": "Cleaner Settings",
-      "description": "A calmer Settings hub with your profile card, grouped rows, live status chips, merged connection checks, and collapsible notification health.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "new_logo_intro",
+      "id": "refined_opening",
       "icon": "sparkles",
-      "title": "New logo and opening animation",
-      "description": "Meet the new Orb-i app icon, matching dark splash screen, and smooth floating intro animation with tap-to-skip and reduced-motion support.",
+      "title": "Faster, calmer opening",
+      "description": "A refined 1.75-second Orb-i arrival animation (600 ms reduced motion, tap-to-skip) and sharper dark-mode logo rim without distracting particles.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "smoother_faster",
+      "id": "written_briefing",
+      "icon": "notifications",
+      "title": "Smarter written Daily Briefing",
+      "description": "Tap Daily Briefing on Home to read prioritized items (Urgent, Next, Today, Inbox), skipping finished meetings and surfacing overdue tasks first — even in text-only mode.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "smarter_brain_memory",
       "icon": "bolt",
-      "title": "Smoother and faster",
-      "description": "Trimmed unused icon packages, switched the in-app mark to pure vector painting, and kept every screen crisp in light and dark modes.",
+      "title": "Sharper AI tools & memory",
+      "description": "Enriched descriptions across all 28 assistant tools, spoken-first replies, gentle Home nudges for overdue tasks, stem/category memory retrieval, and honest recency tracking.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "natural_voice",
+      "icon": "mic",
+      "title": "Cleaner spoken replies",
+      "description": "Improved speech cleanup for code blocks, symbols, and abbreviations (like Dr. and a.m./p.m.) plus calmer live voice turn-taking cues.",
       "tryItLabel": null,
       "tryItAction": null
     }

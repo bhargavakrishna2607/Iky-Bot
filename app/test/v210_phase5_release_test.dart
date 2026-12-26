@@ -16,21 +16,21 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.2.0 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.2.1 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.2.0');
+      expect(manifest.version, '2.2.1');
       expect(
         manifest.title,
-        'Feedback inbox, calmer Settings, new Orb-i look, and smoother launch',
+        'Faster calm opening, smarter written briefings, sharper AI & cleaner voice',
       );
       expect(manifest.highlights.length, 4);
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'feedback_inbox',
-          'cleaner_settings',
-          'new_logo_intro',
-          'smoother_faster',
+          'refined_opening',
+          'written_briefing',
+          'smarter_brain_memory',
+          'natural_voice',
         ]),
       );
     });

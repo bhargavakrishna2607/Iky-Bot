@@ -120,7 +120,7 @@ flutter test --reporter expanded
 Configure local signing (`app/android/key.properties` from [app/android/key.properties.example](app/android/key.properties.example)) and build signed public split-ABI APKs:
 
 ```powershell
-.\scripts\release.ps1 -Version 2.2.0 -BuildNumber 218 -SkipUpload
+.\scripts\release.ps1 -Version 2.2.1 -BuildNumber 219 -SkipUpload
 ```
 
 See [docs/setup.md](docs/setup.md) and [docs/release-process.md](docs/release-process.md) for local dev builds (`-Dev`) and publishing steps.
@@ -154,7 +154,7 @@ scripts/           Build, release, hook, logo generator/switcher, and feedback r
 
 ## Roadmap
 
-- **v2.2.x**: Refined design system, smarter prioritized briefings, stem/category memory retrieval, enriched tool calling, and real device screenshot gallery.
+- **v2.2.x**: Refined opening experience, written Daily Briefing sheet, smarter prioritized briefings, stem/category memory retrieval, enriched tool calling, and real device screenshot gallery.
 - **v2.3**: Recurring routine templates, snooze customization, richer offline local shortcuts, and optional local backup export (encrypted `.ikybak`).
 - **Later**: Wear OS quick capture companion and expanded device action shortcuts.
 

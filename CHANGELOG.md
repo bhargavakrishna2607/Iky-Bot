@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-26
+
+### Added
+- **Written Daily Briefing Sheet**: Tap the **Daily Briefing** card on Home to read your prioritized rundown (`Urgent`, `Next`, `Today`, `Inbox` tags, live counts, `Listen`, and `Prioritize` shortcut) even without a voice key configured.
+- **Gentle On-Device Proactivity**: Added a quiet, zero-network **Smart Nudge** strip on Home for overdue to-dos, busy 3+ item days, or morning rundowns.
+- **Documentation & Governance**: Added `docs/privacy.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `LICENSE`, modernized `SECURITY.md` and `docs/architecture.md`/`docs/troubleshooting.md`, and refreshed `README.md`.
+
+### Changed
+- **Refined Opening Animation & Logo**: Tightened `IkyIntroOverlay` to a calm, focused `1.75 s` arrival (removed drifting particles, kept hold-until-ready, tap-to-skip, and `600 ms` reduced-motion fade), shortened Android 12+ splash duration to `650 ms`, added a dual-tone hairline glass rim to `IkyLogo`, disabled muddy outer blur on small inline icons (`<= 40 dp`), and balanced optical sizing across onboarding (`88 dp`) and chat header (`34 dp`).
+- **Accessibility & Design Tokens**: Raised `darkTextTertiary` to `#8E96A6` (WCAG AA `>= 4.5:1` on dark cards) and added `AppRadius`, `AppElevation`, and `AppMotion` tokens.
+- **Upgraded AI Brain, Memory & Briefing**: Rewrote the main system prompt and added detailed parameter descriptions across all 28 Gemini tools; upgraded `BriefingService` to rank overdue items, score urgent mail above newsletters, skip finished calendar meetings, and safely handle empty email subjects; upgraded memory retrieval with 4-char prefix stem matching, category intent boosts, and honest `last_used_at` updates.
+- **Cleaner Spoken Voice Flow**: Enhanced `VoiceService.prepareForSpeech` and `splitSentences` for code blocks, symbols (`>`, `&`, pipes), inline emphasis, and abbreviations (`Dr.`, `e.g.`, decimals, `a.m.`/`p.m.`), alongside calmer **Iky Live** turn-taking copy.
+
 ## [2.2.0] - 2026-12-25
 
 ### Added
