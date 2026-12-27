@@ -200,7 +200,9 @@ class _WhatsNewScreenState extends State<WhatsNewScreen> {
                 ],
               ),
             ),
-            if (widget.manifest.title.trim().isNotEmpty)
+            if (widget.manifest.title.trim().isNotEmpty &&
+                widget.manifest.title.trim().toLowerCase() !=
+                    "what's new in ${widget.manifest.version}".toLowerCase())
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 child: Align(

@@ -356,14 +356,14 @@ SliverAppBar ikyLargeSliverAppBar({
     actions: actions,
     toolbarHeight: 62,
     collapsedHeight: 62,
-    expandedHeight: 126,
+    expandedHeight: 118,
     flexibleSpace: LayoutBuilder(
       builder: (ctx, constraints) {
         final hasBack = leading != null ||
             (ModalRoute.of(ctx)?.impliesAppBarDismissal ?? false);
         final topPad = MediaQuery.paddingOf(ctx).top;
         final minH = 62.0 + topPad;
-        final maxH = 126.0 + topPad;
+        final maxH = 118.0 + topPad;
         final collapseT =
             ((maxH - constraints.maxHeight) / (maxH - minH)).clamp(0.0, 1.0);
         final startPad = hasBack ? 20.0 + (36.0 * collapseT) : 20.0;

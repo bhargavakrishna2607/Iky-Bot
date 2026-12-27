@@ -1,16 +1,35 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:iky_bot/models/chat_message.dart';
+import 'package:iky_bot/services/app_updater_service.dart';
 import 'package:iky_bot/services/calendar_service.dart';
 import 'package:iky_bot/services/email_service.dart';
 import 'package:iky_bot/services/gemini_agent_service.dart';
 import 'package:iky_bot/services/local_db_service.dart';
 import 'package:iky_bot/services/secret_store_service.dart';
+import 'package:iky_bot/theme/app_colors.dart';
+import 'package:iky_bot/theme/app_theme.dart';
 import 'package:iky_bot/utils/time_formatter.dart';
+import 'package:iky_bot/widgets/iky_motion.dart';
+import 'package:iky_bot/widgets/whats_new_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+double _lum(Color c) {
+  double ch(double v) =>
+      v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+}
+
+double _contrast(Color a, Color b) {
+  final l1 = _lum(a);
+  final l2 = _lum(b);
+  return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -226,6 +245,173 @@ void main() {
         TimeFormatter.isReminderOverdue(completedPast, now: dec27Start),
         isFalse,
       );
+    });
+  });
+
+  group('v2.2.4 Part 1 — Items 4, 5, 6, 7 & 8', () {
+    testWidgets('light-mode linkColor meets WCAG AA >= 4.5:1 on white, cream, and subtle cards', (tester) async {
+      late IkyPalette light;
+      late IkyPalette dark;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Builder(builder: (ctx) {
+            light = IkyPalette.of(ctx);
+            return const SizedBox();
+          }),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Builder(builder: (ctx) {
+            dark = IkyPalette.of(ctx);
+            return const SizedBox();
+          }),
+        ),
+      );
+      expect(_contrast(light.linkColor, light.card), greaterThanOrEqualTo(4.5));
+      expect(_contrast(light.linkColor, light.bg), greaterThanOrEqualTo(4.5));
+      expect(
+        _contrast(light.linkColor, light.cardSubtle),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(_contrast(dark.linkColor, dark.card), greaterThanOrEqualTo(4.5));
+    });
+
+    testWidgets('ikyLargeSliverAppBar allows 2 lines and clears back arrow when collapsed', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final ctrl = ScrollController();
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  Navigator.of(ctx).push(
+                    IkyRoute.push(
+                      ctx,
+                      Scaffold(
+                        body: CustomScrollView(
+                          controller: ctrl,
+                          slivers: [
+                            ikyLargeSliverAppBar(
+                              pal: IkyPalette.of(ctx),
+                              title: 'Notifications & Reminders',
+                            ),
+                            SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (_, i) => ListTile(title: Text('Row $i')),
+                                childCount: 30,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      ctrl.jumpTo(120);
+      await tester.pumpAndSettle();
+
+      final titleRect = tester.getRect(find.text('Notifications & Reminders'));
+      final backRect = tester.getRect(find.byType(BackButtonIcon));
+      expect(titleRect.left, greaterThanOrEqualTo(backRect.right));
+    });
+
+    testWidgets('WhatsNewScreen displays concise header and wraps full subtitle without truncation', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const manifest = WhatsNewManifest(
+        version: '2.2.4',
+        title: 'Synced reminders, clearer light mode links, and smoother navigation',
+        highlights: [
+          WhatsNewHighlight(
+            id: 'h1',
+            iconKey: 'sparkles',
+            title: 'Cleaner headers',
+            description: 'Long titles wrap neatly onto two lines.',
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const WhatsNewScreen(manifest: manifest),
+        ),
+      );
+      await tester.pump();
+      expect(find.text("What's new in 2.2.4"), findsOneWidget);
+      expect(find.text(manifest.title), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('updater initialize() parses cached latest.json (including UTF-8 BOM) and detects 2.2.4 on forceRefresh', () async {
+      final cachedLatest = jsonEncode({
+        'versionName': '2.2.4',
+        'build': 222,
+        'notes': '- Bug fixes and improvements.',
+        'apks': {
+          'arm64-v8a': {
+            'name': 'IkyBot-2.2.4-arm64-v8a.apk',
+            'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          },
+        },
+      });
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      SharedPreferences.setMockInitialValues({
+        'iky_updater_cached_json': '\uFEFF$cachedLatest',
+        'iky_updater_cached_status': 200,
+        'iky_updater_cached_at_ms': nowMs,
+        'iky_onboarding_done': true,
+        'iky_last_seen_app_version': '2.2.3',
+      });
+
+      final updaterFromCache = AppUpdaterService(
+        versionOverride: '2.2.3',
+        buildNumberOverride: 2221,
+      );
+      await updaterFromCache.initialize();
+      expect(updaterFromCache.status, UpdateCheckStatus.updateAvailable);
+      expect(updaterFromCache.latestRelease?.version, '2.2.4');
+      expect(updaterFromCache.latestRelease?.buildNumber, 222);
+
+      // Also verify an installed v2.2.3 calling forceRefresh: true against live latest.json detects 2.2.4
+      final mockClient = MockClient((req) async {
+        if (req.method == 'HEAD') {
+          return http.Response(
+            '',
+            302,
+            headers: {
+              'location':
+                  'https://github.com/bhargavakrishna2607/Iky-Bot/releases/tag/v2.2.4',
+            },
+          );
+        }
+        return http.Response(cachedLatest, 200);
+      });
+      final updaterForce = AppUpdaterService(
+        versionOverride: '2.2.3',
+        buildNumberOverride: 2221,
+        httpClient: mockClient,
+      );
+      final res = await updaterForce.checkForUpdates(forceRefresh: true);
+      expect(res, UpdateCheckStatus.updateAvailable);
+      expect(updaterForce.latestRelease?.version, '2.2.4');
+      expect(updaterForce.bestDownloadUrl, contains('IkyBot-2.2.4'));
     });
   });
 }
