@@ -361,25 +361,37 @@ SliverAppBar ikyLargeSliverAppBar({
     toolbarHeight: 62,
     collapsedHeight: 62,
     expandedHeight: 118,
-    flexibleSpace: FlexibleSpaceBar(
-      titlePadding: const EdgeInsetsDirectional.only(
-        start: 20,
-        bottom: 14,
-        end: 20,
-      ),
-      expandedTitleScale: 1.38,
-      title: Text(
-        title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 20,
-          height: 1.18,
-          fontWeight: FontWeight.w700,
-          color: pal.textPrimary,
-          letterSpacing: -0.4,
-        ),
-      ),
+    flexibleSpace: LayoutBuilder(
+      builder: (ctx, constraints) {
+        final hasBack = leading != null ||
+            (ModalRoute.of(ctx)?.impliesAppBarDismissal ?? false);
+        final topPad = MediaQuery.paddingOf(ctx).top;
+        final minH = 62.0 + topPad;
+        final maxH = 118.0 + topPad;
+        final collapseT =
+            ((maxH - constraints.maxHeight) / (maxH - minH)).clamp(0.0, 1.0);
+        final startPad = hasBack ? 20.0 + (36.0 * collapseT) : 20.0;
+        return FlexibleSpaceBar(
+          titlePadding: EdgeInsetsDirectional.only(
+            start: startPad,
+            bottom: 14,
+            end: 20,
+          ),
+          expandedTitleScale: 1.38,
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 20,
+              height: 1.18,
+              fontWeight: FontWeight.w700,
+              color: pal.textPrimary,
+              letterSpacing: -0.4,
+            ),
+          ),
+        );
+      },
     ),
   );
 }
