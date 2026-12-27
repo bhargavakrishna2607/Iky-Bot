@@ -662,6 +662,15 @@ class LocalNotificationService extends ChangeNotifier {
     return true;
   }
 
+  /// Optional lightweight counters used in tests to confirm cancel-before-schedule
+  /// behavior with zero duplicate alarms.
+  @visibleForTesting
+  int debugChatScheduleCount = 0;
+  @visibleForTesting
+  int debugChatCancelCount = 0;
+  @visibleForTesting
+  DateTime? lastScheduledChatFireAt;
+
   /// Schedules a chat-created reminder (`create_reminder`) through the exact same
   /// unified native foreground-service + ElevenLabs spoken pipeline.
   Future<bool> scheduleChatReminder({
@@ -672,35 +681,58 @@ class LocalNotificationService extends ChangeNotifier {
     String? spokenName,
     String? userName,
     String fallbackTime = '09:00',
+    bool allowImmediateFallback = true,
+    DateTime? nowOverride,
   }) async {
     final alarmId = 300000 + (reminderId.hashCode.abs() % 190000);
     DateTime? fireAt;
     final raw = (dueDateIsoOrYmd ?? '').trim();
-    final now = DateTime.now();
+    final now = (nowOverride ?? DateTime.now()).toLocal();
     if (raw.isNotEmpty) {
+      final hasClockTime = RegExp(r'\d{1,2}:\d{2}').hasMatch(raw);
       final normalized = raw.replaceFirst(' ', 'T');
-      final parsed = DateTime.tryParse(normalized);
+      final parsed = DateTime.tryParse(normalized) ??
+          TimeFormatter.parseReminderDue(raw, now: now);
       if (parsed != null) {
-        if (raw.contains(':')) {
-          fireAt = parsed.isUtc ? parsed.toLocal() : parsed;
+        final local = parsed.isUtc ? parsed.toLocal() : parsed;
+        if (hasClockTime) {
+          fireAt = local;
         } else {
           final fbParts = fallbackTime.split(':');
           final hh = int.tryParse(fbParts[0]) ?? 9;
           final mm = fbParts.length > 1 ? (int.tryParse(fbParts[1]) ?? 0) : 0;
-          fireAt = DateTime(parsed.year, parsed.month, parsed.day, hh, mm);
-          if (!fireAt.isAfter(now) &&
-              parsed.year == now.year &&
-              parsed.month == now.month &&
-              parsed.day == now.day) {
+          fireAt = DateTime(local.year, local.month, local.day, hh, mm);
+          if (allowImmediateFallback &&
+              !fireAt.isAfter(now) &&
+              local.year == now.year &&
+              local.month == now.month &&
+              local.day == now.day) {
             fireAt = now.add(const Duration(minutes: 1));
           }
         }
+      } else if (!allowImmediateFallback) {
+        return false;
       }
     }
-    fireAt ??= now.add(const Duration(minutes: 1));
+    if (fireAt == null) {
+      if (!allowImmediateFallback) return false;
+      fireAt = now.add(const Duration(minutes: 1));
+    }
+    // Never schedule or immediately ring a past reminder.
     if (!fireAt.isAfter(now)) {
       return false;
     }
+
+    // Always cancel any existing alarm for this reminder ID first to prevent duplicates.
+    await cancelChatReminder(
+      reminderId,
+      title: title,
+      voiceService: voiceService,
+      spokenName: spokenName,
+    );
+
+    debugChatScheduleCount++;
+    lastScheduledChatFireAt = fireAt;
 
     final cleanSpoken = (spokenName ?? '').trim();
     final cleanUser = (userName ?? '').trim();
@@ -740,6 +772,7 @@ class LocalNotificationService extends ChangeNotifier {
     VoiceService? voiceService,
     String? spokenName,
   }) async {
+    debugChatCancelCount++;
     if (_skipPlatformInit || kIsWeb) return;
     final alarmId = 300000 + (reminderId.hashCode.abs() % 190000);
     if (_plugin != null && _initialized) {

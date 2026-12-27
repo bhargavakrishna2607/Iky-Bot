@@ -21,6 +21,7 @@ import '../widgets/email_setup_card.dart';
 import '../widgets/iky_logo.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
+import '../widgets/reminder_action_sheets.dart';
 import '../widgets/typing_dots.dart';
 import '../widgets/voice_orb_widget.dart';
 import 'chat_history_screen.dart';
@@ -637,6 +638,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                         ? () => _confirmDeleteMessage(
                                             context, message)
                                         : null,
+                                    onReminderAction: (op, rem) =>
+                                        handleOverdueReminderAction(
+                                      context,
+                                      action: op,
+                                      reminder: rem,
+                                    ),
                                     onConfirmAction: (actionId, confirm) {
                                   chatProvider.resolveConfirmation(
                                     message.id,

@@ -4379,9 +4379,23 @@ STYLE (TEXT & VOICE)
         );
       }
     }
+    final overdueRems = rems
+        .where((r) => r['overdue'] == true)
+        .map((r) => <String, dynamic>{
+              'id': (r['id'] ?? '').toString(),
+              'title': (r['title'] ?? 'Reminder').toString(),
+              'due_date': (r['due_date'] ?? '').toString(),
+              'display_due': (r['display_due'] ?? '').toString(),
+              'linked_item_id': r['linked_item_id'],
+              'linked_item_type': r['linked_item_type'],
+            })
+        .toList();
     return AgentResponse(
       reply: lines.join('\n'),
       toolCalls: ['list_todos', 'list_tasks', 'list_reminders'],
+      actionType: overdueRems.isNotEmpty ? 'overdue_reminders' : null,
+      actionPayload:
+          overdueRems.isNotEmpty ? {'reminders': overdueRems} : null,
     );
   }
 

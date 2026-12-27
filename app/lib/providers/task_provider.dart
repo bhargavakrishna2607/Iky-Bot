@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../models/scheduled_task.dart';
 import '../models/todo_item.dart';
 import '../services/alarm_audio_service.dart';
@@ -639,6 +640,159 @@ class TaskProvider extends ChangeNotifier {
     );
     notifyListeners();
     return ok;
+  }
+
+  /// Marks an overdue/active reminder done, cancels its scheduled alarm, and
+  /// keeps any ID-linked to-do or routine in sync (never matching by title).
+  Future<bool> completeReminderWithSync(String reminderId) async {
+    final all = await _db.listReminders(includeCompleted: true);
+    final match = all.where((r) => r['id'] == reminderId).toList();
+    if (match.isEmpty) return false;
+    final rem = match.first;
+    final title = (rem['title'] ?? 'Reminder').toString();
+    final linkedId = (rem['linked_item_id'] ?? '').toString().trim();
+    final linkedType = (rem['linked_item_type'] ?? '').toString().trim();
+
+    await _localNotifications?.cancelChatReminder(
+      reminderId,
+      title: title,
+      voiceService: _voiceService,
+      spokenName: _safeSpokenName(),
+    );
+    final ok = await _db.updateReminder(
+      reminderId,
+      isCompleted: true,
+      caller: 'TaskProvider.completeReminderWithSync',
+    );
+    if (!ok) return false;
+
+    if (linkedId.isNotEmpty && linkedType == 'todo') {
+      final todo = await _db.getTodo(linkedId);
+      if (todo != null && !todo.done) {
+        await _db.updateTodo(
+          linkedId,
+          done: true,
+          caller: 'TaskProvider.completeReminderWithSync',
+        );
+        await _localNotifications?.cancelTodoReminder(
+          linkedId,
+          todoTitle: todo.title,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+        );
+      }
+    } else if (linkedId.isNotEmpty && linkedType == 'task') {
+      final task = await _db.getTask(linkedId);
+      if (task != null && !task.isCompleted) {
+        await _db.markTaskCompleted(
+          linkedId,
+          caller: 'TaskProvider.completeReminderWithSync',
+        );
+        await _localNotifications?.cancelTaskSchedule(
+          linkedId,
+          taskTitle: task.title,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+        );
+      }
+    }
+
+    _todos = List<TodoItem>.from(await _db.listTodos());
+    _tasks = List<ScheduledTask>.from(await _db.listTasks());
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  /// Snoozes a reminder by [delta], cancelling the old alarm first and
+  /// recreating a single alarm at the new time while keeping linked to-dos synced.
+  Future<bool> snoozeReminder(String reminderId, Duration delta) {
+    return rescheduleReminder(reminderId, _now().add(delta));
+  }
+
+  /// Reschedules a reminder to [newDueLocal], cancelling the old alarm first
+  /// (never creating duplicate alarms and never ringing if set in the past),
+  /// and keeps any ID-linked to-do in sync.
+  Future<bool> rescheduleReminder(
+    String reminderId,
+    DateTime newDueLocal,
+  ) async {
+    final all = await _db.listReminders(includeCompleted: true);
+    final match = all.where((r) => r['id'] == reminderId).toList();
+    if (match.isEmpty) return false;
+    final rem = match.first;
+    final title = (rem['title'] ?? 'Reminder').toString();
+    final linkedId = (rem['linked_item_id'] ?? '').toString().trim();
+    final linkedType = (rem['linked_item_type'] ?? '').toString().trim();
+    final localTarget = newDueLocal.toLocal();
+    final dueText = DateFormat('yyyy-MM-dd HH:mm').format(localTarget);
+
+    await _localNotifications?.cancelChatReminder(
+      reminderId,
+      title: title,
+      voiceService: _voiceService,
+      spokenName: _safeSpokenName(),
+    );
+    final ok = await _db.updateReminder(
+      reminderId,
+      dueDate: dueText,
+      isCompleted: false,
+      caller: 'TaskProvider.rescheduleReminder',
+    );
+    if (!ok) return false;
+
+    if (localTarget.isAfter(_now())) {
+      await _localNotifications?.scheduleChatReminder(
+        reminderId: reminderId,
+        title: title,
+        dueDateIsoOrYmd: dueText,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+        userName: _safeUserName(),
+        fallbackTime: _fallbackTodoTime(),
+        allowImmediateFallback: false,
+        nowOverride: _now(),
+      );
+    }
+
+    if (linkedId.isNotEmpty && linkedType == 'todo') {
+      final ymd = DateFormat('yyyy-MM-dd').format(localTarget);
+      final hm = DateFormat('HH:mm').format(localTarget);
+      final updatedTodo = await _db.updateTodo(
+        linkedId,
+        dueDate: ymd,
+        dueTime: hm,
+        reminderTime: hm,
+        done: false,
+        caller: 'TaskProvider.rescheduleReminder',
+      );
+      if (updatedTodo != null) {
+        await _localNotifications?.cancelTodoReminder(
+          linkedId,
+          todoTitle: updatedTodo.title,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+        );
+        if (updatedTodo.reminderEnabled && localTarget.isAfter(_now())) {
+          await _localNotifications?.scheduleTodoReminder(
+            updatedTodo,
+            voiceService: _voiceService,
+            spokenName: _safeSpokenName(),
+            userName: _safeUserName(),
+            fallbackTime: _fallbackTodoTime(),
+          );
+        }
+      }
+      _todos = List<TodoItem>.from(await _db.listTodos());
+    }
+
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return true;
   }
 
   Future<void> toggleTaskStatus(String taskId) async {

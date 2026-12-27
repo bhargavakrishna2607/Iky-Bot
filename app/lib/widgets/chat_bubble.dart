@@ -13,6 +13,7 @@ import '../theme/app_colors.dart';
 import '../utils/time_formatter.dart';
 import 'confirmation_card.dart';
 import 'pressable.dart';
+import 'reminder_action_sheets.dart';
 
 class ChatBubble extends StatelessWidget {
   static final Set<String> _animatedMessageIds = <String>{};
@@ -32,6 +33,8 @@ class ChatBubble extends StatelessWidget {
   final VoidCallback? onReport;
   final bool showRegenerate;
   final void Function(String href)? onLinkTapOverride;
+  final void Function(String op, Map<String, dynamic> reminder)?
+      onReminderAction;
 
   const ChatBubble({
     super.key,
@@ -47,6 +50,7 @@ class ChatBubble extends StatelessWidget {
     this.onReport,
     this.showRegenerate = false,
     this.onLinkTapOverride,
+    this.onReminderAction,
   });
 
   /// Trims dangling incomplete trailing markdown tokens while a message is
@@ -376,6 +380,83 @@ class ChatBubble extends StatelessWidget {
                             ),
                           ),
                         ),
+                    if (!isUser &&
+                        message.actionType == 'overdue_reminders' &&
+                        onReminderAction != null) ...[
+                      const SizedBox(height: 10),
+                      ...((message.actionPayload?['reminders']
+                                  as List<dynamic>? ??
+                              const [])
+                          .whereType<Map>()
+                          .take(4)
+                          .map((raw) {
+                        final rem = Map<String, dynamic>.from(raw);
+                        final rTitle = (rem['title'] ?? 'Reminder').toString();
+                        final rDue = (rem['display_due'] ?? 'Overdue').toString();
+                        return Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: pal.coralTint.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: AppColors.danger.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                rDue,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  CompactActionChip(
+                                    icon: Icons.check_rounded,
+                                    label: 'Done',
+                                    color: AppColors.statusActive,
+                                    onTap: () =>
+                                        onReminderAction!('done', rem),
+                                  ),
+                                  CompactActionChip(
+                                    icon: Icons.snooze_rounded,
+                                    label: 'Snooze',
+                                    onTap: () =>
+                                        onReminderAction!('snooze', rem),
+                                  ),
+                                  CompactActionChip(
+                                    icon: Icons.schedule_rounded,
+                                    label: 'Reschedule',
+                                    onTap: () =>
+                                        onReminderAction!('reschedule', rem),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      })),
+                    ],
                     if (!isUser &&
                         message.actionType != null &&
                         message.actionLabel != null &&

@@ -16,6 +16,7 @@ import '../utils/time_formatter.dart';
 import '../widgets/activity_card.dart';
 import '../widgets/iky_motion.dart';
 import '../widgets/pressable.dart';
+import '../widgets/reminder_action_sheets.dart';
 import '../widgets/voice_orb_widget.dart';
 import 'iky_live_screen.dart';
 import 'settings_sub_screens.dart';
@@ -1538,46 +1539,102 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               ...overdueReminders.take(3).map(
-                    (rem) => InkWell(
-                      onTap: () {
-                        taskProvider.setSegment('reminders');
-                        onNavigateTab?.call(2);
-                      },
-                      borderRadius: BorderRadius.circular(10),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
+                    (rem) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: pal.coralTint.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AppColors.danger.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.notifications_active_outlined,
-                              size: 17,
-                              color: AppColors.danger,
+                            InkWell(
+                              onTap: () {
+                                taskProvider.setSegment('reminders');
+                                onNavigateTab?.call(2);
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 17,
+                                    color: AppColors.danger,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      (rem['title'] ?? 'Reminder').toString(),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: pal.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    TimeFormatter.formatReminderDue(
+                                      rem,
+                                      now: now,
+                                      use24Hour: use24,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.danger,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                (rem['title'] ?? 'Reminder').toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: pal.textPrimary,
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                CompactActionChip(
+                                  icon: Icons.check_rounded,
+                                  label: 'Done',
+                                  color: AppColors.statusActive,
+                                  onTap: () => handleOverdueReminderAction(
+                                    context,
+                                    action: 'done',
+                                    reminder: rem,
+                                    messengerOverride:
+                                        ScaffoldMessenger.maybeOf(context),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              TimeFormatter.formatReminderDue(
-                                rem,
-                                now: now,
-                                use24Hour: use24,
-                              ),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.danger,
-                              ),
+                                CompactActionChip(
+                                  icon: Icons.snooze_rounded,
+                                  label: 'Snooze',
+                                  onTap: () => handleOverdueReminderAction(
+                                    context,
+                                    action: 'snooze',
+                                    reminder: rem,
+                                    messengerOverride:
+                                        ScaffoldMessenger.maybeOf(context),
+                                  ),
+                                ),
+                                CompactActionChip(
+                                  icon: Icons.schedule_rounded,
+                                  label: 'Reschedule',
+                                  onTap: () => handleOverdueReminderAction(
+                                    context,
+                                    action: 'reschedule',
+                                    reminder: rem,
+                                    messengerOverride:
+                                        ScaffoldMessenger.maybeOf(context),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
