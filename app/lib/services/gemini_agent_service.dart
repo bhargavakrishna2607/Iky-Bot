@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import '../models/chat_message.dart';
 import '../models/memory_item.dart';
+import '../models/scheduled_task.dart';
 import '../models/todo_item.dart';
 import '../utils/latency_tracker.dart';
 import '../utils/time_formatter.dart';
@@ -102,7 +103,7 @@ $addressLine
 
 CORE TRUTHFULNESS & TOOL USE
 1. Never invent tasks, to-dos, emails, calendar events, search results, or memories. Never emit placeholders like "[tasks]" or "My message". Never answer live state questions from older chat turns — call the matching read tool right now.
-2. When asked about status ("did you add it", "where can I see it", "what are my tasks"), call the list tool in the SAME turn and reply with the verified live result plus its location ("Tasks > To-do" for to-dos, "Tasks > Reminders" for standalone reminders, "Tasks > Routines" for recurring routines, "Tasks > Routines > Calendar" for calendar events). Never stall with "let's check".
+2. When asked about status ("did you add it", "where can I see it", "what are my tasks", or follow-ups like "I guess it is not there right?"), check ALL live stores (`todos`, `tasks`, `reminders`, `calendar_events`) in the SAME turn using the same live snapshot and reply with the verified items (including overdue ones) plus their location ("Tasks > To-do" for to-dos, "Tasks > Reminders" for standalone reminders, "Tasks > Routines" for recurring routines, "Tasks > Routines > Calendar" for calendar events). Never claim "no active tasks" when any to-do, routine, or reminder exists, and never stall with "let's check".
 3. Choose the right tool deliberately:
    - TO-DOs (add_todo / list_todos / complete_todo / update_todo / delete_todo): personal one-off tasks, exams, errands, bills, homework, or dated reminders. Use add_todo whenever the user says "task", "to-do", or a one-time reminder. Pass YYYY-MM-DD local dates and 24h HH:MM times (omit due_time when no clock time was given). Set add_to_calendar=true when they also want it on their Calendar.
    - ROUTINES (create_task / list_tasks / update_task / delete_task): recurring daily, weekday, or weekly schedules, morning briefings, or email watch alerts.
@@ -478,9 +479,11 @@ STYLE (TEXT & VOICE)
     List<ChatMessage> history = const [],
   }) {
     final low = raw.toLowerCase();
-    final recentText = history.isNotEmpty
-        ? history.last.text.toLowerCase()
-        : '';
+    final recentSlice = history.length > 4
+        ? history.sublist(history.length - 4)
+        : history;
+    final recentText =
+        recentSlice.map((m) => m.text.toLowerCase()).join(' ');
     final includeTasks = low.contains('task') ||
         low.contains('remind') ||
         low.contains('schedule') ||
@@ -494,6 +497,7 @@ STYLE (TEXT & VOICE)
         low.contains('to do') ||
         low.contains('routine') ||
         low.contains('pending') ||
+        low.contains('overdue') ||
         low.contains('list') ||
         low.contains('what do i') ||
         low.contains('delete') ||
@@ -505,12 +509,21 @@ STYLE (TEXT & VOICE)
         low.contains('did u') ||
         low.contains('where can i see') ||
         low.contains('where is it') ||
+        low.contains('not there') ||
+        low.contains('still there') ||
+        low.contains('is it there') ||
+        low.contains('gone') ||
+        low.contains('disappeared') ||
         low.contains('complete') ||
         low.contains('finish') ||
         low.contains('mark') ||
         low.contains('done') ||
         recentText.contains('task') ||
         recentText.contains('to-do') ||
+        recentText.contains('reminder') ||
+        recentText.contains('routine') ||
+        recentText.contains('saved right now') ||
+        recentText.contains('overdue') ||
         recentText.contains('add');
     final includeEmail = low.contains('email') ||
         low.contains('mail') ||
@@ -1315,19 +1328,34 @@ STYLE (TEXT & VOICE)
           );
 
         case 'list_tasks':
-          final list = await _db.listTasks(status: args['status'] as String?);
+          final statusFilter = args['status'] as String?;
+          final snapshot = await _loadLiveItemsSnapshot(
+            taskStatus: statusFilter,
+          );
+          final taskList = snapshot.tasks;
+          final activeTodos = snapshot.todos;
+          final activeRems = snapshot.reminders;
+          final calList = snapshot.calendarEvents;
           return _toolResult(
             ok: true,
-            reason: 'Loaded ${list.length} task(s).',
+            reason:
+                'Loaded ${taskList.length} routine(s), ${activeTodos.length} to-do(s), ${activeRems.length} reminder(s), and ${calList.length} calendar event(s).',
             extra: {
-              'count': list.length,
-              'tasks': list.map((t) {
+              'count': taskList.length,
+              'total_active_count':
+                  taskList.length + activeTodos.length + activeRems.length,
+              'tasks': taskList.map((t) {
                 final j = t.toJson();
                 if (t.timeOfDay != null && t.timeOfDay!.isNotEmpty) {
                   j['display_time'] = TimeFormatter.formatHhMm(t.timeOfDay);
                 }
                 return j;
               }).toList(),
+              'todos_count': activeTodos.length,
+              'todos': activeTodos.map((t) => t.toMap()).toList(),
+              'reminders_count': activeRems.length,
+              'reminders': activeRems,
+              'calendar_events_count': calList.length,
             },
           );
 
@@ -3773,8 +3801,9 @@ STYLE (TEXT & VOICE)
       }
     }
 
-    // 0b. Direct live status verification ("did you add it?", "where can I see it?")
-    if (_isStatusVerificationQuestion(raw)) {
+    // 0b. Direct live status verification ("did you add it?", "where can I see it?",
+    // or context-aware follow-ups like "I guess it is not there right?")
+    if (_isStatusVerificationQuestion(raw, history: history)) {
       return _buildLiveTasksOverviewReply();
     }
 
@@ -4093,12 +4122,36 @@ STYLE (TEXT & VOICE)
     ).hasMatch(low);
   }
 
-  static bool _isStatusVerificationQuestion(String raw) {
+  static bool _isStatusVerificationQuestion(
+    String raw, {
+    List<ChatMessage> history = const [],
+  }) {
     final low = raw.toLowerCase().trim();
-    return RegExp(
+    if (RegExp(
       r"^(?:did (?:you|u) add(?: it| that| the task)?|did it save|is it added|was it added|where can i see(?: (?:it|that|(?:that )?(?:you|u)(?:'ve| have)? added(?: it| that)?|what (?:you|u) added|my tasks|my to-?dos|my reminders))?|where do i see(?: (?:it|that))?|where is it)\??$",
       caseSensitive: false,
+    ).hasMatch(low)) {
+      return true;
+    }
+    final hasTaskFollowUpPhrase = RegExp(
+      r"\b(?:not there|still there|is it there|was it there|missing|gone|disappeared|did it disappear|no active tasks?)\b",
+      caseSensitive: false,
     ).hasMatch(low);
+    if (hasTaskFollowUpPhrase && history.isNotEmpty) {
+      final recentSlice = history.length > 4
+          ? history.sublist(history.length - 4)
+          : history;
+      final recentText =
+          recentSlice.map((m) => m.text.toLowerCase()).join(' ');
+      if (recentText.contains('task') ||
+          recentText.contains('to-do') ||
+          recentText.contains('reminder') ||
+          recentText.contains('routine') ||
+          recentText.contains('saved right now')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static bool _looksLikeStallingCheck(String reply) {
@@ -4233,19 +4286,40 @@ STYLE (TEXT & VOICE)
     );
   }
 
-  Future<AgentResponse> _buildLiveTasksOverviewReply() async {
+  Future<({
+    List<TodoItem> todos,
+    List<ScheduledTask> tasks,
+    List<Map<String, dynamic>> reminders,
+    List<Map<String, dynamic>> calendarEvents,
+  })> _loadLiveItemsSnapshot({String? taskStatus}) async {
     final todos = (await _db.listTodos()).where((t) => !t.done).toList();
-    final tasks = (await _db.listTasks()).where((t) => !t.isCompleted).toList();
-    final rems = await _db.listReminders();
+    final tasks = (await _db.listTasks(status: taskStatus))
+        .where((t) => taskStatus == 'completed' || !t.isCompleted)
+        .toList();
+    final rems = await _db.listReminders(includeCompleted: false);
     final calEvents = await _db.listTrackedCalendarEvents();
+    return (
+      todos: todos,
+      tasks: tasks,
+      reminders: rems,
+      calendarEvents: calEvents,
+    );
+  }
+
+  Future<AgentResponse> _buildLiveTasksOverviewReply() async {
+    final snap = await _loadLiveItemsSnapshot();
+    final todos = snap.todos;
+    final tasks = snap.tasks;
+    final rems = snap.reminders;
+    final calEvents = snap.calendarEvents;
     final name = _safeUserName();
     final who = name.isNotEmpty ? ', $name' : '';
 
     if (todos.isEmpty && tasks.isEmpty && rems.isEmpty && calEvents.isEmpty) {
       return AgentResponse(
         reply:
-            "Nothing is saved right now$who — your To-do list, Routines, and Calendar are completely clear. Tell me what to add and I'll save it straight to **Tasks > To-do**.",
-        toolCalls: ['list_todos', 'list_tasks'],
+            "Nothing is saved right now$who — your To-do list, Routines, Reminders, and Calendar are completely clear. Tell me what to add and I'll save it straight to **Tasks > To-do**.",
+        toolCalls: ['list_todos', 'list_tasks', 'list_reminders'],
       );
     }
 
@@ -4275,7 +4349,7 @@ STYLE (TEXT & VOICE)
       }
     }
     if (rems.isNotEmpty) {
-      lines.add('\n**Reminders**');
+      lines.add('\n**Reminders** _(view in **Tasks > Reminders**)_');
       for (final r in rems) {
         lines.add(
             "- ${r['title']} (${TimeFormatter.formatEmbeddedTimes((r['due_date'] ?? 'Today').toString())})");
@@ -4283,7 +4357,7 @@ STYLE (TEXT & VOICE)
     }
     return AgentResponse(
       reply: lines.join('\n'),
-      toolCalls: ['list_todos', 'list_tasks'],
+      toolCalls: ['list_todos', 'list_tasks', 'list_reminders'],
     );
   }
 
