@@ -131,6 +131,9 @@ class LocalDbService {
   @visibleForTesting
   int? dbVersionOverride;
   @visibleForTesting
+  DateTime Function()? nowOverride;
+  DateTime _now() => nowOverride?.call() ?? DateTime.now();
+  @visibleForTesting
   Map<String, dynamic>? memProfileSnapshotOverride;
 
   DataCountsSnapshot? _lastDataCounts;
@@ -1158,7 +1161,7 @@ class LocalDbService {
     required String caller,
     String? reason,
   }) async {
-    final nowIso = DateTime.now().toIso8601String();
+    final nowIso = _now().toIso8601String();
     DiagnosticLogService.instance.log(
       'TASK_DB',
       '$action "$title" ($taskId) by $caller${reason != null && reason.isNotEmpty ? ' [$reason]' : ''}',
@@ -1454,7 +1457,7 @@ class LocalDbService {
   }) async {
     final existing = await getTask(taskId);
     if (existing == null) return;
-    final now = DateTime.now();
+    final now = _now();
     if (inMemoryOnly) {
       final idx = _memTasks.indexWhere((t) => t.id == taskId);
       if (idx != -1) {
@@ -1638,7 +1641,7 @@ class LocalDbService {
   }) async {
     await initializeAndSeed();
     final id = 'rem_${_uuid.v4().substring(0, 8)}';
-    final nowIso = DateTime.now().toIso8601String();
+    final nowIso = _now().toIso8601String();
     final due = dueDate?.trim().isNotEmpty == true ? dueDate!.trim() : 'Today';
     final cleanLinkId =
         linkedItemId?.trim().isNotEmpty == true ? linkedItemId!.trim() : null;
@@ -1786,7 +1789,7 @@ class LocalDbService {
       } catch (_) {}
     }
 
-    final refNow = (now ?? DateTime.now()).toLocal();
+    final refNow = (now ?? _now()).toLocal();
     final activeUnlinked = (await listReminders(includeCompleted: false))
         .where((r) => (r['linked_item_id'] ?? '').toString().trim().isEmpty)
         .toList();
@@ -3161,7 +3164,7 @@ class LocalDbService {
       dueDate: (dueDate?.trim().isNotEmpty ?? false) ? dueDate!.trim() : null,
       dueTime: (dueTime?.trim().isNotEmpty ?? false) ? dueTime!.trim() : null,
       done: false,
-      createdAt: DateTime.now(),
+      createdAt: _now(),
       reminderEnabled: reminderEnabled,
       reminderTime: (reminderTime?.trim().isNotEmpty ?? false)
           ? reminderTime!.trim()
@@ -3224,7 +3227,7 @@ class LocalDbService {
     final nextDone = done ?? existing.done;
     final nextCompletedAt = done == null
         ? existing.completedAt
-        : (done ? (existing.completedAt ?? DateTime.now()) : null);
+        : (done ? (existing.completedAt ?? _now()) : null);
     final updated = existing.copyWith(
       title: (title != null && title.trim().isNotEmpty) ? title.trim() : null,
       notes: notes,

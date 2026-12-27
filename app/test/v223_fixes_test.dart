@@ -137,7 +137,12 @@ void main() {
 
     test('one-time legacy repair protects future, undated, ambiguous duplicate, and post-close reminders', () async {
       final db = LocalDbService(inMemoryOnly: true);
-      final now = DateTime.now().add(const Duration(minutes: 10));
+      // Fixed clock straddling midnight (23:55 -> 00:05 next day) so the test
+      // is deterministic regardless of wall-clock time or midnight rollover.
+      final seedTime = DateTime(2026, 12, 27, 23, 55);
+      final repairNow = DateTime(2026, 12, 28, 0, 5);
+      db.nowOverride = () => seedTime;
+      final now = repairNow;
 
       // 1) Old completed task "VALORANT" + stuck past orphan vs new future duplicate.
       final oldVal = (await db.createTodo(title: 'VALORANT'))!;
