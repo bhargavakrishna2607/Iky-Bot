@@ -35,6 +35,7 @@ class ChatBubble extends StatelessWidget {
   final void Function(String href)? onLinkTapOverride;
   final void Function(String op, Map<String, dynamic> reminder)?
       onReminderAction;
+  final void Function(String op, Map<String, dynamic> email)? onEmailAction;
 
   const ChatBubble({
     super.key,
@@ -51,6 +52,7 @@ class ChatBubble extends StatelessWidget {
     this.showRegenerate = false,
     this.onLinkTapOverride,
     this.onReminderAction,
+    this.onEmailAction,
   });
 
   /// Trims dangling incomplete trailing markdown tokens while a message is
@@ -449,6 +451,96 @@ class ChatBubble extends StatelessWidget {
                                     label: 'Reschedule',
                                     onTap: () =>
                                         onReminderAction!('reschedule', rem),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      })),
+                    ],
+                    if (!isUser &&
+                        message.actionType == 'email_actions' &&
+                        onEmailAction != null) ...[
+                      const SizedBox(height: 10),
+                      ...((message.actionPayload?['emails'] as List<dynamic>? ??
+                              const [])
+                          .whereType<Map>()
+                          .take(4)
+                          .map((raw) {
+                        final em = Map<String, dynamic>.from(raw);
+                        final sName =
+                            (em['sender_name'] ?? 'Sender').toString();
+                        final subj =
+                            (em['subject'] ?? '(No subject)').toString();
+                        final dateStr = (em['friendly_date'] ?? '').toString();
+                        return Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: pal.yellowTint.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: pal.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      sName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: pal.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (dateStr.isNotEmpty) ...[
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      dateStr,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: pal.textTertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                subj,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: pal.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  CompactActionChip(
+                                    icon: Icons.open_in_new_rounded,
+                                    label: 'Open',
+                                    onTap: () => onEmailAction!('open', em),
+                                  ),
+                                  CompactActionChip(
+                                    icon: Icons.reply_rounded,
+                                    label: 'Draft reply',
+                                    onTap: () => onEmailAction!('draft', em),
+                                  ),
+                                  CompactActionChip(
+                                    icon: Icons.notifications_none_rounded,
+                                    label: 'Remind me',
+                                    onTap: () => onEmailAction!('remind', em),
                                   ),
                                 ],
                               ),

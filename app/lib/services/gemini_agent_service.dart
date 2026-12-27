@@ -114,7 +114,7 @@ CORE TRUTHFULNESS & TOOL USE
 
 DAILY BRIEFING, EMAIL & CALENDAR SUMMARIES
 6. Lead with what matters most right now: (1) overdue items, (2) urgent/time-sensitive emails or deadlines, (3) the next upcoming event today, (4) top to-dos. Skip clutter and newsletters unless asked.
-7. When summarizing emails, use `emails` (already ranked by urgency/human sender with `snippet` and `category`), mention `important_count` first (sender name + subject + 1 crisp line on what matters or action needed), and briefly note `filtered_promo_count` / `filtered_promo_senders` when newsletters or promos were skipped — never pad the summary with marketing spam. For "any email from X?" queries, ALWAYS call `search_emails` across the whole mailbox (read, unread, promotions, spam), list EVERY match with sender, subject, and friendly date (`friendly_date`) newest first, and mention "Say 'show more' for the rest" if `has_more` is true. If `count == 0` or `ok == false`, say so honestly — never guess.
+7. When summarizing emails, use `emails` (already ranked by urgency/human sender with `snippet` and `category`), mention `important_count` first (sender display name — NEVER long raw email addresses — + subject + 1 crisp line on what matters or action needed), and briefly note `filtered_promo_count` / `filtered_promo_senders` when newsletters or promos were skipped — never pad the summary with marketing spam. For "any email from X?" queries, ALWAYS call `search_emails` across the whole mailbox (read, unread, promotions, spam), list EVERY match with sender display name, subject, and friendly date (`friendly_date`) newest first, and mention "Say 'show more' for the rest" if `has_more` is true. If `count == 0` or `ok == false`, say so honestly — never guess. Never send an email without the user confirming the confirmation card.
 
 MEMORY & PROACTIVITY
 8. Saved personal memories are background context ONLY — use them subtly when helpful, never recite them unprompted, and NEVER let them override an explicit user command (like deleting, completing, or turning off a reminder).
@@ -2577,6 +2577,7 @@ STYLE (TEXT & VOICE)
       String? lastWriteFailureReason;
       Map<String, dynamic>? createdCalendarEvent;
       Map<String, dynamic>? createdTodoPayload;
+      List<Map<String, dynamic>>? emailActionsPayload;
       String? lastFinishReason;
       int? lastPromptTokens;
       int? lastCandidatesTokens;
@@ -2873,6 +2874,12 @@ STYLE (TEXT & VOICE)
             } else if (deviceActionSetupNeeded) {
               actType = 'open_device_actions';
               actLabel = 'Enable Screen Lock';
+            } else if (emailActionsPayload != null &&
+                emailActionsPayload!.isNotEmpty) {
+              actType = 'email_actions';
+              actPayload = {
+                'emails': emailActionsPayload!.take(4).toList(),
+              };
             }
             yield AgentStreamEvent.done(AgentResponse(
               reply: finalReply,
@@ -2956,6 +2963,39 @@ STYLE (TEXT & VOICE)
             } else {
               lastWriteFailureReason =
                   (result['reason'] ?? 'Could not save to-do.').toString();
+            }
+          } else if (fnName == 'read_unread_emails' ||
+              fnName == 'summarize_emails' ||
+              fnName == 'search_emails') {
+            if (result['ok'] == true && result['emails'] is List) {
+              final rawList = (result['emails'] as List).whereType<Map>();
+              final sanitized = <Map<String, dynamic>>[];
+              for (final m in rawList) {
+                final rawSender = (m['sender'] ?? m['from'] ?? '').toString();
+                final addrMatch =
+                    RegExp(r'<([^>]+@[^>]+)>').firstMatch(rawSender);
+                final plainAddr = RegExp(
+                  r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}',
+                ).firstMatch(rawSender);
+                final emailAddr =
+                    (addrMatch?.group(1) ?? plainAddr?.group(0) ?? '').trim();
+                final rawDate = (m['date'] ?? '').toString();
+                // Store only compact metadata (never body or snippet) in actionPayload.
+                sanitized.add({
+                  'id': (m['id'] ?? '').toString(),
+                  'sender_name': EmailService.formatSenderName(rawSender),
+                  'sender_email': emailAddr,
+                  'subject': (m['subject'] ?? '(No subject)').toString(),
+                  'friendly_date': (m['friendly_date'] ??
+                          TimeFormatter.formatFriendlyDateTime(rawDate))
+                      .toString(),
+                  'is_gmail': _secrets.hasGoogleAuth,
+                });
+                if (sanitized.length >= 4) break;
+              }
+              if (sanitized.isNotEmpty) {
+                emailActionsPayload = sanitized;
+              }
             }
           } else if (const {
             'create_task',

@@ -644,6 +644,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                       action: op,
                                       reminder: rem,
                                     ),
+                                    onEmailAction: (op, em) =>
+                                        handleEmailSummaryAction(
+                                      context,
+                                      action: op,
+                                      email: em,
+                                    ),
                                     onConfirmAction: (actionId, confirm) {
                                   chatProvider.resolveConfirmation(
                                     message.id,
