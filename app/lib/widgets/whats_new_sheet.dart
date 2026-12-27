@@ -80,8 +80,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.3').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.3").toString(),
+      version: (decoded['version'] ?? '2.2.4').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.4").toString(),
       highlights: list,
     );
   }
@@ -92,22 +92,22 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.3',
-        title: "What's new in 2.2.3",
+        version: '2.2.4',
+        title: "What's new in 2.2.4",
         highlights: [
           WhatsNewHighlight(
-            id: 'task_reminder_sync',
+            id: 'overdue_actions',
             iconKey: 'check',
-            title: 'Tasks & reminders stay in sync',
+            title: 'Overdue reminder actions & Undo',
             description:
-                'Completing or deleting a task updates its linked reminder and cancels its notification everywhere, with automatic cleanup of stuck items.',
+                'Mark overdue reminders Done, Snooze, or Reschedule from chat and Home, and undo reminder deletions for 5 seconds without duplicate or immediate past rings.',
           ),
           WhatsNewHighlight(
-            id: 'full_mailbox_search',
+            id: 'email_actions_and_today',
             iconKey: 'chat',
-            title: 'Whole-mailbox email search',
+            title: 'Email actions & smarter Today card',
             description:
-                'Searches read mail, promotions, and spam newest first with friendly timestamps and lists all important unread emails in Daily Briefing.',
+                'Open, Draft reply, or Remind me right from email summaries using sender display names, plus next event, overdue count, and important mail on Home.',
           ),
         ],
       );

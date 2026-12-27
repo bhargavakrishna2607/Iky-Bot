@@ -224,10 +224,14 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         final convId = h.chat.conversations.first.id;
+        final dismissFinder =
+            find.byKey(ValueKey<String>('recent_dismiss_$convId'));
+        await tester.ensureVisible(dismissFinder);
+        await tester.pump(const Duration(milliseconds: 200));
 
         // Swipe to remove from Recent Activity -> shows Undo, conversation stays in DB
         await tester.drag(
-          find.byKey(ValueKey<String>('recent_dismiss_$convId')),
+          dismissFinder,
           const Offset(-500, 0),
         );
         await tester.pump(const Duration(milliseconds: 300));

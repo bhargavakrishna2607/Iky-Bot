@@ -5187,6 +5187,8 @@ class _SpyLocalNotificationService extends LocalNotificationService {
     String? spokenName,
     String? userName,
     String fallbackTime = '09:00',
+    bool allowImmediateFallback = true,
+    DateTime? nowOverride,
   }) async {
     scheduledChatTitles.add(title);
     return true;

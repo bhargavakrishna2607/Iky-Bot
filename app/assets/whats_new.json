@@ -1,36 +1,36 @@
 {
-  "version": "2.2.3",
-  "title": "Synced task reminders, full-mailbox search, fluid Iky Live orb, and seamless launch",
+  "version": "2.2.4",
+  "title": "Actionable reminders, email quick actions, clearer light-mode links, and reliable updates",
   "highlights": [
     {
-      "id": "task_reminder_sync",
+      "id": "overdue_actions",
       "icon": "check",
-      "title": "Tasks & reminders stay in sync",
-      "description": "Linked reminders are now tracked by exact item ID so separate items sharing a name stay independent, with a safe one-time cleanup for old stuck past reminders and Overdue separated from Today.",
+      "title": "Done, Snooze & Reschedule for overdue reminders",
+      "description": "Handle overdue reminders directly in chat and on Home while cancelling old alarms cleanly, keeping linked to-dos in sync, and labelling past-due date-only reminders only after that day ends.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "full_mailbox_search",
+      "id": "email_actions",
       "icon": "chat",
-      "title": "Whole-mailbox email search",
-      "description": "Sender and keyword questions now search read mail, promotions, and spam across the entire mailbox, returning matches newest first with friendly timestamps and all important unread emails in Daily Briefing.",
+      "title": "Open, Draft reply & Remind me on email summaries",
+      "description": "Email summaries now show sender display names with quick actions underneath. Drafting a reply always waits for your confirmation before anything is sent.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "fluid_live_orb",
-      "icon": "mic",
-      "title": "Fluid Iky Live orb & cleaner transitions",
-      "description": "Replaced the Live orb with a large, layered fluid sphere that morphs smoothly between idle, listening, thinking, and speaking at 60 fps, fixed the flying mic icon, and made screen transitions opaque.",
+      "id": "today_summary_and_undo",
+      "icon": "notifications",
+      "title": "Smarter Today card & 5-second Undo",
+      "description": "See your next upcoming event, overdue total, and important unread mail right on Home, and undo deleting a reminder for 5 seconds without ringing past items immediately.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "seamless_intro",
+      "id": "polish_and_updater",
       "icon": "sparkles",
-      "title": "Seamless 1.8s splash handoff",
-      "description": "Starts from the exact 72 dp splash mark size and position with zero jump, smoothly scales to 58 dp beside the 56 sp Iky wordmark with a 10 dp gap, and crossfades directly into Home.",
+      "title": "Clearer UI, opaque transitions & updater fix",
+      "description": "Fixed live task follow-up consistency, scoped Home snackbars, back-arrow overlap, opaque slide transitions, 6.4:1 light-mode links, 2-line titles, stop-on-typing for chat/briefing speech, and cached update parsing with Retry.",
       "tryItLabel": null,
       "tryItAction": null
     }

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.4] - 2026-12-27
+
+### Added
+- **Overdue Reminder Actions (Chat & Home)**: Added inline **Done**, **Snooze** (`15 min`, `1 hour`, `Tomorrow 9:00 AM`), and **Reschedule** (date + time picker) buttons on overdue reminders in both Chat and Home. Every action cancels the old alarm first to prevent duplicates, avoids ringing past timestamps, and keeps ID-linked to-dos/routines in sync.
+- **Email Summary Quick Actions**: Added **Open**, **Draft reply**, and **Remind me** chips under email summary cards in Chat using sender display names (zero email body/snippet stored in `actionPayload`). Drafts never send without the existing confirmation card.
+- **Home Today Summary Strip**: Displays the next upcoming calendar event, total overdue items (to-dos + reminders), and cached/background-refreshed important unread email count.
+- **5-Second Reminder Delete Undo**: Swipe-to-delete and the trash button on **Tasks → Reminders** now offer a 5-second **Undo** that restores the exact reminder row (preserving `linked_item_id`, `linked_item_type`, and removing its tombstone), re-schedules future reminders cleanly, and never rings past reminders immediately.
+
+### Fixed
+- **Live Task Follow-ups & Overdue Detection**: Unified `_buildLiveTasksOverviewReply()` and Gemini's `list_tasks` tool on `_loadLiveItemsSnapshot()` (returning `todos`, `tasks`, and `reminders` together), extended `_toolsForIntent` to inspect the last 4 messages, and added `TimeFormatter.isReminderOverdue` (date-only reminders turn overdue only after `23:59:59.999` local time; recurring reminders are never flagged overdue).
+- **UI, Transitions & Light-Mode Contrast**: Scoped Recent Activity snackbars to `HomeScreen` (4 s, cleared on tab switch), cleared back-arrow padding on collapsed `SliverAppBar`s, made all pushed route transitions opaque slides, raised light-mode markdown link contrast to `#0F6B5B` (`>= 4.5:1`), wrapped long settings and **What's new** titles onto 2 lines (without shrinking or duplicating identical subtitles), and stopped chat/briefing TTS on typing without interrupting native ringing reminders.
+- **Updater Cache Parsing & Retry**: Fixed `AppUpdaterService.initialize()` to parse cached `latest.json` payloads (stripping any UTF-8 BOM), logged exact failure details to `DiagnosticLogService`, and switched the button label to **Retry** on failed checks.
+
 ## [2.2.3] - 2026-12-27
 
 ### Added
