@@ -183,9 +183,9 @@ class _WhatsNewScreenState extends State<WhatsNewScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      widget.manifest.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      "What's new in ${widget.manifest.version}",
+                      maxLines: 2,
+                      softWrap: true,
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -200,6 +200,23 @@ class _WhatsNewScreenState extends State<WhatsNewScreen> {
                 ],
               ),
             ),
+            if (widget.manifest.title.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    widget.manifest.title,
+                    maxLines: 3,
+                    softWrap: true,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.35,
+                      color: pal.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: items.isEmpty
                   ? Center(
