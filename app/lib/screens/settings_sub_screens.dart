@@ -3755,7 +3755,13 @@ class _UpdatesAboutScreenState extends State<UpdatesAboutScreen>
                       )
                     : const Icon(Icons.refresh_rounded, size: 18),
                 label: Text(
-                  isChecking ? 'Checking...' : 'Check for updates',
+                  isChecking
+                      ? 'Checking...'
+                      : (updater.status == UpdateCheckStatus.unknown ||
+                              updater.status == UpdateCheckStatus.offline ||
+                              updater.status == UpdateCheckStatus.rateLimited)
+                          ? 'Retry'
+                          : 'Check for updates',
                 ),
               ),
               if (hasUpdate &&

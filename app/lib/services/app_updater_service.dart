@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'diagnostic_log_service.dart';
 import 'local_notification_service.dart';
 
 enum UpdateCheckStatus {
@@ -367,13 +368,41 @@ class AppUpdaterService extends ChangeNotifier {
         final age = _now()
             .difference(DateTime.fromMillisecondsSinceEpoch(cachedAtMs));
         if (age <= cacheTtl && cachedJson != null && cachedJson.isNotEmpty) {
-          _applyReleaseJson(jsonDecode(cachedJson) as Map<String, dynamic>);
+          _applyCachedPayload(_decodeJsonObject(cachedJson));
         } else if (age <= cacheTtl && cachedStatus == 404) {
           _status = UpdateCheckStatus.noReleases;
         }
-      } catch (_) {}
+      } catch (e) {
+        _recordDiag('cache_init_error', '$e');
+      }
     }
     notifyListeners();
+  }
+
+  static Map<String, dynamic> _decodeJsonObject(String raw) {
+    final clean = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
+    return jsonDecode(clean.trim()) as Map<String, dynamic>;
+  }
+
+  void _applyCachedPayload(Map<String, dynamic> decoded) {
+    if (decoded.containsKey('apks') &&
+        (decoded.containsKey('versionName') || decoded.containsKey('version'))) {
+      final parsed = parseLatestJson(decoded);
+      if (parsed.info.version.isNotEmpty) {
+        if (parsed.checksumsText.isNotEmpty) {
+          _cachedChecksumText = parsed.checksumsText;
+        }
+        _applyReleaseInfo(parsed.info);
+        return;
+      }
+    }
+    _applyReleaseJson(decoded);
+  }
+
+  void _recordDiag(String step, String detail) {
+    final line = '$step -> $detail';
+    _lastCheckDetails.add(line);
+    DiagnosticLogService.instance.log('Updater', line);
   }
 
   Future<void> markWhatsNewSeen() async {
@@ -768,17 +797,7 @@ class AppUpdaterService extends ChangeNotifier {
           final cachedJson = prefs.getString(_prefCacheJson);
           final cachedStatus = prefs.getInt(_prefCacheStatus);
           if (cachedJson != null && cachedJson.isNotEmpty) {
-            final decoded = jsonDecode(cachedJson) as Map<String, dynamic>;
-            if (decoded.containsKey('apks') && decoded.containsKey('versionName')) {
-              final parsed = parseLatestJson(decoded);
-              _latestRelease = parsed.info;
-              if (parsed.checksumsText.isNotEmpty) {
-                _cachedChecksumText = parsed.checksumsText;
-              }
-              _applyReleaseInfo(parsed.info);
-            } else {
-              _applyReleaseJson(decoded);
-            }
+            _applyCachedPayload(_decodeJsonObject(cachedJson));
             _lastCheckSource = 'cache';
             notifyListeners();
             return _status;
@@ -850,7 +869,7 @@ class AppUpdaterService extends ChangeNotifier {
           _lastCheckSource = 'head_redirect';
           resolved = true;
         } catch (e) {
-          _lastCheckDetails.add('HEAD releases/latest -> ${e.runtimeType}');
+          _recordDiag('HEAD releases/latest', '${e.runtimeType}: $e');
         }
 
         // (b) GET latest.json asset (no API rate limit)
@@ -876,8 +895,7 @@ class AppUpdaterService extends ChangeNotifier {
               '${etag.isNotEmpty ? ' etag=$etag' : ''}',
             );
             if (jsonResp.statusCode == 200) {
-              final decoded =
-                  jsonDecode(jsonResp.body) as Map<String, dynamic>;
+              final decoded = _decodeJsonObject(jsonResp.body);
               final parsed = parseLatestJson(
                 decoded,
                 tagOverride: discoveredTag,
@@ -900,19 +918,26 @@ class AppUpdaterService extends ChangeNotifier {
                     );
                   } catch (_) {}
                 }
+              } else {
+                _recordDiag(
+                  'GET latest.json',
+                  'parsed empty versionName from keys=${decoded.keys.toList()}',
+                );
               }
             }
           } on TimeoutException {
             jsonSw.stop();
-            _lastCheckDetails
-                .add('GET latest.json -> timeout (${jsonSw.elapsedMilliseconds}ms)');
+            _recordDiag(
+              'GET latest.json',
+              'timeout (${jsonSw.elapsedMilliseconds}ms)',
+            );
           } on SocketException catch (e) {
-            _lastCheckDetails.add('GET latest.json -> socket (${e.message})');
+            _recordDiag('GET latest.json', 'socket (${e.message})');
             _status = UpdateCheckStatus.offline;
             _lastCheckSource = 'latest_json';
             resolved = true;
           } catch (e) {
-            _lastCheckDetails.add('GET latest.json -> ${e.runtimeType}');
+            _recordDiag('GET latest.json', '${e.runtimeType}: $e');
           }
         }
       }
@@ -942,7 +967,7 @@ class AppUpdaterService extends ChangeNotifier {
           );
 
           if (resp.statusCode == 200) {
-            final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+            final decoded = _decodeJsonObject(resp.body);
             _applyReleaseJson(decoded);
             if (!_skipPlatformInit) {
               try {
@@ -973,7 +998,7 @@ class AppUpdaterService extends ChangeNotifier {
             _status = UpdateCheckStatus.unknown;
           }
         } catch (apiErr) {
-          _lastCheckDetails.add('GET api/releases/latest -> ${apiErr.runtimeType}');
+          _recordDiag('GET api/releases/latest', '${apiErr.runtimeType}: $apiErr');
           if (discoveredTag != null) {
             _applyTagOnlyFallback(discoveredTag);
           } else {
@@ -988,16 +1013,16 @@ class AppUpdaterService extends ChangeNotifier {
       }
     } on TimeoutException {
       _status = UpdateCheckStatus.offline;
-      _lastCheckDetails.add('Overall check -> timeout');
+      _recordDiag('Overall check', 'timeout');
     } on SocketException catch (e) {
       _status = UpdateCheckStatus.offline;
-      _lastCheckDetails.add('Overall check -> socket (${e.message})');
+      _recordDiag('Overall check', 'socket (${e.message})');
     } on http.ClientException catch (e) {
       _status = UpdateCheckStatus.offline;
-      _lastCheckDetails.add('Overall check -> client (${e.message})');
+      _recordDiag('Overall check', 'client (${e.message})');
     } catch (e) {
       _status = UpdateCheckStatus.unknown;
-      _lastCheckDetails.add('Overall check -> ${e.runtimeType}');
+      _recordDiag('Overall check', '${e.runtimeType}: $e');
     } finally {
       overallSw.stop();
       _lastCheckDurationMs = overallSw.elapsedMilliseconds;
