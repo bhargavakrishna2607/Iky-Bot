@@ -686,6 +686,60 @@ class TaskProvider extends ChangeNotifier {
     return ok;
   }
 
+  /// Restores a deleted reminder (including its ID link and tombstone removal).
+  /// Cancels any stale alarm first, and re-schedules ONLY when incomplete and
+  /// strictly in the future so undoing a past reminder never rings immediately.
+  Future<bool> restoreDeletedReminder(Map<String, dynamic> snapshot) async {
+    final id = (snapshot['id'] ?? '').toString().trim();
+    final title = (snapshot['title'] ?? 'Reminder').toString();
+    final due = snapshot['due_date']?.toString();
+    final isCompleted =
+        snapshot['is_completed'] == true || snapshot['is_completed'] == 1;
+    if (id.isEmpty) return false;
+
+    final restored = await _db.restoreReminder(
+      snapshot,
+      caller: 'TaskProvider.restoreDeletedReminder',
+    );
+    if (!restored) return false;
+
+    await _localNotifications?.cancelChatReminder(
+      id,
+      title: title,
+      voiceService: _voiceService,
+      spokenName: _safeSpokenName(),
+    );
+
+    if (!isCompleted) {
+      final parsedDue = TimeFormatter.parseReminderDue(due, now: _now());
+      final hasClockTime = RegExp(r'\d{1,2}:\d{2}').hasMatch(due ?? '');
+      final isFuture = parsedDue != null &&
+          (hasClockTime
+              ? parsedDue.isAfter(_now())
+              : !DateTime(parsedDue.year, parsedDue.month, parsedDue.day, 23, 59, 59)
+                  .isBefore(_now()));
+      if (isFuture) {
+        await _localNotifications?.scheduleChatReminder(
+          reminderId: id,
+          title: title,
+          dueDateIsoOrYmd: due,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+          userName: _safeUserName(),
+          fallbackTime: _fallbackTodoTime(),
+          allowImmediateFallback: false,
+          nowOverride: _now(),
+        );
+      }
+    }
+
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return true;
+  }
+
   /// Marks an overdue/active reminder done, cancels its scheduled alarm, and
   /// keeps any ID-linked to-do or routine in sync (never matching by title).
   Future<bool> completeReminderWithSync(String reminderId) async {

@@ -1897,6 +1897,83 @@ class LocalDbService {
     return repaired;
   }
 
+  /// Restores a previously deleted reminder snapshot verbatim (including ID,
+  /// `linked_item_id`, and `linked_item_type`) and removes its tombstone.
+  Future<bool> restoreReminder(
+    Map<String, dynamic> snapshot, {
+    String caller = 'undo',
+  }) async {
+    await initializeAndSeed();
+    final id = (snapshot['id'] ?? '').toString().trim();
+    final title = (snapshot['title'] ?? '').toString().trim();
+    if (id.isEmpty || title.isEmpty) return false;
+    final due = (snapshot['due_date'] ?? 'Upcoming').toString();
+    final isCompleted =
+        snapshot['is_completed'] == true || snapshot['is_completed'] == 1;
+    final createdAt = (snapshot['created_at'] ?? _now().toIso8601String())
+        .toString();
+    final linkedItemId =
+        (snapshot['linked_item_id']?.toString().trim().isNotEmpty ?? false)
+            ? snapshot['linked_item_id'].toString().trim()
+            : null;
+    final linkedItemType = (linkedItemId != null &&
+            (snapshot['linked_item_type']?.toString().trim().isNotEmpty ?? false))
+        ? snapshot['linked_item_type'].toString().trim()
+        : null;
+
+    await removeTombstone(id);
+
+    if (inMemoryOnly) {
+      _memReminders.removeWhere((r) => r['id'] == id);
+      _memReminders.insert(0, {
+        'id': id,
+        'title': title,
+        'due_date': due,
+        'is_completed': isCompleted,
+        'created_at': createdAt,
+        'linked_item_id': linkedItemId,
+        'linked_item_type': linkedItemType,
+      });
+    } else {
+      final db = await _database();
+      await db.insert(
+        'reminders',
+        {
+          'id': id,
+          'title': title,
+          'due_date': due,
+          'is_completed': isCompleted ? 1 : 0,
+          'created_at': createdAt,
+          'linked_item_id': linkedItemId,
+          'linked_item_type': linkedItemType,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await _recordTaskAudit(
+      taskId: id,
+      title: title,
+      action: 'restore_reminder',
+      caller: caller,
+    );
+    return true;
+  }
+
+  Future<void> removeTombstone(String id) async {
+    final clean = id.trim();
+    if (clean.isEmpty) return;
+    _memTombstones.remove(clean);
+    if (inMemoryOnly) return;
+    try {
+      final db = await _database();
+      await db.delete(
+        'reminder_tombstones',
+        where: 'id = ?',
+        whereArgs: [clean],
+      );
+    } catch (_) {}
+  }
+
   Future<bool> deleteReminder(String reminderId, {String caller = 'user'}) async {
     String title = reminderId;
     if (inMemoryOnly) {

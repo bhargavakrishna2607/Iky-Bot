@@ -934,13 +934,22 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
             onDismissed: (_) {
               HapticFeedback.mediumImpact();
+              final snapshot = Map<String, dynamic>.from(rem);
               taskProvider.deleteReminderItem(id, title: title);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Deleted "$title"'),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text('Deleted "$title"'),
+                    duration: const Duration(seconds: 5),
+                    action: SnackBarAction(
+                      label: 'Undo',
+                      onPressed: () {
+                        taskProvider.restoreDeletedReminder(snapshot);
+                      },
+                    ),
+                  ),
+                );
             },
             child: Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -1050,7 +1059,22 @@ class _TasksScreenState extends State<TasksScreen> {
                             size: 20, color: pal.textTertiary),
                         onPressed: () {
                           HapticFeedback.mediumImpact();
+                          final snapshot = Map<String, dynamic>.from(rem);
                           taskProvider.deleteReminderItem(id, title: title);
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text('Deleted "$title"'),
+                                duration: const Duration(seconds: 5),
+                                action: SnackBarAction(
+                                  label: 'Undo',
+                                  onPressed: () {
+                                    taskProvider.restoreDeletedReminder(snapshot);
+                                  },
+                                ),
+                              ),
+                            );
                         },
                       ),
                     ],
