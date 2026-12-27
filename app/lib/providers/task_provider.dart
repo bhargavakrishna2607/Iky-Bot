@@ -11,6 +11,7 @@ import '../services/email_service.dart';
 import '../services/local_db_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/voice_service.dart';
+import '../utils/time_formatter.dart';
 
 class TaskProvider extends ChangeNotifier {
   final LocalDbService _db;
@@ -28,6 +29,7 @@ class TaskProvider extends ChangeNotifier {
   List<Map<String, dynamic>> _reminders = [];
   List<Map<String, dynamic>> _calendarEvents = [];
   List<Map<String, dynamic>> _todayCalendarEvents = [];
+  int? _importantUnreadMailCount;
   bool _isLoading = false;
   String? _errorMessage;
   String _selectedFilter = 'all';
@@ -82,6 +84,47 @@ class TaskProvider extends ChangeNotifier {
       List.unmodifiable(_calendarEvents);
   List<Map<String, dynamic>> get todayCalendarEvents =>
       List.unmodifiable(_todayCalendarEvents);
+  int? get importantUnreadMailCount => _importantUnreadMailCount;
+
+  /// Returns the earliest upcoming calendar event today (skipping finished meetings).
+  Map<String, dynamic>? get nextUpcomingEventToday {
+    if (_todayCalendarEvents.isEmpty) return null;
+    final ref = _now().toLocal();
+    final nowMins = ref.hour * 60 + ref.minute;
+    final parsed = <({int? mins, Map<String, dynamic> event})>[];
+    for (final e in _todayCalendarEvents) {
+      final raw = (e['start_time'] ?? '').toString();
+      final mins = BriefingService.parseMinutesOfDay(raw);
+      if (mins != null && mins < nowMins) continue;
+      parsed.add((mins: mins, event: e));
+    }
+    if (parsed.isEmpty) return null;
+    parsed.sort((a, b) => (a.mins ?? 1440).compareTo(b.mins ?? 1440));
+    return parsed.first.event;
+  }
+
+  /// Refreshes the cached important unread email count without blocking the UI.
+  Future<void> refreshImportantUnreadCount() async {
+    if (_emailService == null || !_emailService!.isConfigured) {
+      if (_importantUnreadMailCount != null) {
+        _importantUnreadMailCount = null;
+        notifyListeners();
+      }
+      return;
+    }
+    try {
+      final mails = await _emailService!.readUnreadEmails(
+        maxResults: 15,
+        includeBody: false,
+      );
+      final ranked = EmailService.buildRankedInboxSnapshot(mails, maxReturned: 10);
+      final count = (ranked['important_count'] as num?)?.toInt() ?? 0;
+      if (_importantUnreadMailCount != count) {
+        _importantUnreadMailCount = count;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   String get selectedFilter => _selectedFilter;
@@ -290,6 +333,7 @@ class TaskProvider extends ChangeNotifier {
             _todayCalendarEvents = [];
           }
         } catch (_) {}
+        await refreshImportantUnreadCount();
         try {
           await _syncNotifications();
           await _syncTodoNotifications();

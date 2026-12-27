@@ -1436,6 +1436,9 @@ class HomeScreen extends StatelessWidget {
     final upcomingTodos = taskProvider.upcomingTodos;
     final routines = taskProvider.todayTasks;
     final events = taskProvider.todayCalendarEvents;
+    final nextEvent = taskProvider.nextUpcomingEventToday;
+    final overdueTotal = overdueTodos.length + overdueReminders.length;
+    final importantMailCount = taskProvider.importantUnreadMailCount;
     final use24 = settings.use24HourFormat;
     final showTodos = overdueTodos.isNotEmpty || todayTodos.isNotEmpty
         ? [...overdueTodos, ...todayTodos]
@@ -1500,6 +1503,53 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _BriefingStatPill(
+                label: nextEvent != null
+                    ? 'Next: ${(nextEvent['title'] ?? 'Event').toString()}${((nextEvent['start_time'] ?? '').toString().trim().isNotEmpty) ? ', ${TimeFormatter.formatEmbeddedTimes((nextEvent['start_time'] ?? '').toString(), use24Hour: use24)}' : ''}'
+                    : 'No upcoming events',
+                tint: pal.tealTint,
+                textColor: pal.textPrimary,
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () {
+                  taskProvider.setSegment(
+                    overdueReminders.isNotEmpty ? 'reminders' : 'todo',
+                  );
+                  onNavigateTab?.call(2);
+                },
+                child: _BriefingStatPill(
+                  label: '$overdueTotal overdue',
+                  tint: overdueTotal > 0 ? pal.coralTint : pal.cardSubtle,
+                  textColor: overdueTotal > 0
+                      ? AppColors.danger
+                      : pal.textSecondary,
+                ),
+              ),
+              if (importantMailCount != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _triggerQuickChat(
+                    context,
+                    'Summarize my unread emails',
+                  ),
+                  child: _BriefingStatPill(
+                    label:
+                        '$importantMailCount important ${importantMailCount == 1 ? 'email' : 'emails'}',
+                    tint: importantMailCount > 0
+                        ? pal.yellowTint
+                        : pal.cardSubtle,
+                    textColor: pal.textPrimary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           if (showTodos.isEmpty &&
               overdueReminders.isEmpty &&
               routines.isEmpty &&
