@@ -45,15 +45,7 @@ Iky runs natively on Android using Flutter, Dart, encrypted SQLite (`SQLCipher`)
 
 ---
 
-## Screenshots
 
-> Add real device captures under `docs/screenshots/` to populate this gallery.
-
-| Home & Briefing | Chat & Tool Cards | Iky Live | Tasks & Reminders | Settings |
-| :---: | :---: | :---: | :---: | :---: |
-| *`home.png` placeholder* | *`chat.png` placeholder* | *`live.png` placeholder* | *`tasks.png` placeholder* | *`settings.png` placeholder* |
-
----
 
 ## Install on Android
 
