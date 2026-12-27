@@ -22,8 +22,9 @@ import 'settings_sub_screens.dart';
 
 class HomeScreen extends StatelessWidget {
   final Function(int tabIndex, {bool openCreateTask})? onNavigateTab;
+  final GlobalKey<ScaffoldMessengerState>? messengerKey;
 
-  const HomeScreen({super.key, this.onNavigateTab});
+  const HomeScreen({super.key, this.onNavigateTab, this.messengerKey});
 
   void _triggerQuickChat(BuildContext context, String prompt) {
     final chatProvider = context.read<ChatProvider>();
@@ -417,7 +418,10 @@ class HomeScreen extends StatelessWidget {
         ? displayName[0].toUpperCase()
         : 'I';
 
-    return Scaffold(
+    return ScaffoldMessenger(
+      key: messengerKey,
+      child: Builder(
+        builder: (homeCtx) => Scaffold(
       backgroundColor: pal.bg,
       body: SafeArea(
         child: RefreshIndicator(
@@ -1082,14 +1086,14 @@ class HomeScreen extends StatelessWidget {
                                   unawaited(
                                     settings.dismissAllRecentConversations(ids),
                                   );
-                                  ScaffoldMessenger.of(context)
+                                  ScaffoldMessenger.of(homeCtx)
                                     ..hideCurrentSnackBar()
                                     ..showSnackBar(
                                       SnackBar(
                                         content: const Text(
                                           'Cleared Recent Activity',
                                         ),
-                                        duration: const Duration(seconds: 5),
+                                        duration: const Duration(seconds: 4),
                                         action: SnackBarAction(
                                           label: 'Undo',
                                           onPressed: () {
@@ -1163,14 +1167,14 @@ class HomeScreen extends StatelessWidget {
                                 unawaited(
                                   settings.dismissRecentConversation(convId),
                                 );
-                                ScaffoldMessenger.of(context)
+                                ScaffoldMessenger.of(homeCtx)
                                   ..hideCurrentSnackBar()
                                   ..showSnackBar(
                                     SnackBar(
                                       content: const Text(
                                         'Removed from Recent Activity',
                                       ),
-                                      duration: const Duration(seconds: 5),
+                                      duration: const Duration(seconds: 4),
                                       action: SnackBarAction(
                                         label: 'Undo',
                                         onPressed: () {
@@ -1407,6 +1411,8 @@ class HomeScreen extends StatelessWidget {
             ),
             ),
           ),
+        ),
+      ),
         ),
       ),
     );

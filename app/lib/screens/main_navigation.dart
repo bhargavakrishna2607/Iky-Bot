@@ -42,6 +42,8 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int _currentIndex = 0;
+  final GlobalKey<ScaffoldMessengerState> _homeMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   Timer? _briefingCheckTimer;
   String? _spokenDateKey;
   late final List<Widget> _screens;
@@ -53,7 +55,10 @@ class _MainNavigationState extends State<MainNavigation>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _screens = [
-      HomeScreen(onNavigateTab: _onTabSelected),
+      HomeScreen(
+        onNavigateTab: _onTabSelected,
+        messengerKey: _homeMessengerKey,
+      ),
       ChatScreen(onNavigateTab: _onTabSelected),
       const TasksScreen(),
       const SettingsScreen(),
@@ -381,6 +386,8 @@ class _MainNavigationState extends State<MainNavigation>
     const screenNames = ['Home', 'Chat', 'Tasks', 'Settings'];
     if (_currentIndex != index) {
       HapticFeedback.selectionClick();
+      _homeMessengerKey.currentState?.clearSnackBars();
+      ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
       Stopwatch? sw;
       if (kProfileMode) {
         sw = Stopwatch()..start();
