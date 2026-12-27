@@ -317,10 +317,11 @@ class ChatBubble extends StatelessWidget {
                             blockSpacing: 8,
                             listIndent: 18,
                             listBulletPadding: const EdgeInsets.only(right: 6),
-                            a: const TextStyle(
-                              color: AppColors.pastelTeal,
+                            a: TextStyle(
+                              color: pal.linkColor,
                               decoration: TextDecoration.underline,
-                              fontWeight: FontWeight.w500,
+                              decorationColor: pal.linkColor,
+                              fontWeight: FontWeight.w600,
                             ),
                             strong: TextStyle(
                               fontWeight: FontWeight.w700,

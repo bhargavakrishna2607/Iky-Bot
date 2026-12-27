@@ -71,6 +71,9 @@ class IkyPalette {
   final Color botBubble;
 
   Color get lavenderTint => purpleTint;
+  // WCAG AA >= 4.5:1 link color (deep teal #0F6B5B on light, mint #6EE7C8 on dark).
+  Color get linkColor =>
+      isDark ? AppColors.pastelTeal : const Color(0xFF0F6B5B);
   Color get glowBorder =>
       (isDark ? AppColors.pastelPurple : AppColors.pastelTeal)
           .withValues(alpha: isDark ? 0.35 : 0.45);
