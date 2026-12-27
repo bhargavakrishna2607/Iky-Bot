@@ -1488,13 +1488,23 @@ STYLE (TEXT & VOICE)
           );
 
         case 'list_reminders':
-          final rems = await _db.listReminders(
+          final rems = (await _db.listReminders(
             includeCompleted: (args['include_completed'] as bool?) ?? false,
-          );
+          ))
+              .map((r) => <String, dynamic>{
+                    ...r,
+                    'overdue': TimeFormatter.isReminderOverdue(r),
+                    'display_due': TimeFormatter.formatReminderDue(r),
+                  })
+              .toList();
           return _toolResult(
             ok: true,
             reason: 'Loaded ${rems.length} reminder(s).',
-            extra: {'count': rems.length, 'reminders': rems},
+            extra: {
+              'count': rems.length,
+              'overdue_count': rems.where((r) => r['overdue'] == true).length,
+              'reminders': rems,
+            },
           );
 
         case 'create_reminder':
@@ -4291,12 +4301,19 @@ STYLE (TEXT & VOICE)
     List<ScheduledTask> tasks,
     List<Map<String, dynamic>> reminders,
     List<Map<String, dynamic>> calendarEvents,
-  })> _loadLiveItemsSnapshot({String? taskStatus}) async {
+  })> _loadLiveItemsSnapshot({String? taskStatus, DateTime? now}) async {
+    final refNow = (now ?? DateTime.now()).toLocal();
     final todos = (await _db.listTodos()).where((t) => !t.done).toList();
     final tasks = (await _db.listTasks(status: taskStatus))
         .where((t) => taskStatus == 'completed' || !t.isCompleted)
         .toList();
-    final rems = await _db.listReminders(includeCompleted: false);
+    final rems = (await _db.listReminders(includeCompleted: false))
+        .map((r) => <String, dynamic>{
+              ...r,
+              'overdue': TimeFormatter.isReminderOverdue(r, now: refNow),
+              'display_due': TimeFormatter.formatReminderDue(r, now: refNow),
+            })
+        .toList();
     final calEvents = await _db.listTrackedCalendarEvents();
     return (
       todos: todos,
@@ -4351,8 +4368,15 @@ STYLE (TEXT & VOICE)
     if (rems.isNotEmpty) {
       lines.add('\n**Reminders** _(view in **Tasks > Reminders**)_');
       for (final r in rems) {
+        final isOver = r['overdue'] == true;
+        final dueLabel = (r['display_due'] ??
+                TimeFormatter.formatReminderDue(r))
+            .toString();
         lines.add(
-            "- ${r['title']} (${TimeFormatter.formatEmbeddedTimes((r['due_date'] ?? 'Today').toString())})");
+          isOver
+              ? "- **${r['title']}** — **$dueLabel**"
+              : "- ${r['title']} ($dueLabel)",
+        );
       }
     }
     return AgentResponse(

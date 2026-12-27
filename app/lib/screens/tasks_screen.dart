@@ -834,7 +834,17 @@ class _TasksScreenState extends State<TasksScreen> {
     TaskProvider taskProvider,
     SettingsProvider settings,
   ) {
-    final rems = taskProvider.reminders;
+    final now = (taskProvider.nowOverride ?? DateTime.now()).toLocal();
+    final rems = List<Map<String, dynamic>>.from(taskProvider.reminders)
+      ..sort((a, b) {
+        final aDone = a['is_completed'] == true || a['is_completed'] == 1;
+        final bDone = b['is_completed'] == true || b['is_completed'] == 1;
+        if (aDone != bDone) return aDone ? 1 : -1;
+        final aOver = TimeFormatter.isReminderOverdue(a, now: now);
+        final bOver = TimeFormatter.isReminderOverdue(b, now: now);
+        if (aOver != bOver) return aOver ? -1 : 1;
+        return 0;
+      });
     if (rems.isEmpty) {
       return RefreshIndicator(
         onRefresh: taskProvider.loadTasks,
@@ -900,6 +910,12 @@ class _TasksScreenState extends State<TasksScreen> {
           final title = (rem['title'] ?? 'Reminder').toString();
           final due = (rem['due_date'] ?? 'Upcoming').toString();
           final done = rem['is_completed'] == true || rem['is_completed'] == 1;
+          final isOverdue = !done && TimeFormatter.isReminderOverdue(rem, now: now);
+          final dueLabel = TimeFormatter.formatReminderDue(
+            rem,
+            now: now,
+            use24Hour: settings.use24HourFormat,
+          );
           final ready = !done && taskProvider.isReminderVoiceReady(title);
 
           return Dismissible(
@@ -989,11 +1005,15 @@ class _TasksScreenState extends State<TasksScreen> {
                               runSpacing: 4,
                               children: [
                                 Text(
-                                  TimeFormatter.formatEmbeddedTimes(due,
-                                      use24Hour: settings.use24HourFormat),
+                                  dueLabel,
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: pal.textSecondary,
+                                    fontWeight: isOverdue
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                    color: isOverdue
+                                        ? AppColors.danger
+                                        : pal.textSecondary,
                                   ),
                                 ),
                                 if (!done)

@@ -1420,6 +1420,9 @@ class HomeScreen extends StatelessWidget {
   ) {
     final now = (taskProvider.nowOverride ?? DateTime.now()).toLocal();
     final overdueTodos = taskProvider.overdueTodos;
+    final overdueReminders = taskProvider.reminders
+        .where((r) => TimeFormatter.isReminderOverdue(r, now: now))
+        .toList();
     final todayTodos = taskProvider.todayTodos
         .where((t) => !t.isOverdue(now))
         .toList();
@@ -1490,7 +1493,10 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
-          if (showTodos.isEmpty && routines.isEmpty && events.isEmpty)
+          if (showTodos.isEmpty &&
+              overdueReminders.isEmpty &&
+              routines.isEmpty &&
+              events.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Column(
@@ -1514,6 +1520,65 @@ class HomeScreen extends StatelessWidget {
               ),
             )
           else ...[
+            if (overdueReminders.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Overdue reminders (${overdueReminders.length})',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.danger,
+                ),
+              ),
+              const SizedBox(height: 4),
+              ...overdueReminders.take(3).map(
+                    (rem) => InkWell(
+                      onTap: () {
+                        taskProvider.setSegment('reminders');
+                        onNavigateTab?.call(2);
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.notifications_active_outlined,
+                              size: 17,
+                              color: AppColors.danger,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                (rem['title'] ?? 'Reminder').toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: pal.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              TimeFormatter.formatReminderDue(
+                                rem,
+                                now: now,
+                                use24Hour: use24,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.danger,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+            ],
             if (showTodos.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(

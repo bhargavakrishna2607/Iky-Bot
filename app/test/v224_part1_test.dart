@@ -9,6 +9,7 @@ import 'package:iky_bot/services/email_service.dart';
 import 'package:iky_bot/services/gemini_agent_service.dart';
 import 'package:iky_bot/services/local_db_service.dart';
 import 'package:iky_bot/services/secret_store_service.dart';
+import 'package:iky_bot/utils/time_formatter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -164,6 +165,67 @@ void main() {
       expect(capturedToolResponse!['total_active_count'], 2);
 
       await db.close();
+    });
+  });
+
+  group('v2.2.4 Part 1 — Item 2: Overdue Reminder Rules', () {
+    test('date-only reminder becomes overdue only after that day ends; recurring never overdue', () {
+      final dec26End = DateTime(2026, 12, 26, 23, 59, 0);
+      final dec27Start = DateTime(2026, 12, 27, 0, 1, 0);
+
+      final dateOnly = {
+        'title': 'VALORANT',
+        'due_date': '2026-12-26',
+        'is_completed': false,
+      };
+      expect(TimeFormatter.isReminderOverdue(dateOnly, now: dec26End), isFalse);
+      expect(TimeFormatter.isReminderOverdue(dateOnly, now: dec27Start), isTrue);
+      expect(
+        TimeFormatter.formatReminderDue(dateOnly, now: dec27Start),
+        startsWith('Overdue · '),
+      );
+
+      final naturalDateOnly = {
+        'title': 'VALORANT',
+        'due_date': '26 Dec',
+        'is_completed': false,
+      };
+      expect(
+        TimeFormatter.isReminderOverdue(naturalDateOnly, now: dec26End),
+        isFalse,
+      );
+      expect(
+        TimeFormatter.isReminderOverdue(naturalDateOnly, now: dec27Start),
+        isTrue,
+      );
+
+      final recurring = {
+        'title': 'Hydrate',
+        'due_date': 'Daily 09:00',
+        'schedule_type': 'daily',
+        'is_completed': false,
+      };
+      expect(TimeFormatter.isReminderOverdue(recurring, now: dec27Start), isFalse);
+
+      final recurringByText = {
+        'title': 'Stretch',
+        'due_date': 'Every weekday at 8:00 AM',
+        'is_completed': false,
+      };
+      expect(
+        TimeFormatter.isReminderOverdue(recurringByText, now: dec27Start),
+        isFalse,
+      );
+
+      final completedPast = {
+        'title': 'Old done',
+        'due_date': '2026-12-20 10:00',
+        'is_completed': true,
+      };
+      expect(
+        TimeFormatter.isReminderOverdue(completedPast, now: dec27Start),
+        isFalse,
+      );
     });
   });
 }

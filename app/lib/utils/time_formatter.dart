@@ -94,6 +94,127 @@ class TimeFormatter {
     return DateTime(year, month, day, hh, mm, ss);
   }
 
+  /// Parses a reminder's due timestamp where date-only values (e.g. "2026-12-26"
+  /// or "26 Dec") stay valid through 23:59:59.999 of that local day.
+  static DateTime? parseReminderDue(
+    String? raw, {
+    DateTime? now,
+  }) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return null;
+    final low = s.toLowerCase();
+    if (low == 'today' ||
+        low == 'tomorrow' ||
+        low == 'upcoming' ||
+        low == 'all day') {
+      return null;
+    }
+    final ref = (now ?? DateTime.now()).toLocal();
+    // Date-only ISO: YYYY-MM-DD
+    final ymdOnly = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(s);
+    if (ymdOnly != null) {
+      final y = int.tryParse(ymdOnly.group(1)!);
+      final m = int.tryParse(ymdOnly.group(2)!);
+      final d = int.tryParse(ymdOnly.group(3)!);
+      if (y != null && m != null && d != null) {
+        return DateTime(y, m, d, 23, 59, 59, 999);
+      }
+    }
+    // Natural date without clock time: "26 Dec", "26 Dec 2026", "Dec 26", "Dec 26, 2026"
+    if (!RegExp(r'\d{1,2}:\d{2}').hasMatch(s)) {
+      const months = {
+        'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+        'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+      };
+      final dmy = RegExp(
+        r'^(\d{1,2})\s+([A-Za-z]{3,9})(?:,?\s+(\d{4}))?$',
+      ).firstMatch(s);
+      if (dmy != null) {
+        final d = int.tryParse(dmy.group(1)!);
+        final m = months[dmy.group(2)!.substring(0, 3).toLowerCase()];
+        final y = dmy.group(3) != null ? int.tryParse(dmy.group(3)!) : ref.year;
+        if (d != null && m != null && y != null) {
+          return DateTime(y, m, d, 23, 59, 59, 999);
+        }
+      }
+      final mdy = RegExp(
+        r'^([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?$',
+      ).firstMatch(s);
+      if (mdy != null) {
+        final m = months[mdy.group(1)!.substring(0, 3).toLowerCase()];
+        final d = int.tryParse(mdy.group(2)!);
+        final y = mdy.group(3) != null ? int.tryParse(mdy.group(3)!) : ref.year;
+        if (d != null && m != null && y != null) {
+          return DateTime(y, m, d, 23, 59, 59, 999);
+        }
+      }
+    }
+    return parseFlexibleDate(s);
+  }
+
+  /// Returns true when a reminder is incomplete, non-recurring, and strictly
+  /// past its due time (date-only reminders become overdue only after that
+  /// local calendar day ends).
+  static bool isReminderOverdue(
+    Map<String, dynamic> reminder, {
+    DateTime? now,
+  }) {
+    final done =
+        reminder['is_completed'] == true || reminder['is_completed'] == 1;
+    if (done) return false;
+    final recRaw = (reminder['recurrence'] ?? reminder['schedule_type'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (recRaw.isNotEmpty &&
+        recRaw != 'once' &&
+        recRaw != 'none' &&
+        recRaw != 'one_time') {
+      return false;
+    }
+    final dueRaw = (reminder['due_date'] ?? '').toString().trim();
+    if (RegExp(
+      r'\b(daily|every\s+day|every\s+\w+day|every\s+\d+|weekly|weekdays?|monthly|yearly)\b',
+      caseSensitive: false,
+    ).hasMatch(dueRaw)) {
+      return false;
+    }
+    final ref = (now ?? DateTime.now()).toLocal();
+    final due = parseReminderDue(dueRaw, now: ref);
+    if (due == null) return false;
+    return due.isBefore(ref);
+  }
+
+  /// Human-friendly reminder due label, prefixed with `"Overdue · "` when past due.
+  static String formatReminderDue(
+    Map<String, dynamic> reminder, {
+    DateTime? now,
+    bool? use24Hour,
+  }) {
+    final dueRaw = (reminder['due_date'] ?? 'Upcoming').toString().trim();
+    final ref = (now ?? DateTime.now()).toLocal();
+    final hasClockTime = RegExp(r'\d{1,2}:\d{2}').hasMatch(dueRaw);
+    final baseLabel = hasClockTime
+        ? formatFriendlyDateTime(dueRaw, now: ref, use24Hour: use24Hour)
+        : (() {
+            final parsed = parseReminderDue(dueRaw, now: ref);
+            if (parsed == null) return formatEmbeddedTimes(dueRaw, use24Hour: use24Hour);
+            final today = DateTime(ref.year, ref.month, ref.day);
+            final target = DateTime(parsed.year, parsed.month, parsed.day);
+            final diff = today.difference(target).inDays;
+            if (diff == 0) return 'Today';
+            if (diff == 1) return 'Yesterday';
+            if (diff == -1) return 'Tomorrow';
+            return parsed.year == ref.year
+                ? DateFormat('MMM d').format(parsed)
+                : DateFormat('MMM d, yyyy').format(parsed);
+          })();
+    if (isReminderOverdue(reminder, now: ref)) {
+      return 'Overdue · $baseLabel';
+    }
+    return baseLabel;
+  }
+
   /// Formats dates in friendly local style: "Today, 4:26 AM",
   /// "Yesterday, 8:15 PM", or "Dec 24, 9:00 AM".
   static String formatFriendlyDateTime(
