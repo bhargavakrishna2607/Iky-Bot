@@ -975,6 +975,15 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: TextField(
                       controller: _textController,
                       textInputAction: TextInputAction.send,
+                      onChanged: (value) {
+                        if (value.isNotEmpty) {
+                          final vs = context.read<VoiceService>();
+                          // Stops only chat/briefing TTS; native ringing reminders use AlarmAudioService.
+                          if (vs.isSpeaking) {
+                            unawaited(vs.stopSpeaking());
+                          }
+                        }
+                      },
                       onSubmitted: (_) => _sendPrompt(),
                       decoration: InputDecoration(
                         hintText: 'Message Iky...',
