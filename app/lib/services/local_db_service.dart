@@ -13,6 +13,7 @@ import '../models/scheduled_task.dart';
 import '../models/todo_item.dart';
 
 import '../utils/startup_trace.dart';
+import '../utils/time_formatter.dart';
 import 'diagnostic_log_service.dart';
 import 'secret_store_service.dart';
 
@@ -70,8 +71,10 @@ class UpgradeCheckResult {
 class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
   static const String _dbName = 'iky_bot_encrypted.db';
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 10;
   static const String _flagLegacyPurged = 'legacy_defaults_purged_v2';
+  static const String _flagLegacyReminderRepairV10 =
+      'legacy_reminder_repair_v10';
   static const String _flagSchemaVerified = 'schema_verified_v';
   static const String _flagProfileSnapshot = 'profile_snapshot_v1';
 
@@ -152,6 +155,7 @@ class LocalDbService {
   final Set<String> _memTombstones = {};
   final Set<String> _memFiredOccurrences = {};
   bool _memLegacyPurged = false;
+  bool _memLegacyReminderRepairDone = false;
   final List<Map<String, String>> _pendingLegacyAlarmPurge = [];
 
   LocalDbService({this.inMemoryOnly = false, SecretStoreService? secrets})
@@ -360,8 +364,14 @@ class LocalDbService {
             title TEXT NOT NULL,
             due_date TEXT,
             is_completed INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            linked_item_id TEXT,
+            linked_item_type TEXT
           )
+        ''');
+
+        await db.execute('''
+          CREATE INDEX idx_reminders_linked_item ON reminders (linked_item_id)
         ''');
 
         await db.execute('''
@@ -440,6 +450,7 @@ class LocalDbService {
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
         await _runV9ReminderTombstoneMigration(db);
+        await _runV10ReminderLinkMigration(db);
         await db.insert('meta_flags', {
           'key': _flagLegacyPurged,
           'value': '1',
@@ -477,6 +488,9 @@ class LocalDbService {
         if (oldVersion < 9) {
           await _runV9ReminderTombstoneMigration(db);
         }
+        if (oldVersion < 10) {
+          await _runV10ReminderLinkMigration(db);
+        }
         await db.insert(
           'meta_flags',
           {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
@@ -513,6 +527,7 @@ class LocalDbService {
         await _runV7TodosMigration(db);
         await _runV8ExchangeAndIndexMigration(db);
         await _runV9ReminderTombstoneMigration(db);
+        await _runV10ReminderLinkMigration(db);
         await db.insert(
           'meta_flags',
           {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
@@ -1457,6 +1472,12 @@ class LocalDbService {
         caller: caller,
         reason: reason ?? 'Moved to Completed',
       );
+      await syncLinkedRemindersForItem(
+        taskId,
+        linkedItemType: 'task',
+        deleteRows: false,
+        caller: caller,
+      );
       return;
     }
     final db = await _database();
@@ -1477,6 +1498,12 @@ class LocalDbService {
       action: 'complete',
       caller: caller,
       reason: reason ?? 'Moved to Completed',
+    );
+    await syncLinkedRemindersForItem(
+      taskId,
+      linkedItemType: 'task',
+      deleteRows: false,
+      caller: caller,
     );
   }
 
@@ -1499,6 +1526,12 @@ class LocalDbService {
           caller: caller,
           reason: reason,
         );
+        await syncLinkedRemindersForItem(
+          taskId,
+          linkedItemType: 'task',
+          deleteRows: true,
+          caller: caller,
+        );
       }
       return removed;
     }
@@ -1511,6 +1544,12 @@ class LocalDbService {
         action: 'delete',
         caller: caller,
         reason: reason,
+      );
+      await syncLinkedRemindersForItem(
+        taskId,
+        linkedItemType: 'task',
+        deleteRows: true,
+        caller: caller,
       );
     }
     await recordTombstone(taskId, kind: 'task');
@@ -1585,6 +1624,8 @@ class LocalDbService {
               'due_date': r['due_date'] ?? 'Upcoming',
               'is_completed': (r['is_completed'] as int? ?? 0) == 1,
               'created_at': r['created_at'],
+              'linked_item_id': r['linked_item_id'],
+              'linked_item_type': r['linked_item_type'],
             })
         .toList();
   }
@@ -1592,11 +1633,19 @@ class LocalDbService {
   Future<Map<String, dynamic>> createReminder({
     required String title,
     String? dueDate,
+    String? linkedItemId,
+    String? linkedItemType,
   }) async {
     await initializeAndSeed();
     final id = 'rem_${_uuid.v4().substring(0, 8)}';
     final nowIso = DateTime.now().toIso8601String();
     final due = dueDate?.trim().isNotEmpty == true ? dueDate!.trim() : 'Today';
+    final cleanLinkId =
+        linkedItemId?.trim().isNotEmpty == true ? linkedItemId!.trim() : null;
+    final cleanLinkType =
+        (cleanLinkId != null && linkedItemType?.trim().isNotEmpty == true)
+            ? linkedItemType!.trim()
+            : null;
 
     if (inMemoryOnly) {
       final item = {
@@ -1605,6 +1654,8 @@ class LocalDbService {
         'due_date': due,
         'is_completed': false,
         'created_at': nowIso,
+        'linked_item_id': cleanLinkId,
+        'linked_item_type': cleanLinkType,
       };
       _memReminders.insert(0, item);
       return {'status': 'created', 'reminder': item};
@@ -1617,6 +1668,8 @@ class LocalDbService {
       'due_date': due,
       'is_completed': 0,
       'created_at': nowIso,
+      'linked_item_id': cleanLinkId,
+      'linked_item_type': cleanLinkType,
     });
     return {
       'status': 'created',
@@ -1626,8 +1679,219 @@ class LocalDbService {
         'due_date': due,
         'is_completed': false,
         'created_at': nowIso,
+        'linked_item_id': cleanLinkId,
+        'linked_item_type': cleanLinkType,
       },
     };
+  }
+
+  /// Normalizes a task/to-do/reminder title strictly for the one-time legacy
+  /// repair guard — ongoing linking uses exact `linked_item_id` only.
+  static String normalizeItemTitle(String raw) =>
+      raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+
+  /// Returns only reminders explicitly linked to [linkedItemId] (never matches by title).
+  Future<List<Map<String, dynamic>>> listLinkedReminders(
+    String linkedItemId, {
+    String? linkedItemType,
+    bool includeCompleted = false,
+  }) async {
+    final cleanId = linkedItemId.trim();
+    if (cleanId.isEmpty) return const [];
+    final all = await listReminders(includeCompleted: includeCompleted);
+    return all.where((r) {
+      if ((r['linked_item_id'] ?? '').toString() != cleanId) return false;
+      if (linkedItemType != null && linkedItemType.isNotEmpty) {
+        final rt = (r['linked_item_type'] ?? '').toString();
+        if (rt.isNotEmpty && rt != linkedItemType) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  /// Syncs standalone `reminders` rows explicitly linked to [linkedItemId]
+  /// (never matches by title, so separate items sharing a name stay untouched).
+  /// When [deleteRows] is false, marks only active linked reminders completed.
+  /// When [deleteRows] is true, removes both active and completed linked reminders.
+  Future<List<Map<String, String>>> syncLinkedRemindersForItem(
+    String linkedItemId, {
+    String? linkedItemType,
+    required bool deleteRows,
+    String caller = 'sync',
+  }) async {
+    final candidates = await listLinkedReminders(
+      linkedItemId,
+      linkedItemType: linkedItemType,
+      includeCompleted: deleteRows,
+    );
+    final affected = <Map<String, String>>[];
+    for (final r in candidates) {
+      final rId = (r['id'] ?? '').toString();
+      final rTitle = (r['title'] ?? '').toString();
+      if (rId.isEmpty) continue;
+      if (deleteRows) {
+        await deleteReminder(rId, caller: caller);
+      } else {
+        await updateReminder(
+          rId,
+          isCompleted: true,
+          caller: caller,
+        );
+      }
+      affected.add({'id': rId, 'title': rTitle});
+    }
+    return affected;
+  }
+
+  static DateTime? _parseRepairDueDate(String? raw) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return null;
+    final low = s.toLowerCase();
+    if (low == 'today' || low == 'upcoming' || low == 'tomorrow') return null;
+    // Date-only YYYY-MM-DD is valid through the end of that local day.
+    if (RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(s)) {
+      final d = DateTime.tryParse(s);
+      if (d == null) return null;
+      return DateTime(d.year, d.month, d.day, 23, 59, 59);
+    }
+    return TimeFormatter.parseFlexibleDate(s);
+  }
+
+  /// Runs ONCE (persisted via `meta_flags['legacy_reminder_repair_v10']`) to mark
+  /// clearly stuck, pre-v10 unlinked past reminders completed without ever touching:
+  /// - reminders that already have a `linked_item_id`,
+  /// - future or undated reminders (e.g. `'Today'`, `'Upcoming'`, or dates > now),
+  /// - reminders created or due AFTER the matching item was completed/deleted,
+  /// - titles that have any currently active (incomplete) to-do or routine, or
+  /// - ambiguous duplicate past unlinked reminders sharing the same title.
+  /// Never deletes rows.
+  Future<List<Map<String, String>>> runOneTimeLegacyReminderRepair({
+    DateTime? now,
+  }) async {
+    await initializeAndSeed();
+    if (inMemoryOnly) {
+      if (_memLegacyReminderRepairDone) return const [];
+    } else {
+      final db = await _database();
+      try {
+        final rows = await db.query(
+          'meta_flags',
+          where: 'key = ?',
+          whereArgs: [_flagLegacyReminderRepairV10],
+          limit: 1,
+        );
+        if (rows.isNotEmpty && rows.first['value'] == '1') {
+          return const [];
+        }
+      } catch (_) {}
+    }
+
+    final refNow = (now ?? DateTime.now()).toLocal();
+    final activeUnlinked = (await listReminders(includeCompleted: false))
+        .where((r) => (r['linked_item_id'] ?? '').toString().trim().isEmpty)
+        .toList();
+
+    final repaired = <Map<String, String>>[];
+    if (activeUnlinked.isNotEmpty) {
+      final activeTodoNorms = <String>{};
+      final activeTaskNorms = <String>{};
+      final latestClosedAtByNorm = <String, DateTime>{};
+
+      void recordClosed(String rawTitle, DateTime? closedAt) {
+        final n = normalizeItemTitle(rawTitle);
+        if (n.length < 2 || closedAt == null) return;
+        final prev = latestClosedAtByNorm[n];
+        if (prev == null || closedAt.isAfter(prev)) {
+          latestClosedAtByNorm[n] = closedAt.toLocal();
+        }
+      }
+
+      for (final t in await listTodos()) {
+        final n = normalizeItemTitle(t.title);
+        if (n.length < 2) continue;
+        if (t.done) {
+          recordClosed(t.title, t.completedAt);
+        } else {
+          activeTodoNorms.add(n);
+        }
+      }
+      for (final t in await listTasks()) {
+        final n = normalizeItemTitle(t.title);
+        if (n.length < 2) continue;
+        if (t.isCompleted) {
+          recordClosed(t.title, t.completedAt);
+        } else {
+          activeTaskNorms.add(n);
+        }
+      }
+
+      try {
+        final logs = await listTaskAuditLogs(limit: 400);
+        for (final log in logs) {
+          final act = (log['action'] ?? '').toString();
+          if (act == 'delete_todo' ||
+              act == 'delete' ||
+              act == 'complete_todo' ||
+              act == 'complete') {
+            final ts = TimeFormatter.parseFlexibleDate(
+              (log['timestamp'] ?? '').toString(),
+            );
+            recordClosed((log['title'] ?? '').toString(), ts);
+          }
+        }
+      } catch (_) {}
+
+      final eligibleByNorm = <String, List<Map<String, dynamic>>>{};
+      for (final r in activeUnlinked) {
+        final rId = (r['id'] ?? '').toString();
+        final rTitle = (r['title'] ?? '').toString();
+        final rNorm = normalizeItemTitle(rTitle);
+        if (rId.isEmpty || rNorm.length < 2) continue;
+        if (activeTodoNorms.contains(rNorm) || activeTaskNorms.contains(rNorm)) {
+          continue;
+        }
+        final closedAt = latestClosedAtByNorm[rNorm];
+        if (closedAt == null) continue;
+
+        final rDue = _parseRepairDueDate(r['due_date']?.toString());
+        if (rDue == null || rDue.isAfter(refNow) || rDue.isAfter(closedAt)) {
+          continue;
+        }
+        final rCreated = TimeFormatter.parseFlexibleDate(
+          (r['created_at'] ?? '').toString(),
+        );
+        if (rCreated != null && rCreated.isAfter(closedAt)) {
+          continue;
+        }
+        eligibleByNorm.putIfAbsent(rNorm, () => []).add(r);
+      }
+
+      // Only repair unambiguous single orphans per normalized title.
+      for (final entry in eligibleByNorm.entries) {
+        if (entry.value.length != 1) continue;
+        final r = entry.value.first;
+        final rId = (r['id'] ?? '').toString();
+        final rTitle = (r['title'] ?? '').toString();
+        await updateReminder(
+          rId,
+          isCompleted: true,
+          caller: 'runOneTimeLegacyReminderRepair',
+        );
+        repaired.add({'id': rId, 'title': rTitle});
+      }
+    }
+
+    if (inMemoryOnly) {
+      _memLegacyReminderRepairDone = true;
+    } else {
+      final db = await _database();
+      await db.insert(
+        'meta_flags',
+        {'key': _flagLegacyReminderRepairV10, 'value': '1'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    return repaired;
   }
 
   Future<bool> deleteReminder(String reminderId, {String caller = 'user'}) async {
@@ -2992,6 +3256,14 @@ class LocalDbService {
             : 'update_todo',
         caller: caller,
       );
+      if (done == true) {
+        await syncLinkedRemindersForItem(
+          id,
+          linkedItemType: 'todo',
+          deleteRows: false,
+          caller: '$caller.linked_reminder',
+        );
+      }
       return await getTodo(id);
     }
 
@@ -3005,6 +3277,14 @@ class LocalDbService {
           : 'update_todo',
       caller: caller,
     );
+    if (done == true) {
+      await syncLinkedRemindersForItem(
+        id,
+        linkedItemType: 'todo',
+        deleteRows: false,
+        caller: '$caller.linked_reminder',
+      );
+    }
     return await getTodo(id);
   }
 
@@ -3027,6 +3307,12 @@ class LocalDbService {
       await db.delete('todos', where: 'id = ?', whereArgs: [id]);
     }
     await recordTombstone(id, kind: 'todo');
+    await syncLinkedRemindersForItem(
+      id,
+      linkedItemType: 'todo',
+      deleteRows: true,
+      caller: '$caller.linked_reminder',
+    );
     await _recordTaskAudit(
       taskId: id,
       title: existing.title,
@@ -3052,6 +3338,21 @@ class LocalDbService {
         fire_at_ms INTEGER NOT NULL,
         fired_at TEXT NOT NULL
       )
+    ''');
+  }
+
+  Future<void> _runV10ReminderLinkMigration(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(reminders)');
+    final names = cols.map((c) => (c['name'] ?? '').toString()).toSet();
+    if (!names.contains('linked_item_id')) {
+      await db.execute('ALTER TABLE reminders ADD COLUMN linked_item_id TEXT');
+    }
+    if (!names.contains('linked_item_type')) {
+      await db.execute('ALTER TABLE reminders ADD COLUMN linked_item_type TEXT');
+    }
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_reminders_linked_item
+      ON reminders (linked_item_id)
     ''');
   }
 

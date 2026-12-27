@@ -1,36 +1,36 @@
 {
-  "version": "2.2.2",
-  "title": "Refined compact logo, calm 1.5s launch, and much sharper email & briefing results",
+  "version": "2.2.3",
+  "title": "Synced task reminders, full-mailbox search, fluid Iky Live orb, and seamless launch",
   "highlights": [
     {
-      "id": "compact_logo",
-      "icon": "sparkles",
-      "title": "Smaller, sharper Orb-i mark",
-      "description": "Slimmed and balanced the logo across Android launcher/splash icons, onboarding (58 dp), About (40 dp), chat header (28 dp), and Home orb (34 dp) with zero fuzzy halos.",
+      "id": "task_reminder_sync",
+      "icon": "check",
+      "title": "Tasks & reminders stay in sync",
+      "description": "Linked reminders are now tracked by exact item ID so separate items sharing a name stay independent, with a safe one-time cleanup for old stuck past reminders and Overdue separated from Today.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "editorial_intro",
-      "icon": "bolt",
-      "title": "Redesigned 1.5-second opening",
-      "description": "A clean matte-obsidian horizontal lockup reveal ([Orb-i] Iky) with zero bounce, zero rings, and zero particles — plus tap-to-skip and 500 ms reduced motion.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "email_accuracy",
+      "id": "full_mailbox_search",
       "icon": "chat",
-      "title": "Real email summaries without spam",
-      "description": "Fetches clean message snippets on both IMAP and Gmail REST (stripping CSS/HTML/quotes), filters newsletters and promos via List-Unsubscribe/Auto-Submitted/Precedence/labels, and ranks important senders first.",
+      "title": "Whole-mailbox email search",
+      "description": "Sender and keyword questions now search read mail, promotions, and spam across the entire mailbox, returning matches newest first with friendly timestamps and all important unread emails in Daily Briefing.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "briefing_precision",
-      "icon": "notifications",
-      "title": "Sharper Daily Briefing",
-      "description": "Sorts today's calendar events chronologically, skips finished meetings, excludes promos from headlines, and counts important unread messages separately.",
+      "id": "fluid_live_orb",
+      "icon": "mic",
+      "title": "Fluid Iky Live orb & cleaner transitions",
+      "description": "Replaced the Live orb with a large, layered fluid sphere that morphs smoothly between idle, listening, thinking, and speaking at 60 fps, fixed the flying mic icon, and made screen transitions opaque.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "seamless_intro",
+      "icon": "sparkles",
+      "title": "Seamless 1.8s splash handoff",
+      "description": "Starts from the exact 72 dp splash mark size and position with zero jump, smoothly scales to 58 dp beside the 56 sp Iky wordmark with a 10 dp gap, and crossfades directly into Home.",
       "tryItLabel": null,
       "tryItAction": null
     }

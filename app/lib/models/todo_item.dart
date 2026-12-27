@@ -56,6 +56,15 @@ class TodoItem {
     return d.year == day.year && d.month == day.month && d.day == day.day;
   }
 
+  bool isOverdue([DateTime? now]) {
+    if (done) return false;
+    final d = dueDateParsed;
+    if (d == null) return false;
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    return d.isBefore(today);
+  }
+
   bool isDueTodayOrOverdue([DateTime? now]) {
     final d = dueDateParsed;
     if (d == null) return false;

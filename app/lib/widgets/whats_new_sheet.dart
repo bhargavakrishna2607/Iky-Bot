@@ -79,8 +79,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.2').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.2").toString(),
+      version: (decoded['version'] ?? '2.2.3').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.3").toString(),
       highlights: list,
     );
   }
@@ -91,22 +91,22 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.2',
-        title: "What's new in 2.2.2",
+        version: '2.2.3',
+        title: "What's new in 2.2.3",
         highlights: [
           WhatsNewHighlight(
-            id: 'refined_brand_intro',
-            iconKey: 'sparkles',
-            title: 'Smaller, sharper logo & 1.5s intro',
+            id: 'task_reminder_sync',
+            iconKey: 'check',
+            title: 'Tasks & reminders stay in sync',
             description:
-                'Slimmed the Orb-i mark across splash, onboarding, chat, and About, and replaced the old intro with a calm 1.5-second horizontal lockup reveal.',
+                'Completing or deleting a task updates its linked reminder and cancels its notification everywhere, with automatic cleanup of stuck items.',
           ),
           WhatsNewHighlight(
-            id: 'accurate_email_briefing',
-            iconKey: 'notifications',
-            title: 'Much smarter email & briefing accuracy',
+            id: 'full_mailbox_search',
+            iconKey: 'chat',
+            title: 'Whole-mailbox email search',
             description:
-                'Reads message snippets cleanly on IMAP/Gmail, filters newsletters and promos using RFC headers and Gmail labels, and sorts calendar events chronologically.',
+                'Searches read mail, promotions, and spam newest first with friendly timestamps and lists all important unread emails in Daily Briefing.',
           ),
         ],
       );

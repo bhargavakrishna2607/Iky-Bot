@@ -36,7 +36,7 @@ class HomeScreen extends StatelessWidget {
     final briefingService = context.read<BriefingService>();
     final settings = context.read<SettingsProvider>();
     final voiceService = context.read<VoiceService>();
-    final briefingFuture = briefingService.buildTodayBriefing(
+    var briefingFuture = briefingService.buildTodayBriefing(
       userName: settings.userName,
       spokenName: settings.spokenName,
     );
@@ -49,62 +49,82 @@ class HomeScreen extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (sheetCtx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.74,
-        minChildSize: 0.45,
-        maxChildSize: 0.92,
-        builder: (_, scrollCtrl) => FutureBuilder<MorningBriefing>(
-          future: briefingFuture,
-          builder: (ctx, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: pal.border,
-                        borderRadius: BorderRadius.circular(99),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.74,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) => FutureBuilder<MorningBriefing>(
+            future: briefingFuture,
+            builder: (ctx, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: pal.border,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 28),
-                    const CircularProgressIndicator(strokeWidth: 2.2),
-                    const SizedBox(height: 14),
-                    Text(
-                      'Preparing your briefing...',
-                      style: TextStyle(color: pal.textSecondary),
-                    ),
-                  ],
-                ),
-              );
-            }
-            if (snap.hasError || !snap.hasData) {
-              return Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Could not load your briefing right now.',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: pal.textPrimary,
+                      const SizedBox(height: 28),
+                      const CircularProgressIndicator(strokeWidth: 2.2),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Preparing your briefing...',
+                        style: TextStyle(color: pal.textSecondary),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Close'),
-                    ),
-                  ],
-                ),
-              );
-            }
+                    ],
+                  ),
+                );
+              }
+              if (snap.hasError || !snap.hasData) {
+                return Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Could not load your briefing right now.',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () {
+                              setSheetState(() {
+                                briefingFuture =
+                                    briefingService.buildTodayBriefing(
+                                  userName: settings.userName,
+                                  spokenName: settings.spokenName,
+                                );
+                              });
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Retry'),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () => Navigator.pop(sheetCtx),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }
             final b = snap.data!;
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -166,17 +186,20 @@ class HomeScreen extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       _BriefingStatPill(
-                        label: '${b.scheduleItemsCount} events',
+                        label:
+                            '${b.scheduleItemsCount} ${b.scheduleItemsCount == 1 ? 'event' : 'events'}',
                         tint: pal.tealTint,
                         textColor: pal.textPrimary,
                       ),
                       _BriefingStatPill(
-                        label: '${b.unreadEmailsCount} important emails',
+                        label:
+                            '${b.unreadEmailsCount} ${b.unreadEmailsCount == 1 ? 'important email' : 'important emails'}',
                         tint: pal.yellowTint,
                         textColor: pal.textPrimary,
                       ),
                       _BriefingStatPill(
-                        label: '${b.remindersCount} open items',
+                        label:
+                            '${b.remindersCount} ${b.remindersCount == 1 ? 'open item' : 'open items'}',
                         tint: pal.purpleTint,
                         textColor: pal.textPrimary,
                       ),
@@ -339,6 +362,7 @@ class HomeScreen extends StatelessWidget {
               ),
             );
           },
+        ),
         ),
       ),
     );
@@ -1127,8 +1151,9 @@ class HomeScreen extends StatelessWidget {
                               final exchangeSubtitle = lastReply.isNotEmpty
                                   ? _stripMarkdown(lastReply)
                                   : '${conv.messageCount} messages';
-                              final timeText = TimeFormatter.formatDateTimeTime(
-                                conv.updatedAt as DateTime,
+                              final timeText =
+                                  TimeFormatter.formatFriendlyDateTime(
+                                (conv.updatedAt as DateTime).toIso8601String(),
                                 use24Hour: use24Hour,
                               );
 
@@ -1393,18 +1418,27 @@ class HomeScreen extends StatelessWidget {
     TaskProvider taskProvider,
     SettingsProvider settings,
   ) {
-    final todayTodos = taskProvider.todayTodos;
+    final now = (taskProvider.nowOverride ?? DateTime.now()).toLocal();
+    final overdueTodos = taskProvider.overdueTodos;
+    final todayTodos = taskProvider.todayTodos
+        .where((t) => !t.isOverdue(now))
+        .toList();
     final upcomingTodos = taskProvider.upcomingTodos;
     final routines = taskProvider.todayTasks;
     final events = taskProvider.todayCalendarEvents;
     final use24 = settings.use24HourFormat;
-    final showTodos =
-        todayTodos.isNotEmpty ? todayTodos : upcomingTodos.take(3).toList();
-    final todoHeading = todayTodos.isNotEmpty
-        ? 'Today (${todayTodos.length})'
-        : (upcomingTodos.isNotEmpty
-            ? 'Upcoming (${upcomingTodos.length})'
-            : 'To-dos');
+    final showTodos = overdueTodos.isNotEmpty || todayTodos.isNotEmpty
+        ? [...overdueTodos, ...todayTodos]
+        : upcomingTodos.take(3).toList();
+    final todoHeading = overdueTodos.isNotEmpty && todayTodos.isEmpty
+        ? 'Overdue (${overdueTodos.length})'
+        : (overdueTodos.isNotEmpty
+            ? 'Overdue (${overdueTodos.length}) & Today (${todayTodos.length})'
+            : (todayTodos.isNotEmpty
+                ? 'Today (${todayTodos.length})'
+                : (upcomingTodos.isNotEmpty
+                    ? 'Upcoming (${upcomingTodos.length})'
+                    : 'To-dos')));
 
     return Container(
       width: double.infinity,
@@ -1493,12 +1527,14 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 6),
               ...showTodos.take(4).map((todo) {
                 final d = todo.dueDateParsed;
-                final now = DateTime.now();
                 final todayNorm = DateTime(now.year, now.month, now.day);
                 final tomNorm = todayNorm.add(const Duration(days: 1));
+                final isOverdue = todo.isOverdue(now);
                 String? meta;
                 if (d != null) {
-                  if (d == todayNorm) {
+                  if (isOverdue) {
+                    meta = 'Overdue (${DateFormat('MMM d').format(d)})';
+                  } else if (d == todayNorm) {
                     meta = 'Today';
                   } else if (d == tomNorm) {
                     meta = 'Tomorrow';
@@ -1507,7 +1543,7 @@ class HomeScreen extends StatelessWidget {
                   }
                   if (todo.dueTime != null && todo.dueTime!.isNotEmpty) {
                     meta =
-                        '$meta • ${TimeFormatter.formatHhMm(todo.dueTime!, use24Hour: use24)}';
+                        '$meta, ${TimeFormatter.formatHhMm(todo.dueTime!, use24Hour: use24)}';
                   }
                 }
                 return InkWell(
@@ -1524,7 +1560,9 @@ class HomeScreen extends StatelessWidget {
                           size: 19,
                           color: todo.done
                               ? AppColors.statusActive
-                              : pal.textSecondary,
+                              : (isOverdue
+                                  ? AppColors.danger
+                                  : pal.textSecondary),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1544,7 +1582,12 @@ class HomeScreen extends StatelessWidget {
                             meta,
                             style: TextStyle(
                               fontSize: 12,
-                              color: pal.textSecondary,
+                              fontWeight: isOverdue
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: isOverdue
+                                  ? AppColors.danger
+                                  : pal.textSecondary,
                             ),
                           ),
                       ],

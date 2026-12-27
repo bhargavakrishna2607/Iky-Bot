@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:enough_mail/enough_mail.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/time_formatter.dart';
 import 'diagnostic_log_service.dart';
 import 'google_auth_service.dart';
 import 'secret_store_service.dart';
@@ -533,51 +534,223 @@ class EmailService {
     return fresh;
   }
 
+  /// Searches the FULL mailbox (read, unread, promotions, updates, archived, and spam)
+  /// across sender, display name, domain, and subject. Never short-circuits on the
+  /// unread header cache, deduplicates matches, and returns results newest-first.
   Future<List<Map<String, dynamic>>> searchEmails(
     String query, {
-    int maxResults = 5,
-    bool includeBody = false,
+    int maxResults = 25,
+    bool includeBody = true,
   }) async {
     if (!isConfigured) return [];
+    final raw = query.replaceAll('"', '').trim();
+    final safeMax = maxResults.clamp(1, 50);
+
+    // Build flexible query terms (e.g. "Epic Games" -> matches "Epic Games" and "epicgames").
+    final compactAlias = raw.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final words = raw
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 2)
+        .toList();
+
+    List<Map<String, dynamic>> rawMatches;
     if (_secrets.hasGoogleAuth) {
-      return _restListMessages(query: query.trim(), maxResults: maxResults);
-    }
-    final sanitized = query.replaceAll('"', '').trim();
-    if (sanitized.isEmpty) {
-      return _searchImap(
-        'ALL',
-        maxResults: maxResults,
+      final restQuery = raw.isEmpty
+          ? ''
+          : (words.length >= 2 && compactAlias != raw.toLowerCase()
+              ? '($raw OR $compactAlias)'
+              : raw);
+      rawMatches = await _restListMessages(
+        query: restQuery,
+        maxResults: safeMax,
+        includeSpamTrash: true,
+      );
+    } else if (_imapSearchOverride != null) {
+      rawMatches = await _imapSearchOverride!(
+        raw.isEmpty ? 'ALL' : 'TEXT "$raw"',
+        safeMax,
+        includeBody,
+      );
+    } else {
+      rawMatches = await _searchImapAllFolders(
+        raw,
+        words: words,
+        compactAlias: compactAlias,
+        maxResults: safeMax,
         includeBody: includeBody,
       );
     }
-    // Check header cache first for fast sender/subject searches before hitting IMAP body/text.
-    if (!includeBody && _unreadHeaderCache != null && _unreadHeaderCacheAt != null) {
-      if (DateTime.now().difference(_unreadHeaderCacheAt!) <= _unreadCacheTtl) {
-        final qLow = sanitized.toLowerCase();
-        final cachedHits = _unreadHeaderCache!.where((m) {
-          final sender = (m['sender'] ?? '').toString().toLowerCase();
-          final subj = (m['subject'] ?? '').toString().toLowerCase();
-          return sender.contains(qLow) || subj.contains(qLow);
-        }).take(maxResults).toList();
-        if (cachedHits.isNotEmpty) {
-          lastReadUsedCache = true;
-          return cachedHits;
+
+    // Deduplicate by message id (or sender+subject+date fallback) and filter strictly
+    // when override/search returned extra items, then sort newest first.
+    final seen = <String>{};
+    final filtered = <Map<String, dynamic>>[];
+    for (final m in rawMatches) {
+      final id = (m['id'] ?? '').toString().trim();
+      final sender = (m['sender'] ?? '').toString();
+      final subject = (m['subject'] ?? '').toString();
+      final date = (m['date'] ?? '').toString();
+      final dedupeKey = id.isNotEmpty
+          ? id
+          : '${sender.toLowerCase()}|${subject.toLowerCase()}|$date';
+      if (!seen.add(dedupeKey)) continue;
+
+      if (raw.isNotEmpty && _imapSearchOverride != null) {
+        final hay =
+            '$sender $subject ${(m['snippet'] ?? '')}'.toLowerCase();
+        final hayCompact = hay.replaceAll(RegExp(r'[^a-z0-9]'), '');
+        final matchDirect = hay.contains(raw.toLowerCase()) ||
+            (compactAlias.length >= 3 && hayCompact.contains(compactAlias)) ||
+            (words.isNotEmpty && words.every((w) => hay.contains(w)));
+        if (!matchDirect) continue;
+      }
+
+      filtered.add({
+        ...m,
+        'friendly_date': TimeFormatter.formatFriendlyDateTime(date),
+      });
+    }
+
+    filtered.sort((a, b) {
+      final da = TimeFormatter.parseFlexibleDate((a['date'] ?? '').toString());
+      final db = TimeFormatter.parseFlexibleDate((b['date'] ?? '').toString());
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da); // newest first
+    });
+    return filtered.take(safeMax).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _searchImapAllFolders(
+    String rawQuery, {
+    required List<String> words,
+    required String compactAlias,
+    required int maxResults,
+    required bool includeBody,
+  }) async {
+    return _runImapQueued(() async {
+      ImapClient client = await _ensureImapConnected();
+      final candidateBoxes = <Mailbox>[];
+      try {
+        final boxes = await client
+            .listMailboxes()
+            .timeout(const Duration(seconds: 8));
+        final seenPaths = <String>{};
+        void addIfMatch(bool Function(Mailbox b) pred) {
+          for (final b in boxes) {
+            if (seenPaths.contains(b.path)) continue;
+            if (pred(b)) {
+              seenPaths.add(b.path);
+              candidateBoxes.add(b);
+            }
+          }
+        }
+        // Prefer Gmail [Gmail]/All Mail + Spam (covers read, promos, updates, archived, spam).
+        addIfMatch((b) =>
+            b.isArchive ||
+            b.path.toLowerCase().contains('all mail') ||
+            b.path.toLowerCase() == 'archive');
+        addIfMatch((b) => b.isInbox || b.path.toLowerCase() == 'inbox');
+        addIfMatch((b) =>
+            b.isJunk ||
+            b.path.toLowerCase().contains('spam') ||
+            b.path.toLowerCase().contains('junk'));
+        // If no All Mail folder exists, also check Promotions/Updates/Social folders.
+        if (!candidateBoxes.any((b) =>
+            b.isArchive || b.path.toLowerCase().contains('all mail'))) {
+          addIfMatch((b) {
+            final p = b.path.toLowerCase();
+            return p.contains('promotion') ||
+                p.contains('update') ||
+                p.contains('social') ||
+                p.contains('newsletter');
+          });
+        }
+      } catch (_) {}
+
+      final criteria = _buildImapSearchCriteria(
+        rawQuery,
+        words: words,
+        compactAlias: compactAlias,
+      );
+
+      final collected = <Map<String, dynamic>>[];
+      final seenIds = <String>{};
+      final boxesToSearch = candidateBoxes.isNotEmpty
+          ? candidateBoxes.take(5).toList()
+          : <Mailbox>[];
+
+      if (boxesToSearch.isEmpty) {
+        final rows = await _executeImapFetch(
+          client,
+          criteria: criteria,
+          maxResults: maxResults,
+          includeBody: includeBody,
+        );
+        return rows;
+      }
+
+      for (final box in boxesToSearch) {
+        try {
+          await client.selectMailbox(box).timeout(const Duration(seconds: 8));
+          final rows = await _executeImapFetch(
+            client,
+            criteria: criteria,
+            maxResults: maxResults,
+            includeBody: includeBody,
+          );
+          for (final r in rows) {
+            final id = (r['id'] ?? '').toString();
+            if (id.isEmpty || seenIds.add(id)) {
+              collected.add({...r, 'folder': box.name});
+            }
+          }
+        } catch (_) {
+          // Continue searching remaining folders (never drop everything for one box).
         }
       }
+      // Restore INBOX selection for pooled reuse.
+      try {
+        await client.selectInbox().timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      return collected;
+    });
+  }
+
+  static String _buildImapSearchCriteria(
+    String raw, {
+    required List<String> words,
+    required String compactAlias,
+  }) {
+    final clean = raw.replaceAll('"', '').trim();
+    if (clean.isEmpty) return 'ALL';
+    final clauses = <String>[
+      'FROM "$clean"',
+      'SUBJECT "$clean"',
+      'TEXT "$clean"',
+    ];
+    if (words.length >= 2 && compactAlias.length >= 3) {
+      clauses.add('FROM "$compactAlias"');
+      clauses.add('SUBJECT "$compactAlias"');
     }
-    return _searchImap(
-      'TEXT "$sanitized"',
-      maxResults: maxResults,
-      includeBody: includeBody,
-    );
+    var expr = clauses.first;
+    for (int i = 1; i < clauses.length; i++) {
+      expr = 'OR ($expr) (${clauses[i]})';
+    }
+    return expr;
   }
 
   Future<List<Map<String, dynamic>>> _restListMessages({
     required String query,
     required int maxResults,
+    bool includeSpamTrash = false,
   }) async {
     final qParam = query.isEmpty ? '' : '&q=${Uri.encodeQueryComponent(query)}';
-    final listResp = await _gmailGet('/messages?maxResults=$maxResults$qParam');
+    final spamParam = includeSpamTrash ? '&includeSpamTrash=true' : '';
+    final listResp =
+        await _gmailGet('/messages?maxResults=$maxResults$qParam$spamParam');
     if (listResp.statusCode != 200) {
       DiagnosticLogService.instance.log(
         'Email',

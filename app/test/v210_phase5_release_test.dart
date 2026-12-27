@@ -16,21 +16,21 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.2.2 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.2.3 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.2.2');
+      expect(manifest.version, '2.2.3');
       expect(
         manifest.title,
-        'Refined compact logo, calm 1.5s launch, and much sharper email & briefing results',
+        'Synced task reminders, full-mailbox search, fluid Iky Live orb, and seamless launch',
       );
       expect(manifest.highlights.length, 4);
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'compact_logo',
-          'editorial_intro',
-          'email_accuracy',
-          'briefing_precision',
+          'task_reminder_sync',
+          'full_mailbox_search',
+          'fluid_live_orb',
+          'seamless_intro',
         ]),
       );
     });

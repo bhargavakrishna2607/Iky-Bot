@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.3] - 2026-12-27
+
+### Added
+- **Overdue & Day-Change Handling**: Added `TodoItem.isOverdue`, `TaskProvider.overdueTodos`, and automatic midnight/resume refresh (`refreshOnResumeOrDayChange`) so unfinished past-due items appear under **Overdue** while **Today** strictly uses the local calendar date.
+- **Friendly Timestamps**: Added `TimeFormatter.parseFlexibleDate` and `formatFriendlyDateTime` (`"Today, 4:26 AM"`, `"Yesterday, 8:15 PM"`, `"Dec 24, 9:00 AM"`).
+
+### Changed
+- **Seamless 1.80s Opening Animation**: Tightly cropped all 5 density splash PNGs to `72 dp` with 0 px transparent margin, aligned the Android 12+ `android12_animated_icon.xml` vector to `72.0×24.4 dp`, and updated `IkyIntroOverlay` to hold centered with a soft dot bounce (`0–300 ms`), ease out to `58 dp` beside `56 sp` `"Iky"` (`10 dp` gap, `300–900 ms`), hold (`900–1400 ms`), and crossfade over a `Stack` directly into Home (`1400–1800 ms`).
+- **Whole-Mailbox Email Search & Complete Briefing**: Removed the `_unreadHeaderCache` early-return in `EmailService.searchEmails`, added `includeSpamTrash=true` and multi-word/domain alias expansion on Gmail REST, added `[Gmail]/All Mail` / `Spam` / promo folder search with OR criteria on IMAP, deduplicated and sorted results newest first (up to 50 matches with `has_more` for `"show more"`), removed `.take(2)` on important unread emails in `BriefingService`, and added retryable error states on the written briefing sheet.
+- **Fluid 60fps Iky Live Orb & Transition Polish**: Replaced `_LiveOrbPainter`'s flat circle and bars with a layered 3-lobe fluid morphing orb (`idle`, `listening` with live mic dB, `processing` swirl, `speaking` cadence pulse), removed the `Hero` wrapper causing the flying mic icon on open/close, made `IkyRoute.push` opaque (`260 ms`/`220 ms`) to eliminate overlapping screens, fixed `"1 open item"` singular/plural copy, and showed cached local tasks before background sync.
+
+### Fixed
+- **ID-Linked Reminders & Safe One-Time Repair**: Added `linked_item_id` and `linked_item_type` columns (DB schema `v10`) with index on `reminders`, replaced title-based matching with `LocalDbService.listLinkedReminders` / `syncLinkedRemindersForItem` across to-do and routine completion/deletion (including pre-delete notification cancellation snapshots in `TaskProvider` and `GeminiAgentService`), and switched legacy cleanup to a strictly one-time `runOneTimeLegacyReminderRepair` (`meta_flags['legacy_reminder_repair_v10']`) that never deletes rows and skips future, undated, active-title, post-close, already-linked, or ambiguous duplicate reminders.
+
 ## [2.2.2] - 2026-12-26
 
 ### Changed

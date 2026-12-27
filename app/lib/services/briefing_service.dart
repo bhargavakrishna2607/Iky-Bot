@@ -157,13 +157,17 @@ class BriefingService {
         priority: 'today',
       ));
     }
-    for (final entry in rankedPrimary.take(2)) {
+    // List ALL important (primary) unread emails so none are silently hidden.
+    for (final entry in rankedPrimary) {
       if (topPrimaryUrgent && entry == topPrimary) continue;
       items.add(BriefingItem(
         title: 'Email: ${entry.subject} from ${entry.sender}',
-        time: (entry.mail['date'] ?? '').toString(),
+        time: TimeFormatter.formatFriendlyDateTime(
+          (entry.mail['date'] ?? '').toString(),
+          now: now,
+        ),
         category: 'email',
-        priority: 'inbox',
+        priority: entry.score >= 55 ? 'urgent' : 'inbox',
       ));
     }
     for (final rem in reminders.take(2)) {

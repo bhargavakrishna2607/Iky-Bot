@@ -1,18 +1,20 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../utils/startup_trace.dart';
-import 'iky_logo.dart';
 
-/// Editorial, restrained cold-start intro (~1.50 s).
-/// Pure matte obsidian (`#0E1014`) -> crisp 38 dp `Orb-i` mark settles cleanly
-/// in place, glides subtly left while `"Iky"` reveals via horizontal clip mask
-/// into a balanced centered lockup (`[Orb-i] Iky`), then dissolves straight into
-/// the app. Zero neon fog, zero expanding rings, zero particle spam, zero bounce.
+/// Seamless, pixel-matched cold-start opening animation (~1.80 s at 1x speed).
 ///
-/// - Single [AnimationController], [RepaintBoundary]
-/// - Concurrent with app initialization (never delays startup)
-/// - Holds gracefully at resting lockup if `appReady` is still false
-/// - Tap-to-skip once ready
-/// - Honors reduced motion (`MediaQuery.disableAnimations`) -> 500 ms calm fade
+/// Matches the native splash icon's exact initial size (72 dp tall, 0 px
+/// transparent margin) and centered position so there is zero jump or flicker
+/// at launch handoff.
+///
+/// Timeline (1800 ms):
+/// - 0–300 ms   (0.000–0.167): icon stays centered at 72 dp; gradient dot does a soft bounce.
+/// - 300–900 ms (0.167–0.500): icon scales smoothly to 58 dp and slides left while
+///                             "Iky" (56 sp, Poppins SemiBold) reveals from behind it
+///                             (fade + slide, easeOutCubic), locking at a crisp 10 dp gap.
+/// - 900–1400 ms (0.500–0.778): calm hold centered as one balanced group.
+/// - 1400–1800 ms (0.778–1.000): smooth crossfade directly into the Home screen underneath.
 class IkyIntroOverlay extends StatefulWidget {
   final bool appReady;
   final VoidCallback onFinished;
@@ -22,8 +24,15 @@ class IkyIntroOverlay extends StatefulWidget {
     super.key,
     required this.appReady,
     required this.onFinished,
-    this.duration = const Duration(milliseconds: 1500),
+    this.duration = const Duration(milliseconds: 1800),
   });
+
+  // Shared optical constants matching native splash (zero transparent padding).
+  static const double startIconHeight = 72.0;
+  static const double finalIconHeight = 58.0;
+  static const double iconAspectWidth = 0.34; // width = height * 0.34 (24.5dp -> 19.7dp)
+  static const double wordmarkFontSize = 56.0;
+  static const double iconToTextGap = 10.0;
 
   @override
   State<IkyIntroOverlay> createState() => _IkyIntroOverlayState();
@@ -31,7 +40,9 @@ class IkyIntroOverlay extends StatefulWidget {
 
 class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     with SingleTickerProviderStateMixin {
-  static const double _holdTarget = 0.78; // ~1.17 s / 1.50 s
+  static const double _bounceEnd = 300.0 / 1800.0; // 0.1667
+  static const double _revealEnd = 900.0 / 1800.0; // 0.5000
+  static const double _holdEnd = 1400.0 / 1800.0;  // 0.7778
   static const Duration _reducedDuration = Duration(milliseconds: 500);
 
   late final AnimationController _ctrl;
@@ -70,11 +81,12 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     if (_exited) return;
     final v = _ctrl.value;
     if (!_reduceMotion) {
-      if (v >= 0.08) _logMilestone('mark_in');
-      if (v >= 0.30) _logMilestone('wordmark_in');
-      if (v >= _holdTarget) _logMilestone('exit_start');
+      if (v >= 0.02) _logMilestone('dot_bounce');
+      if (v >= _bounceEnd) _logMilestone('reveal_start');
+      if (v >= _revealEnd) _logMilestone('hold_start');
+      if (v >= _holdEnd) _logMilestone('fade_start');
     }
-    if (!_minPhaseDone && v >= _holdTarget) {
+    if (!_minPhaseDone && v >= _holdEnd) {
       _minPhaseDone = true;
       if (!widget.appReady && _ctrl.isAnimating) {
         _ctrl.stop();
@@ -97,7 +109,7 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
     } else if (widget.appReady) {
       _ctrl.forward();
     } else {
-      _ctrl.animateTo(_holdTarget);
+      _ctrl.animateTo(_holdEnd);
     }
   }
 
@@ -119,7 +131,7 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
       _logMilestone('skipped');
       _finish();
     } else {
-      _ctrl.value = _holdTarget;
+      _ctrl.value = _holdEnd;
     }
   }
 
@@ -146,70 +158,87 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
           builder: (_, __) {
             final v = _ctrl.value;
 
-            final exitT = _reduceMotion
+            // Phase 4 (1400–1800 ms): smooth crossfade directly into Home underneath.
+            final fadeT = _reduceMotion
                 ? Curves.easeOut.transform(v)
                 : Curves.easeOutCubic.transform(
-                    ((v - _holdTarget) / (1.0 - _holdTarget)).clamp(0.0, 1.0),
+                    ((v - _holdEnd) / (1.0 - _holdEnd)).clamp(0.0, 1.0),
                   );
-            final masterAlpha = (1.0 - exitT).clamp(0.0, 1.0);
+            final overlayOpacity = (1.0 - fadeT).clamp(0.0, 1.0);
 
-            // 1. Mark appears crisply in place (0.00 -> 0.30).
-            final markIn = _reduceMotion
+            // Phase 1 (0–300 ms): soft vertical dot bounce while icon stays centered at 72 dp.
+            double dotBounceNorm = 0.0;
+            if (!_reduceMotion && v < _bounceEnd) {
+              final bt = (v / _bounceEnd).clamp(0.0, 1.0);
+              // Single soft damped lift (-0.11 of icon height ~ -8dp) returning smoothly to 0.
+              dotBounceNorm = -math.sin(bt * math.pi) * 0.11;
+            }
+
+            // Phase 2 (300–900 ms): smooth scale (72 -> 58 dp) + slide left while "Iky" reveals.
+            final revealT = _reduceMotion
                 ? 1.0
-                : Curves.easeOutQuart.transform((v / 0.30).clamp(0.0, 1.0));
-            final markScale = _reduceMotion ? 1.0 : (0.86 + 0.14 * markIn);
+                : Curves.easeOutCubic.transform(
+                    ((v - _bounceEnd) / (_revealEnd - _bounceEnd))
+                        .clamp(0.0, 1.0),
+                  );
 
-            // 2. Lockup expansion: mark opens space smoothly while "Iky" glides out (0.24 -> 0.66).
-            final lockupT = _reduceMotion
-                ? 1.0
-                : Curves.easeOutQuart
-                    .transform(((v - 0.24) / 0.42).clamp(0.0, 1.0));
-            final wordSlideX = _reduceMotion ? 0.0 : -10.0 * (1.0 - lockupT);
+            final iconHeight = IkyIntroOverlay.startIconHeight +
+                (IkyIntroOverlay.finalIconHeight -
+                        IkyIntroOverlay.startIconHeight) *
+                    revealT;
+            final iconWidth = iconHeight * IkyIntroOverlay.iconAspectWidth;
 
-            // Subtle exit scale (0.985 -> 1.00? actually slight clean lift -4dp).
-            final liftY = _reduceMotion ? 0.0 : -6.0 * exitT;
+            // Text slides smoothly out from behind the icon with exact 10 dp final gap.
+            final textSlideX = _reduceMotion ? 0.0 : -14.0 * (1.0 - revealT);
+            final gapWidth = IkyIntroOverlay.iconToTextGap * revealT;
 
-            return ColoredBox(
-              color: const Color(0xFF0E1014).withValues(alpha: masterAlpha),
-              child: Center(
-                child: Transform.translate(
-                  offset: Offset(0, liftY),
-                  child: Opacity(
-                    opacity: masterAlpha,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Opacity(
-                          opacity: markIn.clamp(0.0, 1.0),
-                          child: Transform.scale(
-                            scale: markScale,
-                            child: const IkyLogo(
-                              size: 38,
-                              showBackground: false,
-                              showShadow: false,
-                            ),
+            return Opacity(
+              opacity: overlayOpacity,
+              child: ColoredBox(
+                color: const Color(0xFF0E1014),
+                child: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // Zero-padding tight "i" mark (exact 72dp at t=0 -> 58dp final).
+                      SizedBox(
+                        width: iconWidth,
+                        height: iconHeight,
+                        child: CustomPaint(
+                          painter: _TightOrbIPainter(
+                            dotOffsetYFraction: dotBounceNorm,
                           ),
                         ),
-                        ClipRect(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: lockupT.clamp(0.0, 1.0),
-                            child: Padding(
-                              padding: const EdgeInsets.only(left: 10),
-                              child: Transform.translate(
-                                offset: Offset(wordSlideX, 0),
+                      ),
+                      // Smooth horizontal reveal of "Iky" right from behind the icon.
+                      ClipRect(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: revealT.clamp(0.0, 1.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              SizedBox(width: gapWidth),
+                              Transform.translate(
+                                offset: Offset(textSlideX, 0),
                                 child: Opacity(
-                                  opacity: lockupT.clamp(0.0, 1.0),
+                                  opacity: revealT.clamp(0.0, 1.0),
                                   child: const Text(
                                     'Iky',
                                     maxLines: 1,
                                     softWrap: false,
+                                    textHeightBehavior: TextHeightBehavior(
+                                      applyHeightToFirstAscent: false,
+                                      applyHeightToLastDescent: false,
+                                    ),
                                     style: TextStyle(
                                       fontFamily: 'Poppins',
-                                      fontSize: 27,
+                                      fontSize:
+                                          IkyIntroOverlay.wordmarkFontSize,
                                       fontWeight: FontWeight.w600,
-                                      letterSpacing: -0.5,
+                                      letterSpacing: -1.0,
                                       height: 1.0,
                                       color: Color(0xFFF3F5F9),
                                       decoration: TextDecoration.none,
@@ -217,11 +246,11 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -231,4 +260,57 @@ class _IkyIntroOverlayState extends State<IkyIntroOverlay>
       ),
     );
   }
+}
+
+/// Tightly cropped "Orb-i" glyph painter with ZERO transparent padding so the
+/// visible ink fills 100% of its layout box (`width = height * 0.34`).
+class _TightOrbIPainter extends CustomPainter {
+  final double dotOffsetYFraction;
+
+  const _TightOrbIPainter({this.dotOffsetYFraction = 0.0});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final dotR = w * 0.5;
+    final stemTop = w + h * 0.12;
+    final stemRect = Rect.fromLTWH(0, stemTop, w, h - stemTop);
+
+    // White frosted rounded stem (edge-to-edge vertically & horizontally).
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(stemRect, Radius.circular(dotR)),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFF4F6FA), Color(0xFFCED7E8)],
+        ).createShader(stemRect),
+    );
+
+    // Gradient orb dot (lavender -> mint) with soft vertical bounce offset.
+    final dotCenter = Offset(dotR, dotR + dotOffsetYFraction * h);
+    final dotRect = Rect.fromCircle(center: dotCenter, radius: dotR);
+    canvas.drawCircle(
+      dotCenter,
+      dotR,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFB49FF5), Color(0xFF6FE3C8)],
+        ).createShader(dotRect),
+    );
+
+    // Subtle specular highlight matching the brand mark.
+    canvas.drawCircle(
+      Offset(dotCenter.dx - dotR * 0.30, dotCenter.dy - dotR * 0.30),
+      dotR * 0.25,
+      Paint()..color = Colors.white.withValues(alpha: 0.42),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TightOrbIPainter old) =>
+      old.dotOffsetYFraction != dotOffsetYFraction;
 }

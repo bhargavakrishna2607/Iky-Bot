@@ -99,6 +99,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
   int _turnCounter = 0;
   WakeWordService? _wakeWordService;
   ChatProvider? _chatProvider;
+  final _OrbMorphState _orbMorph = _OrbMorphState();
 
   @override
   void initState() {
@@ -791,7 +792,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
 
                                 const SizedBox(height: 16),
 
-                                // Immersive 55-60% width layered gradient CustomPainter Orb
+                                // Large centered layered fluid orb (no flying Hero mic)
                                 TickerMode(
                                   enabled: !disableAnims && !_appPaused,
                                   child: RepaintBoundary(
@@ -807,6 +808,7 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
                                           child: CustomPaint(
                                             painter: _LiveOrbPainter(
                                               animation: _pulseCtrl,
+                                              morph: _orbMorph,
                                               state: _state,
                                               soundLevel: soundLevel,
                                               accentColor: accentColor,
@@ -814,40 +816,41 @@ class _IkyLiveScreenState extends State<IkyLiveScreen>
                                               orbDiameter: orbDiameter,
                                             ),
                                             child: Center(
-                                              child: Hero(
-                                                tag: 'iky_live_orb_hero',
-                                                child: Material(
-                                                  type: MaterialType.transparency,
-                                                  child: Container(
-                                                    width: orbDiameter * 0.42,
-                                                    height: orbDiameter * 0.42,
-                                                    decoration: BoxDecoration(
-                                                      shape: BoxShape.circle,
-                                                      color: const Color(0xFF0E1320)
-                                                          .withValues(alpha: 0.55),
-                                                      border: Border.all(
-                                                        color: Colors.white
-                                                            .withValues(alpha: 0.22),
-                                                        width: 1.5,
-                                                      ),
-                                                    ),
-                                                    child: Icon(
-                                                      _state == IkyLiveState.speaking
-                                                          ? Icons.graphic_eq_rounded
-                                                          : (_state == IkyLiveState.listening
-                                                              ? Icons.mic_rounded
-                                                              : (_state ==
-                                                                      IkyLiveState.processing
-                                                                  ? Icons.auto_awesome_rounded
-                                                                  : (_state ==
-                                                                          IkyLiveState.error
-                                                                      ? Icons
-                                                                          .mic_off_rounded
-                                                                      : Icons
-                                                                          .mic_none_rounded))),
-                                                      size: orbDiameter * 0.18,
-                                                      color: Colors.white,
-                                                    ),
+                                              child: Container(
+                                                width: orbDiameter * 0.34,
+                                                height: orbDiameter * 0.34,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: const Color(0xFF0A0E18)
+                                                      .withValues(alpha: 0.38),
+                                                  border: Border.all(
+                                                    color: Colors.white
+                                                        .withValues(alpha: 0.24),
+                                                    width: 1.25,
+                                                  ),
+                                                ),
+                                                child: AnimatedSwitcher(
+                                                  duration: disableAnims
+                                                      ? Duration.zero
+                                                      : const Duration(
+                                                          milliseconds: 180),
+                                                  child: Icon(
+                                                    _state == IkyLiveState.speaking
+                                                        ? Icons.graphic_eq_rounded
+                                                        : (_state == IkyLiveState.listening
+                                                            ? Icons.mic_rounded
+                                                            : (_state ==
+                                                                    IkyLiveState.processing
+                                                                ? Icons.auto_awesome_rounded
+                                                                : (_state ==
+                                                                        IkyLiveState.error
+                                                                    ? Icons
+                                                                        .mic_off_rounded
+                                                                    : Icons
+                                                                        .mic_none_rounded))),
+                                                    key: ValueKey<IkyLiveState>(_state),
+                                                    size: orbDiameter * 0.16,
+                                                    color: Colors.white,
                                                   ),
                                                 ),
                                               ),
@@ -1125,16 +1128,96 @@ class _CircularLiveButton extends StatelessWidget {
   }
 }
 
+/// Continuous per-frame smoothing state so the fluid orb morphs cleanly
+/// between idle, listening, thinking, speaking, and error without jumps.
+class _OrbMorphState {
+  final Stopwatch _clock = Stopwatch()..start();
+  int _lastUs = 0;
+  double timeSec = 0.0;
+  double smoothLevel = 0.0;
+  double wIdle = 1.0;
+  double wListen = 0.0;
+  double wThink = 0.0;
+  double wSpeak = 0.0;
+  double wError = 0.0;
+  Color primaryColor = const Color(0xFF7B8FA6);
+  Color secondaryColor = AppColors.pastelPurple;
+
+  void step({
+    required IkyLiveState state,
+    required double rawDb,
+    required Color targetPrimary,
+  }) {
+    final nowUs = _clock.elapsedMicroseconds;
+    final rawDt = _lastUs == 0 ? 0.016 : (nowUs - _lastUs) / 1e6;
+    _lastUs = nowUs;
+    final dt = rawDt <= 0.001 ? 0.016 : rawDt.clamp(0.004, 0.05);
+
+    final targetLevel = ((rawDb + 2.0).clamp(0.0, 12.0)) / 12.0;
+    final levelRate = targetLevel > smoothLevel ? 18.0 : 7.0;
+    smoothLevel += (targetLevel - smoothLevel) * (1.0 - math.exp(-dt * levelRate));
+
+    final blend = 1.0 - math.exp(-dt * 7.5);
+    double targetIdle = 0.0, targetListen = 0.0, targetThink = 0.0;
+    double targetSpeak = 0.0, targetError = 0.0;
+    Color targetSecondary = AppColors.pastelTeal;
+    switch (state) {
+      case IkyLiveState.idle:
+        targetIdle = 1.0;
+        targetSecondary = AppColors.pastelPurple;
+        break;
+      case IkyLiveState.listening:
+      case IkyLiveState.interrupted:
+        targetListen = 1.0;
+        targetSecondary = const Color(0xFF4FB8FF);
+        break;
+      case IkyLiveState.processing:
+        targetThink = 1.0;
+        targetSecondary = AppColors.pastelPurple;
+        break;
+      case IkyLiveState.speaking:
+        targetSpeak = 1.0;
+        targetSecondary = AppColors.pastelTeal;
+        break;
+      case IkyLiveState.error:
+        targetError = 1.0;
+        targetSecondary = const Color(0xFFFFA07A);
+        break;
+    }
+
+    wIdle += (targetIdle - wIdle) * blend;
+    wListen += (targetListen - wListen) * blend;
+    wThink += (targetThink - wThink) * blend;
+    wSpeak += (targetSpeak - wSpeak) * blend;
+    wError += (targetError - wError) * blend;
+
+    primaryColor = Color.lerp(primaryColor, targetPrimary, blend) ?? targetPrimary;
+    secondaryColor = Color.lerp(secondaryColor, targetSecondary, blend) ?? targetSecondary;
+
+    final speed = 0.72 * wIdle +
+        (1.45 + smoothLevel * 1.15) * wListen +
+        2.15 * wThink +
+        1.85 * wSpeak +
+        0.95 * wError;
+    timeSec += dt * math.max(0.45, speed);
+  }
+}
+
 class _LiveOrbPainter extends CustomPainter {
   final Animation<double> animation;
+  final _OrbMorphState morph;
   final IkyLiveState state;
   final double soundLevel;
   final Color accentColor;
   final bool simplified;
   final double orbDiameter;
 
+  static const int _segments = 72;
+  static const double _twoPi = 2 * math.pi;
+
   _LiveOrbPainter({
     required this.animation,
+    required this.morph,
     required this.state,
     required this.soundLevel,
     required this.accentColor,
@@ -1142,136 +1225,262 @@ class _LiveOrbPainter extends CustomPainter {
     required this.orbDiameter,
   }) : super(repaint: animation);
 
+  Path _fluidBlobPath({
+    required Offset center,
+    required double radius,
+    required double time,
+    required double amp1,
+    required double amp2,
+    required double amp3,
+    required double phaseShift,
+  }) {
+    final path = Path();
+    for (var i = 0; i <= _segments; i++) {
+      final a = (i / _segments) * _twoPi;
+      final wave = amp1 * math.sin(a * 2.0 + time * 1.3 + phaseShift) +
+          amp2 * math.cos(a * 3.0 - time * 1.7 + phaseShift * 1.4) +
+          amp3 * math.sin(a * 5.0 + time * 2.3 - phaseShift * 0.8);
+      final r = radius * (1.0 + wave);
+      final x = center.dx + math.cos(a) * r;
+      final y = center.dy + math.sin(a) * r;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+    return path;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    morph.step(
+      state: state,
+      rawDb: soundLevel,
+      targetPrimary: accentColor,
+    );
+
     final center = Offset(size.width / 2, size.height / 2);
-    final phase = animation.value;
-    const twoPi = 2 * math.pi;
-    final baseRadius = orbDiameter * 0.42;
+    final baseR = orbDiameter * 0.42;
+    final t = morph.timeSec;
+    final primary = morph.primaryColor;
+    final secondary = morph.secondaryColor;
 
-    final normalizedDb = ((soundLevel + 2).clamp(0.0, 12.0)) / 12.0;
-    final double motionAmp;
-    switch (state) {
-      case IkyLiveState.listening:
-      case IkyLiveState.interrupted:
-        motionAmp = 0.06 + normalizedDb * 0.14;
-        break;
-      case IkyLiveState.speaking:
-        motionAmp = 0.06 + 0.08 * (0.5 + 0.5 * math.sin(phase * twoPi));
-        break;
-      case IkyLiveState.processing:
-        motionAmp = 0.05;
-        break;
-      case IkyLiveState.error:
-        motionAmp = 0.04 * (0.5 + 0.5 * math.sin(phase * twoPi));
-        break;
-      case IkyLiveState.idle:
-        motionAmp = 0.035;
-        break;
-    }
-
-    final coreRadius = simplified
-        ? baseRadius
-        : baseRadius * (1.0 + motionAmp * math.sin(phase * twoPi));
-
-    // Ambient outer glow (skipped in Smooth mode)
-    if (!simplified) {
-      final glowRadius = coreRadius * 1.48;
+    if (simplified) {
+      final rect = Rect.fromCircle(center: center, radius: baseR);
       canvas.drawCircle(
         center,
-        glowRadius,
+        baseR,
         Paint()
           ..shader = RadialGradient(
+            center: const Alignment(-0.28, -0.32),
             colors: [
-              accentColor.withValues(alpha: 0.24),
-              accentColor.withValues(alpha: 0.07),
-              Colors.transparent,
+              Colors.white.withValues(alpha: 0.22),
+              primary.withValues(alpha: 0.82),
+              secondary.withValues(alpha: 0.28),
             ],
-          ).createShader(Rect.fromCircle(center: center, radius: glowRadius)),
+            stops: const [0.0, 0.56, 1.0],
+          ).createShader(rect),
       );
+      return;
+    }
 
-      // Layered breathing / audio-reactive outer rings
+    // State-blended physical breathing & harmonic deformation
+    final idleBreath = 0.032 * math.sin(t * 1.25);
+    final listenScale = 0.055 * math.sin(t * 2.0) + morph.smoothLevel * 0.14;
+    final speakCadence = 0.055 * math.sin(t * 3.1).abs() +
+        0.042 * math.sin(t * 5.2 + 0.9).abs();
+    final thinkPulse = 0.025 * math.cos(t * 2.4);
+    final errorRipple = 0.022 * math.sin(t * 4.5);
+
+    final scale = 1.0 +
+        idleBreath * morph.wIdle +
+        listenScale * morph.wListen +
+        thinkPulse * morph.wThink +
+        speakCadence * morph.wSpeak +
+        errorRipple * morph.wError;
+    final r = baseR * scale;
+
+    final ampBase = 0.018 * morph.wIdle +
+        (0.038 + morph.smoothLevel * 0.068) * morph.wListen +
+        0.032 * morph.wThink +
+        (0.042 + 0.028 * math.sin(t * 4.0).abs()) * morph.wSpeak +
+        0.024 * morph.wError;
+
+    // 1. Soft outer ambient halo
+    final haloR = r * (1.56 + 0.10 * morph.wListen * morph.smoothLevel);
+    canvas.drawCircle(
+      center,
+      haloR,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            primary.withValues(alpha: 0.26),
+            secondary.withValues(alpha: 0.11),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.52, 1.0],
+        ).createShader(Rect.fromCircle(center: center, radius: haloR)),
+    );
+
+    // 2. Speaking soft expanding concentric wave rings (morph smoothly in/out)
+    if (morph.wSpeak > 0.02) {
       for (var i = 0; i < 2; i++) {
-        final t = (phase + i * 0.5) % 1.0;
-        final ringR = coreRadius * (1.02 + 0.34 * t + (normalizedDb * 0.10));
-        final alpha = ((1.0 - t) * 0.32).clamp(0.02, 0.34);
+        final waveT = ((t * 0.52) + i * 0.5) % 1.0;
+        final ringR = r * (1.02 + 0.34 * waveT);
+        final alpha = ((1.0 - waveT) * 0.34 * morph.wSpeak).clamp(0.0, 0.34);
         canvas.drawCircle(
           center,
           ringR,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..color = accentColor.withValues(alpha: alpha),
+            ..strokeWidth = 2.0 - waveT * 0.8
+            ..color = primary.withValues(alpha: alpha),
         );
       }
     }
 
-    // Layered core orb gradient blob
-    final coreRect = Rect.fromCircle(center: center, radius: coreRadius);
-    canvas.drawCircle(
-      center,
-      coreRadius,
+    // 3. Outer organic fluid veil lobe
+    final outerPath = _fluidBlobPath(
+      center: center,
+      radius: r * 1.13,
+      time: -t * 0.85,
+      amp1: ampBase * 1.05,
+      amp2: ampBase * 0.65,
+      amp3: ampBase * 0.32,
+      phaseShift: 0.9,
+    );
+    canvas.drawPath(
+      outerPath,
       Paint()
         ..shader = RadialGradient(
-          center: const Alignment(-0.25, -0.25),
+          center: Alignment(
+            0.35 * math.cos(t * 0.6),
+            0.35 * math.sin(t * 0.6),
+          ),
           colors: [
-            Colors.white.withValues(alpha: 0.26),
-            accentColor.withValues(alpha: 0.86),
-            accentColor.withValues(alpha: 0.28),
+            secondary.withValues(alpha: 0.30),
+            primary.withValues(alpha: 0.14),
+            Colors.transparent,
           ],
-          stops: const [0.0, 0.55, 1.0],
+          stops: const [0.0, 0.62, 1.0],
+        ).createShader(Rect.fromCircle(center: center, radius: r * 1.28)),
+    );
+
+    // 4. Mid translucent fluid lobe (dual-tone gradient)
+    final midPath = _fluidBlobPath(
+      center: center,
+      radius: r * 1.03,
+      time: t * 1.05,
+      amp1: ampBase * 0.92,
+      amp2: ampBase * 0.72,
+      amp3: ampBase * 0.38,
+      phaseShift: 2.3,
+    );
+    canvas.drawPath(
+      midPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment(
+            math.cos(t * 0.55) * 0.9,
+            math.sin(t * 0.55) * 0.9,
+          ),
+          end: Alignment(
+            -math.cos(t * 0.55) * 0.9,
+            -math.sin(t * 0.55) * 0.9,
+          ),
+          colors: [
+            secondary.withValues(alpha: 0.52),
+            primary.withValues(alpha: 0.44),
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: r * 1.15)),
+    );
+
+    // 5. Primary rich fluid core lobe
+    final corePath = _fluidBlobPath(
+      center: center,
+      radius: r * 0.94,
+      time: t * 1.2,
+      amp1: ampBase * 0.72,
+      amp2: ampBase * 0.54,
+      amp3: ampBase * 0.25,
+      phaseShift: 0.0,
+    );
+    final coreRect = Rect.fromCircle(center: center, radius: r);
+    canvas.drawPath(
+      corePath,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment(
+            -0.28 + 0.14 * math.sin(t * 0.7),
+            -0.30 + 0.14 * math.cos(t * 0.6),
+          ),
+          colors: [
+            Colors.white.withValues(alpha: 0.34),
+            primary.withValues(alpha: 0.90),
+            Color.lerp(primary, secondary, 0.55)!.withValues(alpha: 0.58),
+          ],
+          stops: const [0.0, 0.52, 1.0],
         ).createShader(coreRect),
     );
 
-    // State-specific ring overlays
-    if (state == IkyLiveState.processing) {
-      // Soft rotating shimmer sweep arc
-      final shimmerPaint = Paint()
+    // 6. Soft orbital swirl when thinking/processing (smoothly morphed by wThink)
+    if (morph.wThink > 0.02) {
+      final swirlRect = Rect.fromCircle(center: center, radius: r * 1.04);
+      final swirl1 = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.2
         ..strokeCap = StrokeCap.round
         ..shader = SweepGradient(
           startAngle: 0,
-          endAngle: twoPi,
-          transform: GradientRotation(phase * twoPi),
+          endAngle: _twoPi,
+          transform: GradientRotation(t * 2.2),
           colors: [
             Colors.transparent,
-            accentColor,
-            Colors.white.withValues(alpha: 0.85),
+            primary.withValues(alpha: 0.92 * morph.wThink),
+            Colors.white.withValues(alpha: 0.88 * morph.wThink),
             Colors.transparent,
           ],
-          stops: const [0.0, 0.2, 0.3, 0.5],
-        ).createShader(coreRect);
-      canvas.drawCircle(center, coreRadius * 1.06, shimmerPaint);
-    } else if (!simplified &&
-        (state == IkyLiveState.listening || state == IkyLiveState.speaking)) {
-      // Real microphone / speech ring bars
-      final barPaint = Paint()
-        ..color = accentColor.withValues(alpha: 0.72)
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round;
-      const barCount = 24;
-      final level = state == IkyLiveState.listening
-          ? (0.28 + normalizedDb * 0.72)
-          : (0.4 + 0.35 * math.sin(phase * twoPi).abs());
-      for (var i = 0; i < barCount; i++) {
-        final angle = (i / barCount) * twoPi;
-        final wave = math.sin(angle * 3 + phase * twoPi).abs();
-        final inner = coreRadius * 1.05;
-        final outer = inner + 4.0 + (wave * 14.0 * level);
-        canvas.drawLine(
-          Offset(
-            center.dx + math.cos(angle) * inner,
-            center.dy + math.sin(angle) * inner,
-          ),
-          Offset(
-            center.dx + math.cos(angle) * outer,
-            center.dy + math.sin(angle) * outer,
-          ),
-          barPaint,
-        );
-      }
+          stops: const [0.0, 0.20, 0.32, 0.52],
+        ).createShader(swirlRect);
+      canvas.drawCircle(center, r * 1.04, swirl1);
+
+      final swirl2Rect = Rect.fromCircle(center: center, radius: r * 0.78);
+      final swirl2 = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round
+        ..shader = SweepGradient(
+          startAngle: 0,
+          endAngle: _twoPi,
+          transform: GradientRotation(-t * 1.7 + 1.2),
+          colors: [
+            Colors.transparent,
+            secondary.withValues(alpha: 0.78 * morph.wThink),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.26, 0.52],
+        ).createShader(swirl2Rect);
+      canvas.drawCircle(center, r * 0.78, swirl2);
     }
+
+    // 7. Subtle top-left specular glass arc for tactile spherical depth
+    final sheenRect = Rect.fromCircle(
+      center: Offset(center.dx - r * 0.06, center.dy - r * 0.06),
+      radius: r * 0.78,
+    );
+    canvas.drawArc(
+      sheenRect,
+      math.pi * 1.12,
+      math.pi * 0.42,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.white.withValues(alpha: 0.22),
+    );
   }
 
   @override

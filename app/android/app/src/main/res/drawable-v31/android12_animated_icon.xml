@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
+    <!--
+        Exact geometry match to IkyIntroOverlay t=0ms on API 31+ with
+        windowSplashScreenIconBackgroundColor set (240dp outer -> 1 vector unit = 2.222dp):
+        Total glyph height = 32.4 units = 72dp, width = 11.0 units = 24.4dp, centered at (54, 54).
+        Dot: y = 37.8..48.8 (r=5.5, cy=43.3)
+        Gap: y = 48.8..52.7 (3.9 units = ~8.6dp)
+        Stem: y = 52.7..70.2 (strokeWidth=11.0, round caps from 58.2 to 64.7)
+    -->
     <aapt:attr name="android:drawable">
         <vector
             android:width="108dp"
@@ -9,27 +17,23 @@
             android:viewportHeight="108">
             <path
                 android:name="i_stem"
-                android:pathData="M54,71 L54,56"
+                android:pathData="M54,64.7 L54,58.2"
                 android:strokeColor="#F4F6FA"
-                android:strokeWidth="9.5"
-                android:strokeLineCap="round"
-                android:trimPathEnd="0" />
+                android:strokeWidth="11.0"
+                android:strokeLineCap="round" />
             <group
                 android:name="orb_group"
                 android:pivotX="54"
-                android:pivotY="43"
-                android:translateY="-6"
-                android:scaleX="0.72"
-                android:scaleY="0.72">
+                android:pivotY="43.3">
                 <path
                     android:name="orb_dot"
-                    android:pathData="M54,35.6 A7.4,7.4 0 1,1 53.99,35.6 Z">
+                    android:pathData="M54,37.8 A5.5,5.5 0 1,1 53.99,37.8 Z">
                     <aapt:attr name="android:fillColor">
                         <gradient
-                            android:startX="47"
-                            android:startY="36"
-                            android:endX="61"
-                            android:endY="50"
+                            android:startX="49.5"
+                            android:startY="38.5"
+                            android:endX="58.5"
+                            android:endY="48.0"
                             android:type="linear">
                             <item android:offset="0" android:color="#FFB49FF5"/>
                             <item android:offset="1" android:color="#FF6FE3C8"/>
@@ -39,46 +43,15 @@
             </group>
         </vector>
     </aapt:attr>
-    <target android:name="i_stem">
-        <aapt:attr name="android:animation">
-            <objectAnimator
-                android:propertyName="trimPathEnd"
-                android:startOffset="40"
-                android:duration="340"
-                android:valueFrom="0"
-                android:valueTo="1"
-                android:valueType="floatType"
-                android:interpolator="@android:interpolator/fast_out_slow_in" />
-        </aapt:attr>
-    </target>
+    <!-- Gentle ambient no-jump handoff so Flutter takes over seamlessly at exact 72dp -->
     <target android:name="orb_group">
         <aapt:attr name="android:animation">
-            <set android:ordering="together">
-                <objectAnimator
-                    android:propertyName="translateY"
-                    android:startOffset="40"
-                    android:duration="380"
-                    android:valueFrom="-6"
-                    android:valueTo="0"
-                    android:valueType="floatType"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-                <objectAnimator
-                    android:propertyName="scaleX"
-                    android:startOffset="40"
-                    android:duration="380"
-                    android:valueFrom="0.72"
-                    android:valueTo="1"
-                    android:valueType="floatType"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-                <objectAnimator
-                    android:propertyName="scaleY"
-                    android:startOffset="40"
-                    android:duration="380"
-                    android:valueFrom="0.72"
-                    android:valueTo="1"
-                    android:valueType="floatType"
-                    android:interpolator="@android:interpolator/fast_out_slow_in" />
-            </set>
+            <objectAnimator
+                android:propertyName="translateY"
+                android:duration="180"
+                android:valueFrom="0"
+                android:valueTo="0"
+                android:valueType="floatType" />
         </aapt:attr>
     </target>
 </animated-vector>

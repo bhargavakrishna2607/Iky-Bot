@@ -482,12 +482,19 @@ class _TasksScreenState extends State<TasksScreen> {
     TaskProvider taskProvider,
     SettingsProvider settings,
   ) {
-    final today = taskProvider.todayTodos;
+    final now = taskProvider.nowOverride ?? DateTime.now();
+    final overdue = taskProvider.overdueTodos;
+    final today = taskProvider.todayTodos
+        .where((t) => !t.isOverdue(now))
+        .toList();
     final upcoming = taskProvider.upcomingTodos;
     final noDate = taskProvider.noDateTodos;
     final done = taskProvider.doneTodos;
-    final allEmpty =
-        today.isEmpty && upcoming.isEmpty && noDate.isEmpty && done.isEmpty;
+    final allEmpty = overdue.isEmpty &&
+        today.isEmpty &&
+        upcoming.isEmpty &&
+        noDate.isEmpty &&
+        done.isEmpty;
 
     if (allEmpty) {
       return RefreshIndicator(
@@ -545,6 +552,11 @@ class _TasksScreenState extends State<TasksScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
+          if (overdue.isNotEmpty) ...[
+            _todoGroupHeader(pal, 'Overdue', overdue.length, isAlert: true),
+            ...overdue.map((t) => _todoRow(pal, t, taskProvider, settings)),
+            const SizedBox(height: 10),
+          ],
           if (today.isNotEmpty) ...[
             _todoGroupHeader(pal, 'Today', today.length),
             ...today.map((t) => _todoRow(pal, t, taskProvider, settings)),
@@ -569,7 +581,12 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
-  Widget _todoGroupHeader(IkyPalette pal, String label, int count) {
+  Widget _todoGroupHeader(
+    IkyPalette pal,
+    String label,
+    int count, {
+    bool isAlert = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8, top: 4),
       child: Row(
@@ -579,7 +596,7 @@ class _TasksScreenState extends State<TasksScreen> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: pal.textSecondary,
+              color: isAlert ? AppColors.danger : pal.textSecondary,
               letterSpacing: 0.3,
             ),
           ),
@@ -589,7 +606,7 @@ class _TasksScreenState extends State<TasksScreen> {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: pal.textTertiary,
+              color: isAlert ? AppColors.danger : pal.textTertiary,
             ),
           ),
         ],
@@ -606,7 +623,7 @@ class _TasksScreenState extends State<TasksScreen> {
     String? dateLabel;
     final d = item.dueDateParsed;
     if (d != null) {
-      final now = DateTime.now();
+      final now = (taskProvider.nowOverride ?? DateTime.now()).toLocal();
       final today = DateTime(now.year, now.month, now.day);
       final tom = today.add(const Duration(days: 1));
       if (d == today) {
@@ -614,13 +631,15 @@ class _TasksScreenState extends State<TasksScreen> {
       } else if (d == tom) {
         dateLabel = 'Tomorrow';
       } else if (d.isBefore(today)) {
-        dateLabel = 'Overdue (${DateFormat('MMM d').format(d)})';
+        dateLabel = item.done
+            ? DateFormat('MMM d').format(d)
+            : 'Overdue (${DateFormat('MMM d').format(d)})';
       } else {
         dateLabel = DateFormat('EEE, MMM d').format(d);
       }
       if (item.dueTime != null && item.dueTime!.trim().isNotEmpty) {
         dateLabel =
-            '$dateLabel • ${TimeFormatter.formatHhMm(item.dueTime, use24Hour: settings.use24HourFormat)}';
+            '$dateLabel, ${TimeFormatter.formatHhMm(item.dueTime, use24Hour: settings.use24HourFormat)}';
       }
     }
 

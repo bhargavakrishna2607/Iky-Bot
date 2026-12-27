@@ -111,16 +111,16 @@ void main() {
       expect(email.lastReadUsedCache, isTrue);
       expect(imapCalls, 1);
 
-      // Sender search also hits in-memory header cache first!
+      // Sender search must always query the full mailbox (never short-circuit on unread cache).
       final searchHits = await email.searchEmails('Sam');
       expect(searchHits.length, 1);
-      expect(imapCalls, 1);
+      expect(imapCalls, 2);
 
       await email.invalidateCacheAndClosePool();
       final third = await email.readUnreadEmails(maxResults: 5);
       expect(third.length, 1);
       expect(email.lastReadUsedCache, isFalse);
-      expect(imapCalls, 2);
+      expect(imapCalls, 3);
     });
 
     test('GeminiAgentService emits status updates, traces tools & supports cancelToken',

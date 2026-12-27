@@ -338,6 +338,11 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     final settings = context.read<SettingsProvider>();
+    if (state == AppLifecycleState.resumed) {
+      try {
+        unawaited(context.read<TaskProvider>().refreshOnResumeOrDayChange());
+      } catch (_) {}
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -429,36 +434,55 @@ class _IkyBotAppState extends State<IkyBotApp> with WidgetsBindingObserver {
         }
         return content;
       },
-      home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 240),
-        layoutBuilder: (currentChild, previousChildren) =>
-            currentChild ?? const SizedBox.shrink(),
-        child: !_introCompleted
-            ? IkyIntroOverlay(
-                key: const ValueKey('cold_intro'),
-                appReady: ready,
-                onFinished: () {
-                  if (mounted) {
-                    setState(() => _introCompleted = true);
-                  }
-                },
-              )
-            : !ready
-                ? const _SplashLoader(key: ValueKey('loading'))
-                : effectiveError != null
-                    ? _StartupRecoveryScreen(
-                        key: const ValueKey('startup_recovery'),
-                        reason: effectiveError,
-                        onRetry: _runBootstrap,
-                      )
-                    : isAppLocked
-                        ? const _BiometricLockScreen(key: ValueKey('locked'))
-                        : onboardingDone
-                            ? const MainNavigation(key: ValueKey('main_nav'))
-                            : const OnboardingScreen(
-                                key: ValueKey('onboarding'),
-                              ),
+      home: _buildHomeStack(
+        ready: ready,
+        effectiveError: effectiveError,
+        isAppLocked: isAppLocked,
+        onboardingDone: onboardingDone,
       ),
+    );
+  }
+
+  Widget _buildHomeStack({
+    required bool ready,
+    required String? effectiveError,
+    required bool isAppLocked,
+    required bool onboardingDone,
+  }) {
+    final destination = !ready
+        ? const _SplashLoader(key: ValueKey('loading'))
+        : effectiveError != null
+            ? _StartupRecoveryScreen(
+                key: const ValueKey('startup_recovery'),
+                reason: effectiveError,
+                onRetry: _runBootstrap,
+              )
+            : isAppLocked
+                ? const _BiometricLockScreen(key: ValueKey('locked'))
+                : onboardingDone
+                    ? const MainNavigation(key: ValueKey('main_nav'))
+                    : const OnboardingScreen(key: ValueKey('onboarding'));
+
+    if (_introCompleted) return destination;
+
+    // Layer IkyIntroOverlay ON TOP of the live destination so 1400–1800ms
+    // genuinely crossfades straight into the Home screen with zero flash.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (ready) destination else const ColoredBox(color: Color(0xFF0E1014)),
+        Positioned.fill(
+          child: IkyIntroOverlay(
+            key: const ValueKey('cold_intro'),
+            appReady: ready,
+            onFinished: () {
+              if (mounted) {
+                setState(() => _introCompleted = true);
+              }
+            },
+          ),
+        ),
+      ],
     );
   }
 }

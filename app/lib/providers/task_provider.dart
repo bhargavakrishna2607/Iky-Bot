@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/scheduled_task.dart';
 import '../models/todo_item.dart';
@@ -30,6 +31,17 @@ class TaskProvider extends ChangeNotifier {
   String? _errorMessage;
   String _selectedFilter = 'all';
   String _selectedSegment = 'todo'; // 'todo' | 'routines'
+  DateTime _lastLocalDay = _dayOnly(DateTime.now());
+  Timer? _midnightTimer;
+
+  static DateTime _dayOnly(DateTime dt) {
+    final l = dt.toLocal();
+    return DateTime(l.year, l.month, l.day);
+  }
+
+  /// Exposed for tests so midnight rollovers can be verified deterministically.
+  DateTime? nowOverride;
+  DateTime _now() => nowOverride ?? DateTime.now();
 
   List<ScheduledTask> get tasks {
     if (_selectedFilter == 'active') {
@@ -50,12 +62,14 @@ class TaskProvider extends ChangeNotifier {
 
   List<TodoItem> get todos => List.unmodifiable(_todos);
   List<TodoItem> get activeTodos => _todos.where((t) => !t.done).toList();
+  List<TodoItem> get overdueTodos =>
+      _todos.where((t) => t.isOverdue(_now())).toList();
   List<TodoItem> get todayTodos =>
-      _todos.where((t) => t.bucket() == 'today').toList();
+      _todos.where((t) => t.bucket(_now()) == 'today').toList();
   List<TodoItem> get upcomingTodos =>
-      _todos.where((t) => t.bucket() == 'upcoming').toList();
+      _todos.where((t) => t.bucket(_now()) == 'upcoming').toList();
   List<TodoItem> get noDateTodos =>
-      _todos.where((t) => t.bucket() == 'no_date').toList();
+      _todos.where((t) => t.bucket(_now()) == 'no_date').toList();
   List<TodoItem> get doneTodos =>
       _todos.where((t) => t.done).toList();
 
@@ -90,7 +104,46 @@ class TaskProvider extends ChangeNotifier {
         _calendarService = calendarService {
     if (!skipAutoLoad) {
       loadTasks();
+      _scheduleMidnightRefresh();
     }
+  }
+
+  void _scheduleMidnightRefresh() {
+    _midnightTimer?.cancel();
+    final now = _now().toLocal();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 2);
+    final delay = nextMidnight.difference(now);
+    if (delay.isNegative) return;
+    _midnightTimer = Timer(delay, () {
+      unawaited(refreshOnResumeOrDayChange());
+      _scheduleMidnightRefresh();
+    });
+  }
+
+  /// Refreshes day-dependent buckets (`Today` / `Overdue`) and calendar agenda
+  /// whenever the local calendar date rolls over or the app resumes.
+  Future<bool> refreshOnResumeOrDayChange([DateTime? overrideNow]) async {
+    if (overrideNow != null) nowOverride = overrideNow;
+    final currentDay = _dayOnly(_now());
+    final dayChanged = currentDay != _lastLocalDay;
+    _lastLocalDay = currentDay;
+    if (dayChanged) {
+      await loadTasks();
+      return true;
+    }
+    if (_calendarService != null && _calendarService!.isConfigured) {
+      try {
+        _todayCalendarEvents = await _calendarService!.getTodayAgenda();
+      } catch (_) {}
+    }
+    notifyListeners();
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _midnightTimer?.cancel();
+    super.dispose();
   }
 
   String _safeUserName() => (getUserName?.call() ?? '').trim();
@@ -150,7 +203,7 @@ class TaskProvider extends ChangeNotifier {
     try {
       await _syncNotifications();
       await _syncTodoNotifications();
-      if (_localNotifications?.isPlatformInitSkipped != true) {
+      if (_localNotifications != null && !_localNotifications!.isPlatformInitSkipped) {
         final orphans = await AlarmAudioService.reconcileWithDatabase(_db);
         if (orphans.isNotEmpty) {
           DiagnosticLogService.instance.log(
@@ -186,7 +239,7 @@ class TaskProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (_localNotifications?.isPlatformInitSkipped != true) {
+      if (_localNotifications != null && !_localNotifications!.isPlatformInitSkipped) {
         await AlarmAudioService.syncPendingNativeEvents(_db);
       }
       final purgedLegacy = _db.consumePendingLegacyAlarmPurge();
@@ -200,29 +253,56 @@ class TaskProvider extends ChangeNotifier {
           );
         }
       }
-      _tasks = List<ScheduledTask>.from(await _db.listTasks());
-      _todos = List<TodoItem>.from(await _db.listTodos());
-      _reminders = List<Map<String, dynamic>>.from(await _db.listReminders());
-      _calendarEvents =
-          List<Map<String, dynamic>>.from(await _db.listTrackedCalendarEvents());
-      if (_calendarService != null && _calendarService!.isConfigured) {
-        try {
-          _todayCalendarEvents = await _calendarService!.getTodayAgenda();
-        } catch (_) {}
-      } else {
-        _todayCalendarEvents = [];
-      }
-      await _syncNotifications();
-      await _syncTodoNotifications();
-      if (_localNotifications?.isPlatformInitSkipped != true) {
-        final orphans = await AlarmAudioService.reconcileWithDatabase(_db);
-        if (orphans.isNotEmpty) {
-          DiagnosticLogService.instance.log(
-            'AlarmReconcile',
-            'Cancelled ${orphans.length} orphan reminder alarm(s): ${orphans.join(', ')}',
+      final repaired = await _db.runOneTimeLegacyReminderRepair(now: _now());
+      if (repaired.isNotEmpty && _localNotifications != null) {
+        for (final rem in repaired) {
+          await _localNotifications!.cancelChatReminder(
+            rem['id'] ?? '',
+            title: rem['title'],
+            voiceService: _voiceService,
+            spokenName: _safeSpokenName(),
           );
         }
+        DiagnosticLogService.instance.log(
+          'Tasks',
+          'Repaired ${repaired.length} stuck linked reminder(s).',
+        );
       }
+      _tasks = List<ScheduledTask>.from(await _db.listTasks());
+      _todos = List<TodoItem>.from(await _db.listTodos());
+      _reminders = List<Map<String, dynamic>>.from(
+        await _db.listReminders(includeCompleted: true),
+      );
+      _calendarEvents =
+          List<Map<String, dynamic>>.from(await _db.listTrackedCalendarEvents());
+      _lastLocalDay = _dayOnly(_now());
+      // Render cached/local DB items immediately before background calendar/alarm sync.
+      _isLoading = false;
+      notifyListeners();
+
+      unawaited(() async {
+        try {
+          if (_calendarService != null && _calendarService!.isConfigured) {
+            _todayCalendarEvents = await _calendarService!.getTodayAgenda();
+            notifyListeners();
+          } else {
+            _todayCalendarEvents = [];
+          }
+        } catch (_) {}
+        try {
+          await _syncNotifications();
+          await _syncTodoNotifications();
+          if (_localNotifications != null && !_localNotifications!.isPlatformInitSkipped) {
+            final orphans = await AlarmAudioService.reconcileWithDatabase(_db);
+            if (orphans.isNotEmpty) {
+              DiagnosticLogService.instance.log(
+                'AlarmReconcile',
+                'Cancelled ${orphans.length} orphan reminder alarm(s): ${orphans.join(', ')}',
+              );
+            }
+          }
+        } catch (_) {}
+      }());
     } catch (e) {
       DiagnosticLogService.instance.log('Tasks', 'loadTasks error: $e');
       _errorMessage = 'Could not load tasks right now.';
@@ -344,8 +424,29 @@ class TaskProvider extends ChangeNotifier {
     );
     if (next == null) return false;
     _todos = List<TodoItem>.from(await _db.listTodos());
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
     if (next.done) {
-      await _localNotifications?.cancelTodoReminder(todoId);
+      await _localNotifications?.cancelTodoReminder(
+        todoId,
+        todoTitle: existing.title,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+      final linkedReminders = await _db.listLinkedReminders(
+        todoId,
+        linkedItemType: 'todo',
+        includeCompleted: true,
+      );
+      for (final rem in linkedReminders) {
+        await _localNotifications?.cancelChatReminder(
+          (rem['id'] ?? '').toString(),
+          title: (rem['title'] ?? '').toString(),
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+        );
+      }
     } else {
       await _localNotifications?.scheduleTodoReminder(
         next,
@@ -401,6 +502,13 @@ class TaskProvider extends ChangeNotifier {
 
   Future<bool> deleteTodoItem(String todoId) async {
     final existing = await _db.getTodo(todoId);
+    final linkedReminders = existing == null
+        ? const <Map<String, dynamic>>[]
+        : await _db.listLinkedReminders(
+            todoId,
+            linkedItemType: 'todo',
+            includeCompleted: true,
+          );
     final ok = await _db.deleteTodo(
       todoId,
       caller: 'TaskProvider.deleteTodoItem',
@@ -416,7 +524,18 @@ class TaskProvider extends ChangeNotifier {
       voiceService: _voiceService,
       spokenName: _safeSpokenName(),
     );
+    for (final rem in linkedReminders) {
+      await _localNotifications?.cancelChatReminder(
+        (rem['id'] ?? '').toString(),
+        title: (rem['title'] ?? '').toString(),
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+    }
     _todos = List<TodoItem>.from(await _db.listTodos());
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
     notifyListeners();
     return true;
   }
@@ -424,8 +543,15 @@ class TaskProvider extends ChangeNotifier {
   Future<Map<String, dynamic>> addReminderItem({
     required String title,
     String? dueDate,
+    String? linkedItemId,
+    String? linkedItemType,
   }) async {
-    final created = await _db.createReminder(title: title, dueDate: dueDate);
+    final created = await _db.createReminder(
+      title: title,
+      dueDate: dueDate,
+      linkedItemId: linkedItemId,
+      linkedItemType: linkedItemType,
+    );
     final rem = created['reminder'] is Map
         ? Map<String, dynamic>.from(created['reminder'] as Map)
         : const <String, dynamic>{};
@@ -673,15 +799,33 @@ class TaskProvider extends ChangeNotifier {
         break;
       }
     }
+    final linkedReminders = await _db.listLinkedReminders(
+      taskId,
+      linkedItemType: 'task',
+      includeCompleted: true,
+    );
     _tasks.removeWhere((t) => t.id == taskId);
     notifyListeners();
     await _db.deleteTask(taskId, caller: 'TaskProvider.deleteTask');
+    final spoken = (userName ?? _safeSpokenName()).trim();
     await _localNotifications?.cancelTaskSchedule(
       taskId,
       taskTitle: removed?.title,
       voiceService: _voiceService,
-      spokenName: (userName ?? _safeSpokenName()).trim(),
+      spokenName: spoken,
     );
+    for (final rem in linkedReminders) {
+      await _localNotifications?.cancelChatReminder(
+        (rem['id'] ?? '').toString(),
+        title: (rem['title'] ?? '').toString(),
+        voiceService: _voiceService,
+        spokenName: spoken,
+      );
+    }
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
     await _syncNotifications();
   }
 

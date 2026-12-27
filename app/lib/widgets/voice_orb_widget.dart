@@ -140,22 +140,13 @@ class _VoiceOrbWidgetState extends State<VoiceOrbWidget>
       ),
     );
 
-    final orbWidget = widget.heroTag != null
-        ? Hero(
-            tag: widget.heroTag!,
-            child: Material(
-              type: MaterialType.transparency,
-              child: orbVisual,
-            ),
-          )
-        : orbVisual;
     final interactiveOrb = widget.onTap != null
         ? Pressable(
             onTap: widget.onTap,
             borderRadius: BorderRadius.circular(widget.size),
-            child: orbWidget,
+            child: orbVisual,
           )
-        : orbWidget;
+        : orbVisual;
 
     if (!widget.showLabel) return interactiveOrb;
 

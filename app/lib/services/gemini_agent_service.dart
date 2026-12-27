@@ -113,7 +113,7 @@ CORE TRUTHFULNESS & TOOL USE
 
 DAILY BRIEFING, EMAIL & CALENDAR SUMMARIES
 6. Lead with what matters most right now: (1) overdue items, (2) urgent/time-sensitive emails or deadlines, (3) the next upcoming event today, (4) top to-dos. Skip clutter and newsletters unless asked.
-7. When summarizing emails, use `emails` (already ranked by urgency/human sender with `snippet` and `category`), mention `important_count` first (sender name + subject + 1 crisp line on what matters or action needed), and briefly note `filtered_promo_count` / `filtered_promo_senders` when newsletters or promos were skipped — never pad the summary with marketing spam. Offer at most one helpful next step.
+7. When summarizing emails, use `emails` (already ranked by urgency/human sender with `snippet` and `category`), mention `important_count` first (sender name + subject + 1 crisp line on what matters or action needed), and briefly note `filtered_promo_count` / `filtered_promo_senders` when newsletters or promos were skipped — never pad the summary with marketing spam. For "any email from X?" queries, ALWAYS call `search_emails` across the whole mailbox (read, unread, promotions, spam), list EVERY match with sender, subject, and friendly date (`friendly_date`) newest first, and mention "Say 'show more' for the rest" if `has_more` is true. If `count == 0` or `ok == false`, say so honestly — never guess.
 
 MEMORY & PROACTIVITY
 8. Saved personal memories are background context ONLY — use them subtly when helpful, never recite them unprompted, and NEVER let them override an explicit user command (like deleting, completing, or turning off a reminder).
@@ -1163,7 +1163,25 @@ STYLE (TEXT & VOICE)
             );
           }
           if (verified.done) {
-            await _notifications?.cancelTodoReminder(tid);
+            await _notifications?.cancelTodoReminder(
+              tid,
+              todoTitle: verified.title,
+              voiceService: _voice,
+              spokenName: _safeSpokenName(),
+            );
+            final linkedRems = await _db.listLinkedReminders(
+              tid,
+              linkedItemType: 'todo',
+              includeCompleted: true,
+            );
+            for (final rem in linkedRems) {
+              await _notifications?.cancelChatReminder(
+                (rem['id'] ?? '').toString(),
+                title: (rem['title'] ?? '').toString(),
+                voiceService: _voice,
+                spokenName: _safeSpokenName(),
+              );
+            }
           } else {
             await _notifications?.scheduleTodoReminder(
               verified,
@@ -1247,6 +1265,13 @@ STYLE (TEXT & VOICE)
             );
           }
           final existing = await _db.getTodo(tid);
+          final linkedReminders = existing == null
+              ? const <Map<String, dynamic>>[]
+              : await _db.listLinkedReminders(
+                  tid,
+                  linkedItemType: 'todo',
+                  includeCompleted: true,
+                );
           final deleted = await _db.deleteTodo(
             tid,
             caller: 'GeminiAgentService.delete_todo',
@@ -1268,7 +1293,20 @@ STYLE (TEXT & VOICE)
             );
             await _db.deleteTrackedCalendarEvent(existing.calendarEventId!);
           }
-          await _notifications?.cancelTodoReminder(tid);
+          await _notifications?.cancelTodoReminder(
+            tid,
+            todoTitle: existing?.title,
+            voiceService: _voice,
+            spokenName: _safeSpokenName(),
+          );
+          for (final rem in linkedReminders) {
+            await _notifications?.cancelChatReminder(
+              (rem['id'] ?? '').toString(),
+              title: (rem['title'] ?? '').toString(),
+              voiceService: _voice,
+              spokenName: _safeSpokenName(),
+            );
+          }
           onTasksModified();
           return _toolResult(
             ok: true,
@@ -1442,6 +1480,8 @@ STYLE (TEXT & VOICE)
           final createdRem = await _db.createReminder(
             title: rTitle,
             dueDate: args['due_date'] as String?,
+            linkedItemId: args['linked_item_id'] as String?,
+            linkedItemType: args['linked_item_type'] as String?,
           );
           final remMap = createdRem['reminder'] is Map
               ? Map<String, dynamic>.from(createdRem['reminder'] as Map)
@@ -1700,13 +1740,18 @@ STYLE (TEXT & VOICE)
             );
           }
           try {
+            final requestedMax =
+                ((args['max_results'] as num?)?.toInt() ?? 25).clamp(1, 50);
             final emails = await _email.searchEmails(
               (args['query'] as String?) ?? '',
-              maxResults: (args['max_results'] as num?)?.toInt() ?? 6,
+              maxResults: 50,
               includeBody: true,
             );
-            final cleaned = emails.map((m) {
+            final totalFound = emails.length;
+            final shown = emails.take(requestedMax).toList();
+            final cleaned = shown.map((m) {
               final cls = EmailService.classifyEmail(m);
+              final rawDate = (m['date'] ?? '').toString();
               return {
                 'id': (m['id'] ?? '').toString(),
                 'sender': cls.senderDisplay,
@@ -1715,14 +1760,26 @@ STYLE (TEXT & VOICE)
                   (m['snippet'] ?? m['body'] ?? '').toString(),
                   maxChars: 220,
                 ),
-                'date': (m['date'] ?? '').toString(),
+                'date': rawDate,
+                'friendly_date': (m['friendly_date'] ??
+                        TimeFormatter.formatFriendlyDateTime(rawDate))
+                    .toString(),
+                if (m['folder'] != null) 'folder': m['folder'].toString(),
                 'category': cls.category,
               };
             }).toList();
             return _toolResult(
               ok: true,
-              reason: 'Found ${cleaned.length} matching email(s).',
-              extra: {'status': 'ok', 'count': cleaned.length, 'emails': cleaned},
+              reason: totalFound == 0
+                  ? 'No matching emails found across read, unread, promotions, and spam.'
+                  : 'Found $totalFound matching email(s) across the full mailbox.',
+              extra: {
+                'status': 'ok',
+                'count': cleaned.length,
+                'total_found': totalFound,
+                'has_more': totalFound > shown.length,
+                'emails': cleaned,
+              },
             );
           } catch (e) {
             DiagnosticLogService.instance.log(
@@ -4231,11 +4288,32 @@ STYLE (TEXT & VOICE)
   }
 
   Future<bool> undoCreatedTodo(String todoId) async {
+    final existing = await _db.getTodo(todoId);
+    final linkedReminders = existing == null
+        ? const <Map<String, dynamic>>[]
+        : await _db.listLinkedReminders(
+            todoId,
+            linkedItemType: 'todo',
+            includeCompleted: true,
+          );
     final deleted = await _db.deleteTodo(
       todoId,
       caller: 'GeminiAgentService.undoTodo',
     );
-    await _notifications?.cancelTodoReminder(todoId);
+    await _notifications?.cancelTodoReminder(
+      todoId,
+      todoTitle: existing?.title,
+      voiceService: _voice,
+      spokenName: _safeSpokenName(),
+    );
+    for (final rem in linkedReminders) {
+      await _notifications?.cancelChatReminder(
+        (rem['id'] ?? '').toString(),
+        title: (rem['title'] ?? '').toString(),
+        voiceService: _voice,
+        spokenName: _safeSpokenName(),
+      );
+    }
     return deleted;
   }
 

@@ -10,11 +10,13 @@ class IkyRoute {
   static Route<T> push<T>(BuildContext context, Widget page) {
     final reduce =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bgColor = Theme.of(context).scaffoldBackgroundColor;
     return PageRouteBuilder<T>(
+      opaque: true,
       transitionDuration:
-          reduce ? Duration.zero : const Duration(milliseconds: 460),
+          reduce ? Duration.zero : const Duration(milliseconds: 400),
       reverseTransitionDuration:
-          reduce ? Duration.zero : const Duration(milliseconds: 340),
+          reduce ? Duration.zero : const Duration(milliseconds: 300),
       pageBuilder: (_, __, ___) => page,
       transitionsBuilder: (_, animation, secondaryAnimation, child) {
         if (reduce) return child;
@@ -23,14 +25,15 @@ class IkyRoute {
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
+        final opaqueChild = ColoredBox(color: bgColor, child: child);
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0.04, 0),
+              begin: const Offset(0.035, 0),
               end: Offset.zero,
             ).animate(curved),
-            child: child,
+            child: opaqueChild,
           ),
         );
       },
