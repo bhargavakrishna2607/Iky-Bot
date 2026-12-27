@@ -1299,10 +1299,10 @@ class VoiceSettingsScreen extends StatelessWidget {
                         width: double.infinity,
                         child: FilledButton.icon(
                           onPressed: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const IkyLiveScreen(),
+                            Navigator.of(context).push(
+                              IkyRoute.push(
+                                context,
+                                const IkyLiveScreen(),
                               ),
                             );
                           },

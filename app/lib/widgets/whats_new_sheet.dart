@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../theme/app_colors.dart';
 import 'iky_logo.dart';
+import 'iky_motion.dart';
 
 class WhatsNewHighlight {
   final String id;
@@ -122,9 +123,9 @@ Future<void> showWhatsNewFullScreenSheet(
   final loaded = manifest ?? await WhatsNewManifest.loadBundled();
   if (!context.mounted) return;
   await Navigator.of(context, rootNavigator: true).push<void>(
-    MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => WhatsNewScreen(
+    IkyRoute.push(
+      context,
+      WhatsNewScreen(
         manifest: loaded,
         onTryItAction: onTryItAction,
       ),

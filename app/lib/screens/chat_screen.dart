@@ -514,9 +514,8 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.graphic_eq_rounded, color: AppColors.pastelPurple),
             tooltip: 'Iky Live',
             onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const IkyLiveScreen()),
+              Navigator.of(context).push(
+                IkyRoute.push(context, const IkyLiveScreen()),
               );
             },
           ),
@@ -524,9 +523,8 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.history_rounded, color: pal.textPrimary),
             tooltip: 'Chat history',
             onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ChatHistoryScreen()),
+              Navigator.of(context).push(
+                IkyRoute.push(context, const ChatHistoryScreen()),
               );
             },
           ),
