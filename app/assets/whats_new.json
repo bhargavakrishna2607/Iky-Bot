@@ -1,36 +1,28 @@
 {
-  "version": "2.2.4",
-  "title": "Actionable reminders, email quick actions, clearer light-mode links, and reliable updates",
+  "version": "2.2.5",
+  "title": "Reliable local database access & clearer error messages",
   "highlights": [
     {
-      "id": "overdue_actions",
+      "id": "isolated_db_handles",
       "icon": "check",
-      "title": "Done, Snooze & Reschedule for overdue reminders",
-      "description": "Handle overdue reminders directly in chat and on Home while cancelling old alarms cleanly, keeping linked to-dos in sync, and labelling past-due date-only reminders only after that day ends.",
+      "title": "Background sync won't interrupt your tasks",
+      "description": "Background workers, alarms, and notification actions now open their own database handles instead of sharing and closing the UI connection.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "email_actions",
-      "icon": "chat",
-      "title": "Open, Draft reply & Remind me on email summaries",
-      "description": "Email summaries now show sender display names with quick actions underneath. Drafting a reply always waits for your confirmation before anything is sent.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "today_summary_and_undo",
-      "icon": "notifications",
-      "title": "Smarter Today card & 5-second Undo",
-      "description": "See your next upcoming event, overdue total, and important unread mail right on Home, and undo deleting a reminder for 5 seconds without ringing past items immediately.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "polish_and_updater",
+      "id": "safe_db_reopen",
       "icon": "sparkles",
-      "title": "Clearer UI, opaque transitions & updater fix",
-      "description": "Fixed live task follow-up consistency, scoped Home snackbars, back-arrow overlap, opaque slide transitions, 6.4:1 light-mode links, 2-line titles, stop-on-typing for chat/briefing speech, and cached update parsing with Retry.",
+      "title": "Automatic safe recovery",
+      "description": "If a database connection ever closes unexpectedly, Iky reopens the existing file safely with a single synchronized open and retries without deleting or recreating your data.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "friendly_chat_errors",
+      "icon": "chat",
+      "title": "Friendly error messages",
+      "description": "Local read errors now show calm, plain-language messages in chat while keeping technical details inside the hidden diagnostic log.",
       "tryItLabel": null,
       "tryItAction": null
     }

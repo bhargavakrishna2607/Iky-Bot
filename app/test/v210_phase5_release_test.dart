@@ -16,21 +16,20 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.2.4 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.2.5 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.2.4');
+      expect(manifest.version, '2.2.5');
       expect(
         manifest.title,
-        'Actionable reminders, email quick actions, clearer light-mode links, and reliable updates',
+        'Reliable local database access & clearer error messages',
       );
-      expect(manifest.highlights.length, 4);
+      expect(manifest.highlights.length, 3);
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'overdue_actions',
-          'email_actions',
-          'today_summary_and_undo',
-          'polish_and_updater',
+          'isolated_db_handles',
+          'safe_db_reopen',
+          'friendly_chat_errors',
         ]),
       );
     });

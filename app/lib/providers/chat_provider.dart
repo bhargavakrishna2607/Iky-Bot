@@ -871,11 +871,12 @@ class ChatProvider extends ChangeNotifier {
       final safeErr = SafeLogger.redact('${e.runtimeType}: $e');
       DiagnosticLogService.instance.log('Chat', 'sendMessage failed: $safeErr');
       SafeLogger.warn('Chat', 'sendMessage exception: $safeErr\n$st');
-      final shortErr = safeErr.length > 120 ? safeErr.substring(0, 120) : safeErr;
+      final friendlyText = LocalDbService.isDatabaseClosedException(e)
+          ? "I lost touch with your saved items for a second — please try again."
+          : "Something went wrong while answering that — please try again in a moment.";
       final errMsg = ChatMessage(
         id: botId,
-        text:
-            "I hit an error answering that.\n\nDetails: `$shortErr`",
+        text: friendlyText,
         isUser: false,
         timestamp: DateTime.now(),
         isIncomplete: true,

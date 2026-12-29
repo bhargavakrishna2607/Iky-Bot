@@ -4971,7 +4971,11 @@ class _FakeSqlDbFile {
 
 class _FakeSqlDatabase implements Database {
   final _FakeSqlDbFile file;
+  bool _open = true;
   _FakeSqlDatabase(this.file);
+
+  @override
+  bool get isOpen => _open;
 
   @override
   Future<void> execute(String sql, [List<Object?>? arguments]) async {
@@ -5143,7 +5147,9 @@ class _FakeSqlDatabase implements Database {
   }
 
   @override
-  Future<void> close() async {}
+  Future<void> close() async {
+    _open = false;
+  }
 
   static String _pkFor(String table) {
     switch (table) {

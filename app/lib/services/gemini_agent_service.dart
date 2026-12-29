@@ -2445,7 +2445,7 @@ STYLE (TEXT & VOICE)
       );
       yield AgentStreamEvent.done(AgentResponse(
         reply:
-            "I couldn't read your local saved items right now.\n\nDetails: `${localErr.runtimeType}`",
+            "I couldn't read your saved items just now — please try asking again in a moment.",
         isIncomplete: true,
         incompleteReason: 'Local error',
       ));

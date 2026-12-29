@@ -80,8 +80,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.4').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.4").toString(),
+      version: (decoded['version'] ?? '2.2.5').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.5").toString(),
       highlights: list,
     );
   }
@@ -92,22 +92,22 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.4',
-        title: "What's new in 2.2.4",
+        version: '2.2.5',
+        title: "What's new in 2.2.5",
         highlights: [
           WhatsNewHighlight(
-            id: 'overdue_actions',
+            id: 'reliable_local_db',
             iconKey: 'check',
-            title: 'Overdue reminder actions & Undo',
+            title: 'Reliable saved tasks & reminders',
             description:
-                'Mark overdue reminders Done, Snooze, or Reschedule from chat and Home, and undo reminder deletions for 5 seconds without duplicate or immediate past rings.',
+                'Background sync and reminder actions now use separate database connections so they can no longer close the app database while you are asking about your tasks.',
           ),
           WhatsNewHighlight(
-            id: 'email_actions_and_today',
-            iconKey: 'chat',
-            title: 'Email actions & smarter Today card',
+            id: 'safe_reopen_friendly_errors',
+            iconKey: 'sparkles',
+            title: 'Automatic safe recovery & clearer errors',
             description:
-                'Open, Draft reply, or Remind me right from email summaries using sender display names, plus next event, overdue count, and important mail on Home.',
+                'If the database handle ever closes unexpectedly, Iky reopens it safely in place without touching your data and shows friendly messages instead of raw error codes.',
           ),
         ],
       );

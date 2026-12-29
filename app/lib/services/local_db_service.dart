@@ -72,6 +72,10 @@ class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
   static const String _dbName = 'iky_bot_encrypted.db';
   static const int _dbVersion = 10;
+  /// Use per-instance native SQLite connections so background isolates
+  /// (WorkManager, alarms, notification actions) never share or close the UI
+  /// isolate's database handle via sqflite_sqlcipher's static path cache.
+  static const bool useSingleInstance = false;
   static const String _flagLegacyPurged = 'legacy_defaults_purged_v2';
   static const String _flagLegacyReminderRepairV10 =
       'legacy_reminder_repair_v10';
@@ -102,6 +106,8 @@ class LocalDbService {
   final _uuid = const Uuid();
   Database? _db;
   Future<Database>? _openingDb;
+  bool _hasOpenedSuccessfully = false;
+  int _closeEpoch = 0;
 
   @visibleForTesting
   Future<String> Function()? dbDirOverride;
@@ -210,6 +216,7 @@ class LocalDbService {
       password: password,
       version: version,
       readOnly: readOnly,
+      singleInstance: useSingleInstance,
       onConfigure: onConfigure,
       onCreate: onCreate,
       onUpgrade: onUpgrade,
@@ -217,26 +224,87 @@ class LocalDbService {
     );
   }
 
+  /// Returns true when [error] indicates a closed SQLite/SQLCipher handle
+  /// (either Dart-side `isOpen == false` or native `database_closed <id>`).
+  static bool isDatabaseClosedException(Object error) {
+    if (error is DatabaseException && error.isDatabaseClosedError()) {
+      return true;
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('database_closed') ||
+        msg.contains('database is closed') ||
+        msg.contains('closed database');
+  }
+
+  void _invalidateClosedDb(Database staleDb) {
+    if (identical(_db, staleDb)) {
+      _db = null;
+    }
+  }
+
   Future<void> close() async {
-    try {
-      await _db?.close();
-    } catch (_) {}
+    _closeEpoch++;
+    final inFlight = _openingDb;
+    final existing = _db;
     _db = null;
+    _openingDb = null;
+    if (inFlight != null) {
+      try {
+        final db = await inFlight;
+        await db.close();
+      } catch (_) {}
+    }
+    if (existing != null) {
+      try {
+        await existing.close();
+      } catch (_) {}
+    }
   }
 
   Future<Database> _database() async {
-    if (_db != null) return _db!;
-    if (_openingDb != null) return _openingDb!;
-    final future = _openDatabaseSynchronized();
+    final existing = _db;
+    if (existing != null) {
+      if (existing.isOpen) return existing;
+      _db = null;
+    }
+    final inFlight = _openingDb;
+    if (inFlight != null) return inFlight;
+
+    final epoch = _closeEpoch;
+    final isReopen = _hasOpenedSuccessfully;
+    final future = _openDatabaseSynchronized(isReopen: isReopen);
     _openingDb = future;
     try {
       final db = await future;
-      _db = db;
+      if (_closeEpoch == epoch && db.isOpen) {
+        _db = db;
+        _hasOpenedSuccessfully = true;
+      }
       return db;
     } finally {
       if (identical(_openingDb, future)) {
         _openingDb = null;
       }
+    }
+  }
+
+  /// Runs [action] against the live database handle. If a native-side close
+  /// raises `database_closed` (even when Dart's `isOpen` is still `true`),
+  /// invalidates only that stale handle, reopens safely once (single-flight,
+  /// never deleting or recreating the DB), and retries [action] once.
+  Future<T> _runWithDb<T>(Future<T> Function(Database db) action) async {
+    final db = await _database();
+    try {
+      return await action(db);
+    } catch (e) {
+      if (!isDatabaseClosedException(e)) rethrow;
+      DiagnosticLogService.instance.log(
+        'TASK_DB',
+        'Closed database handle detected; reopening safely and retrying once.',
+      );
+      _invalidateClosedDb(db);
+      final reopened = await _database();
+      return await action(reopened);
     }
   }
 
@@ -544,7 +612,7 @@ class LocalDbService {
     );
   }
 
-  Future<Database> _openDatabaseSynchronized() async {
+  Future<Database> _openDatabaseSynchronized({bool isReopen = false}) async {
     final dbDir = dbDirOverride != null
         ? await dbDirOverride!()
         : await getDatabasesPath();
@@ -555,8 +623,34 @@ class LocalDbService {
     final lockFile = await _acquireCrossIsolateLock(dbDir);
     try {
       final encryptedExisted = await _pathExists(dbPath);
-      final legacyExists = await _pathExists(legacyPath);
       final dbKey = await _resolveDbKey(dbFileExists: encryptedExisted);
+
+      // Reopening a previously initialized database must never rename, restore,
+      // delete, or recreate the database file on disk.
+      if (isReopen) {
+        Object? reopenErr;
+        for (int attempt = 0; attempt < 3; attempt++) {
+          try {
+            final reopened = await _openConfiguredDb(dbPath, dbKey);
+            StartupTrace.instance.mark('sqlcipher_reopen');
+            return reopened;
+          } catch (e) {
+            reopenErr = e;
+            if (attempt < 2) {
+              await Future.delayed(
+                Duration(milliseconds: attempt == 0 ? 80 : 200),
+              );
+            }
+          }
+        }
+        DiagnosticLogService.instance.log(
+          'TASK_DB',
+          'DB reopen failed without touching existing file (${reopenErr?.runtimeType}).',
+        );
+        throw reopenErr!;
+      }
+
+      final legacyExists = await _pathExists(legacyPath);
 
       // Copy existing encrypted DB to .bak and app-private backups/ folder (keep 2 latest).
       DataCountsSnapshot? preUpgradeCounts;
@@ -968,10 +1062,8 @@ class LocalDbService {
     _memLegacyPurged = true;
 
     if (inMemoryOnly) return;
-    try {
-      await _db?.close();
-    } catch (_) {}
-    _db = null;
+    _hasOpenedSuccessfully = false;
+    await close();
     try {
       final dbDir = dbDirOverride != null
           ? await dbDirOverride!()
@@ -1235,16 +1327,17 @@ class LocalDbService {
       return List.unmodifiable(_memTasks);
     }
 
-    final db = await _database();
     String? where;
     if (status == 'active') where = 'is_active = 1 AND is_completed = 0';
     if (status == 'paused') where = 'is_active = 0 AND is_completed = 0';
     if (status == 'completed') where = 'is_completed = 1';
 
-    final rows = await db.query(
-      'tasks',
-      where: where,
-      orderBy: 'is_completed ASC, created_at DESC',
+    final rows = await _runWithDb(
+      (db) => db.query(
+        'tasks',
+        where: where,
+        orderBy: 'is_completed ASC, created_at DESC',
+      ),
     );
     return rows.map(_taskFromRow).toList();
   }
@@ -1257,8 +1350,9 @@ class LocalDbService {
       }
       return null;
     }
-    final db = await _database();
-    final rows = await db.query('tasks', where: 'id = ?', whereArgs: [taskId], limit: 1);
+    final rows = await _runWithDb(
+      (db) => db.query('tasks', where: 'id = ?', whereArgs: [taskId], limit: 1),
+    );
     return rows.isEmpty ? null : _taskFromRow(rows.first);
   }
 
@@ -1614,11 +1708,12 @@ class LocalDbService {
           .map((r) => Map<String, dynamic>.from(r))
           .toList();
     }
-    final db = await _database();
-    final rows = await db.query(
-      'reminders',
-      where: includeCompleted ? null : 'is_completed = 0',
-      orderBy: 'created_at DESC',
+    final rows = await _runWithDb(
+      (db) => db.query(
+        'reminders',
+        where: includeCompleted ? null : 'is_completed = 0',
+        orderBy: 'created_at DESC',
+      ),
     );
     return rows
         .map((r) => {
@@ -3133,10 +3228,11 @@ class LocalDbService {
       list.sort((a, b) => (a['start_iso'] ?? '').toString().compareTo((b['start_iso'] ?? '').toString()));
       return list;
     }
-    final db = await _database();
-    final rows = await db.query(
-      'iky_calendar_events',
-      orderBy: 'start_iso ASC',
+    final rows = await _runWithDb(
+      (db) => db.query(
+        'iky_calendar_events',
+        orderBy: 'start_iso ASC',
+      ),
     );
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
@@ -3145,11 +3241,12 @@ class LocalDbService {
     if (inMemoryOnly) {
       return _memTrackedCalendarEvents.remove(eventId) != null;
     }
-    final db = await _database();
-    final count = await db.delete(
-      'iky_calendar_events',
-      where: 'event_id = ?',
-      whereArgs: [eventId],
+    final count = await _runWithDb(
+      (db) => db.delete(
+        'iky_calendar_events',
+        where: 'event_id = ?',
+        whereArgs: [eventId],
+      ),
     );
     return count > 0;
   }
@@ -3170,10 +3267,11 @@ class LocalDbService {
     if (inMemoryOnly) {
       items = List<TodoItem>.from(_memTodos);
     } else {
-      final db = await _database();
-      final rows = await db.query(
-        'todos',
-        orderBy: 'done ASC, due_date IS NULL ASC, due_date ASC, created_at DESC',
+      final rows = await _runWithDb(
+        (db) => db.query(
+          'todos',
+          orderBy: 'done ASC, due_date IS NULL ASC, due_date ASC, created_at DESC',
+        ),
       );
       items = rows.map(TodoItem.fromMap).toList();
     }

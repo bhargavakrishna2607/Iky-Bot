@@ -104,22 +104,26 @@ Future<void> ikyHandleNotificationAction(
 
     if (actionId == 'done') {
       final db = LocalDbService();
-      await db.initialize();
-      if (taskId.isNotEmpty) {
-        await db.markTaskCompleted(
-          taskId,
-          caller: 'NotificationAction.Done',
-          reason: 'User tapped Done',
-        );
-        await AlarmAudioService.cancelAlarm(taskId.hashCode.abs() % 50000);
-      } else {
-        await db.recordTaskAuditEvent(
-          taskId: 'quick_$alarmId',
-          title: taskTitle,
-          action: 'done',
-          caller: 'NotificationAction.Done',
-          reason: 'User tapped Done on one-shot reminder',
-        );
+      try {
+        await db.initialize();
+        if (taskId.isNotEmpty) {
+          await db.markTaskCompleted(
+            taskId,
+            caller: 'NotificationAction.Done',
+            reason: 'User tapped Done',
+          );
+          await AlarmAudioService.cancelAlarm(taskId.hashCode.abs() % 50000);
+        } else {
+          await db.recordTaskAuditEvent(
+            taskId: 'quick_$alarmId',
+            title: taskTitle,
+            action: 'done',
+            caller: 'NotificationAction.Done',
+            reason: 'User tapped Done on one-shot reminder',
+          );
+        }
+      } finally {
+        await db.close();
       }
       await AlarmAudioService.removeSafetyNetEntry(taskId.isNotEmpty ? taskId : 'alarm_$alarmId');
       await onDoneUiRefresh?.call();
@@ -142,14 +146,18 @@ Future<void> ikyHandleNotificationAction(
         taskId: taskId,
       );
       final db = LocalDbService();
-      await db.initialize();
-      await db.recordTaskAuditEvent(
-        taskId: taskId.isNotEmpty ? taskId : 'quick_$alarmId',
-        title: taskTitle,
-        action: 'snooze',
-        caller: 'NotificationAction.Snooze10',
-        reason: 'Snoozed 10 min from notification',
-      );
+      try {
+        await db.initialize();
+        await db.recordTaskAuditEvent(
+          taskId: taskId.isNotEmpty ? taskId : 'quick_$alarmId',
+          title: taskTitle,
+          action: 'snooze',
+          caller: 'NotificationAction.Snooze10',
+          reason: 'Snoozed 10 min from notification',
+        );
+      } finally {
+        await db.close();
+      }
       return;
     }
 
@@ -250,8 +258,9 @@ class AlarmAudioService {
       });
 
       final db = LocalDbService();
-      await db.initialize();
-      final safetyKey = taskId.isNotEmpty ? taskId : 'alarm_$alarmId';
+      try {
+        await db.initialize();
+        final safetyKey = taskId.isNotEmpty ? taskId : 'alarm_$alarmId';
       final fireAtMs = (params['fire_at_ms'] as num?)?.toInt() ?? 0;
 
       // Verify against DB + tombstones BEFORE notifying or re-arming!
@@ -426,6 +435,9 @@ class AlarmAudioService {
             text: "Voice couldn't play: $failReason.",
           );
         }
+      }
+      } finally {
+        await db.close();
       }
     } catch (e) {
       SafeLogger.warn('AlarmAudio', 'fireReminder warning: ${e.runtimeType}');

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.5] - 2026-12-29
+
+### Fixed
+- **Fixed `DatabaseException(database_closed 1)` when asking `"What are my tasks?"`**:
+  - Switched `LocalDbService` to `singleInstance: false` so background isolates (WorkManager `pollNewEmails` / `reconcileAlarms`, alarm callbacks, and notification actions) no longer share and close the UI isolate's native SQLCipher connection via `sqflite_sqlcipher`'s static `_singleInstancesByPath` map.
+  - Closed temporary `LocalDbService` instances cleanly in `alarm_audio_service.dart` `finally` blocks so isolated handles do not leak.
+  - Updated `LocalDbService._database()` and `close()` to check `isOpen`, synchronize opens via a single in-flight future with a close epoch guard, and reopen existing databases non-destructively (never renaming, restoring `.bak`, deleting, or recreating the DB on reopen).
+  - Added `_runWithDb` retry-once recovery on native `database_closed` errors for task, to-do, reminder, and tracked calendar queries.
+- **Friendly local error messages**: Replaced raw `Details:` / exception type output in `GeminiAgentService` and `ChatProvider` with plain-language messages while keeping technical details inside `DiagnosticLogService`.
+
 ## [2.2.4] - 2026-12-27
 
 ### Added
