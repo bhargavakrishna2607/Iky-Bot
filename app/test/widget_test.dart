@@ -3274,11 +3274,31 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 350));
         expect(tester.takeException(), isNull);
+        final homeScrollView =
+            find.byKey(const PageStorageKey<String>('home_scroll'));
+        final homeScrollable = homeScrollView.evaluate().isNotEmpty
+            ? find
+                .descendant(
+                  of: homeScrollView,
+                  matching: find.byType(Scrollable),
+                )
+                .first
+            : find.byType(Scrollable).first;
+        // Reset Home scroll offset between theme passes (PageStorage persists across
+        // h.wrap MaterialApp rebuilds), then scroll down so Quick Actions & Today are
+        // verified even during 6-11 AM when the morning nudge card pushes them down.
+        tester.state<ScrollableState>(homeScrollable).position.jumpTo(0);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.scrollUntilVisible(
+          find.text('Quick Actions'),
+          120,
+          scrollable: homeScrollable,
+        );
         expect(find.text('Quick Actions'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('Today'),
           200,
-          scrollable: find.byType(Scrollable).first,
+          scrollable: homeScrollable,
         );
         expect(find.text('Today'), findsOneWidget);
 
