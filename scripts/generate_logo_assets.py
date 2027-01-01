@@ -1,20 +1,16 @@
-"""Generates Iky v2.2.0 vector logo concepts (Orb-i, Wave-i, Halo-i),
-comparison sheet (48/96/192/512 px dark, light, monochrome), Android adaptive
-vector icons, notification small icon, mipmap PNGs, splash PNGs, and README header.
+"""Generates the Iky Orb-i vector logo master, Android adaptive vector icons,
+notification small icon, mipmap PNGs, and splash PNGs.
 Uses only Python stdlib + Pillow (supersampled 4x for crisp anti-aliasing).
 """
 from __future__ import annotations
 
 import argparse
-import math
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 DESIGN_DIR = ROOT / "design"
-ALT_DIR = DESIGN_DIR / "logo-alternatives"
 RES_DIR = ROOT / "app" / "android" / "app" / "src" / "main" / "res"
-DOCS_DIR = ROOT / "docs" / "screenshots"
 
 MIDNIGHT_TOP = (14, 16, 20)      # #0E1014
 MIDNIGHT_BOT = (24, 28, 38)      # #181C26
@@ -57,51 +53,6 @@ def svg_orb_i(size: int = 512) -> str:
   <rect x="48" y="52.5" width="12" height="23.5" rx="6" fill="url(#stem)"/>
   <circle cx="54" cy="39" r="9.2" fill="url(#orb)"/>
   <circle cx="51.2" cy="36.0" r="2.4" fill="#FFFFFF" fill-opacity="0.42"/>
-</svg>
-"""
-
-
-def svg_wave_i(size: int = 512) -> str:
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 108 108">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0E1014"/>
-      <stop offset="100%" stop-color="#181C26"/>
-    </linearGradient>
-    <linearGradient id="orb" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-      <stop offset="0%" stop-color="#B49FF5"/>
-      <stop offset="100%" stop-color="#6FE3C8"/>
-    </linearGradient>
-  </defs>
-  <rect width="108" height="108" rx="26" fill="url(#bg)"/>
-  <circle cx="54" cy="32" r="10.5" fill="url(#orb)"/>
-  <rect x="36" y="55" width="7.5" height="18" rx="3.75" fill="#CED7E8" fill-opacity="0.82"/>
-  <rect x="49.5" y="47" width="9" height="34" rx="4.5" fill="#F4F6FA"/>
-  <rect x="64.5" y="55" width="7.5" height="18" rx="3.75" fill="#CED7E8" fill-opacity="0.82"/>
-</svg>
-"""
-
-
-def svg_halo_i(size: int = 512) -> str:
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 108 108">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0E1014"/>
-      <stop offset="100%" stop-color="#181C26"/>
-    </linearGradient>
-    <linearGradient id="ring" x1="0.1" y1="0.1" x2="0.9" y2="0.9">
-      <stop offset="0%" stop-color="#B49FF5"/>
-      <stop offset="100%" stop-color="#6FE3C8"/>
-    </linearGradient>
-    <linearGradient id="stem" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#F4F6FA"/>
-      <stop offset="100%" stop-color="#CED7E8"/>
-    </linearGradient>
-  </defs>
-  <rect width="108" height="108" rx="26" fill="url(#bg)"/>
-  <circle cx="54" cy="33" r="11.5" fill="none" stroke="url(#ring)" stroke-width="5"/>
-  <circle cx="54" cy="33" r="4.2" fill="#F4F6FA"/>
-  <rect x="46.5" y="51" width="15" height="29" rx="7.5" fill="url(#stem)"/>
 </svg>
 """
 
@@ -204,32 +155,6 @@ def render_concept(
     if concept == "orb-i":
         draw_rounded_bar(48, 52.5, 60, 76, 6, STEM_TOP, STEM_BOT)
         draw_grad_circle(54, 39, 9.2)
-    elif concept == "wave-i":
-        draw_rounded_bar(36, 55, 43.5, 73, 3.75, STEM_BOT, STEM_BOT, alpha=210)
-        draw_rounded_bar(49.5, 47, 58.5, 81, 4.5, STEM_TOP, STEM_BOT)
-        draw_rounded_bar(64.5, 55, 72, 73, 3.75, STEM_BOT, STEM_BOT, alpha=210)
-        draw_grad_circle(54, 32, 10.5)
-    elif concept == "halo-i":
-        draw_rounded_bar(46.5, 51, 61.5, 80, 7.5, STEM_TOP, STEM_BOT)
-        if monochrome:
-            d.ellipse([px(42.5), px(21.5), px(65.5), px(44.5)], outline=(255, 255, 255, 255), width=max(1, int(rad(5))))
-            d.ellipse([px(49.8), px(28.8), px(58.2), px(37.2)], fill=(255, 255, 255, 255))
-        else:
-            ring = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-            rd = ImageDraw.Draw(ring)
-            # gradient ring via angular segments
-            steps = 72
-            for k in range(steps):
-                a0 = k * (360 / steps)
-                t = 0.5 + 0.5 * math.sin(math.radians(a0 - 45))
-                cc = lerp_rgb(LAVENDER, MINT, t)
-                rd.arc(
-                    [px(42.5), px(21.5), px(65.5), px(44.5)],
-                    start=a0, end=a0 + (360 / steps) + 1.5,
-                    fill=(*cc, 255), width=max(2, int(rad(5))),
-                )
-            img.alpha_composite(ring)
-            d.ellipse([px(49.8), px(28.8), px(58.2), px(37.2)], fill=(*STEM_TOP, 255))
     else:
         raise ValueError(f"Unknown concept: {concept}")
 
@@ -267,8 +192,9 @@ def write_android_vectors(concept: str) -> None:
         encoding="utf-8",
     )
 
-    if concept == "orb-i":
-        fg_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z">
+    if concept != "orb-i":
+        raise ValueError(f"Unknown concept: {concept}")
+    fg_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z">
         <aapt:attr name="android:fillColor">
             <gradient android:startX="54" android:startY="52.5" android:endX="54" android:endY="76" android:type="linear">
                 <item android:offset="0" android:color="#FFF4F6FA"/>
@@ -286,39 +212,8 @@ def write_android_vectors(concept: str) -> None:
     </path>
     <path android:pathData="M51.2,36.0m-2.4,0a2.4,2.4 0,1 0,4.8 0a2.4,2.4 0,1 0,-4.8 0"
         android:fillColor="#6BFFFFFF"/>"""
-        mono_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z" android:fillColor="#FFFFFFFF"/>
+    mono_body = """    <path android:pathData="M54,52.5a6,6 0,0 1,6 6v11.5a6,6 0,0 1,-12 0v-11.5a6,6 0,0 1,6 -6z" android:fillColor="#FFFFFFFF"/>
     <path android:pathData="M54,39m-9.2,0a9.2,9.2 0,1 0,18.4 0a9.2,9.2 0,1 0,-18.4 0" android:fillColor="#FFFFFFFF"/>"""
-    elif concept == "wave-i":
-        fg_body = """    <path android:pathData="M39.75,55a3.75,3.75 0,0 1,3.75 3.75v10.5a3.75,3.75 0,0 1,-7.5 0v-10.5a3.75,3.75 0,0 1,3.75 -3.75z" android:fillColor="#D2CED7E8"/>
-    <path android:pathData="M54,47a4.5,4.5 0,0 1,4.5 4.5v25a4.5,4.5 0,0 1,-9 0v-25a4.5,4.5 0,0 1,4.5 -4.5z" android:fillColor="#FFF4F6FA"/>
-    <path android:pathData="M68.25,55a3.75,3.75 0,0 1,3.75 3.75v10.5a3.75,3.75 0,0 1,-7.5 0v-10.5a3.75,3.75 0,0 1,3.75 -3.75z" android:fillColor="#D2CED7E8"/>
-    <path android:pathData="M54,32m-10.5,0a10.5,10.5 0,1 0,21 0a10.5,10.5 0,1 0,-21 0">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="44" android:startY="22" android:endX="64" android:endY="42" android:type="linear">
-                <item android:offset="0" android:color="#FFB49FF5"/>
-                <item android:offset="1" android:color="#FF6FE3C8"/>
-            </gradient>
-        </aapt:attr>
-    </path>"""
-        mono_body = """    <path android:pathData="M39.75,55a3.75,3.75 0,0 1,3.75 3.75v10.5a3.75,3.75 0,0 1,-7.5 0v-10.5a3.75,3.75 0,0 1,3.75 -3.75z" android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M54,47a4.5,4.5 0,0 1,4.5 4.5v25a4.5,4.5 0,0 1,-9 0v-25a4.5,4.5 0,0 1,4.5 -4.5z" android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M68.25,55a3.75,3.75 0,0 1,3.75 3.75v10.5a3.75,3.75 0,0 1,-7.5 0v-10.5a3.75,3.75 0,0 1,3.75 -3.75z" android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M54,32m-10.5,0a10.5,10.5 0,1 0,21 0a10.5,10.5 0,1 0,-21 0" android:fillColor="#FFFFFFFF"/>"""
-    else:  # halo-i
-        fg_body = """    <path android:pathData="M54,51a7.5,7.5 0,0 1,7.5 7.5v14a7.5,7.5 0,0 1,-15 0v-14a7.5,7.5 0,0 1,7.5 -7.5z" android:fillColor="#FFF4F6FA"/>
-    <path android:pathData="M54,33m-11.5,0a11.5,11.5 0,1 0,23 0a11.5,11.5 0,1 0,-23 0"
-        android:fillColor="#00000000" android:strokeWidth="5">
-        <aapt:attr name="android:strokeColor">
-            <gradient android:startX="42" android:startY="22" android:endX="66" android:endY="44" android:type="linear">
-                <item android:offset="0" android:color="#FFB49FF5"/>
-                <item android:offset="1" android:color="#FF6FE3C8"/>
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M54,33m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" android:fillColor="#FFF4F6FA"/>"""
-        mono_body = """    <path android:pathData="M54,51a7.5,7.5 0,0 1,7.5 7.5v14a7.5,7.5 0,0 1,-15 0v-14a7.5,7.5 0,0 1,7.5 -7.5z" android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M54,33m-11.5,0a11.5,11.5 0,1 0,23 0a11.5,11.5 0,1 0,-23 0" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="5"/>
-    <path android:pathData="M54,33m-4.2,0a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0" android:fillColor="#FFFFFFFF"/>"""
 
     (drawable_dir / "ic_launcher_foreground.xml").write_text(
         f"""<?xml version="1.0" encoding="utf-8"?>
@@ -415,109 +310,19 @@ def write_android_pngs(concept: str) -> None:
             sp.save(n_dir / "android12splash.png")
 
 
-def build_comparison_sheet() -> None:
-    sizes = [48, 96, 192, 512]
-    concepts = [("orb-i", "A: Orb-i (Chosen)"), ("wave-i", "B: Wave-i"), ("halo-i", "C: Halo-i")]
-    W, H = 1880, 1180
-    sheet = Image.new("RGBA", (W, H), (242, 244, 248, 255))
-    draw = ImageDraw.Draw(sheet)
-    try:
-        font = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 22)
-        title_font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 30)
-    except Exception:
-        font = ImageFont.load_default()
-        title_font = font
-
-    draw.text((40, 28), "Iky v2.2.0 Logo Concepts — 48 / 96 / 192 / 512 px (Dark, Light, Monochrome)", fill=(16, 18, 24, 255), font=title_font)
-
-    for row, (cid, label) in enumerate(concepts):
-        ry = 98 + row * 350
-        # Row header
-        draw.text((40, ry), label, fill=(20, 22, 30, 255), font=title_font)
-        # Dark tile strip
-        draw.rounded_rectangle([40, ry + 48, 940, ry + 320], radius=24, fill=(14, 16, 20, 255))
-        # Light tile strip
-        draw.rounded_rectangle([960, ry + 48, 1540, ry + 320], radius=24, fill=(255, 255, 255, 255), outline=(220, 224, 232, 255), width=2)
-        # Monochrome strip
-        draw.rounded_rectangle([1560, ry + 48, 1840, ry + 320], radius=24, fill=(32, 38, 52, 255))
-
-        x = 68
-        for sz in sizes:
-            disp = min(sz, 220)
-            ico = render_concept(cid, disp, with_bg=True, rounded=True)
-            sheet.alpha_composite(ico, (x, ry + 184 - disp // 2))
-            draw.text((x, ry + 286), f"{sz}px", fill=(180, 188, 202, 255), font=font)
-            x += disp + 28
-
-        lx = 988
-        for sz in [48, 96, 192]:
-            ico = render_concept(cid, sz, with_bg=True, rounded=True)
-            sheet.alpha_composite(ico, (lx, ry + 184 - sz // 2))
-            draw.text((lx, ry + 286), f"{sz}px", fill=(85, 92, 108, 255), font=font)
-            lx += sz + 42
-
-        mono = render_concept(cid, 160, with_bg=False, monochrome=True)
-        sheet.alpha_composite(mono, (1620, ry + 104))
-        draw.text((1640, ry + 286), "Mono", fill=(190, 200, 218, 255), font=font)
-
-    DESIGN_DIR.mkdir(parents=True, exist_ok=True)
-    sheet.save(DESIGN_DIR / "logo_comparison.png")
-
-
-def build_readme_header(concept: str) -> None:
-    W, H = 1280, 320
-    img = Image.new("RGBA", (W, H), (*MIDNIGHT_TOP, 255))
-    d = ImageDraw.Draw(img)
-    for y in range(H):
-        c = lerp_rgb((12, 14, 18), (22, 26, 38), y / H)
-        d.line([(0, y), (W, y)], fill=(*c, 255))
-    # Subtle ambient glow behind icon
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    for i in range(24, 0, -1):
-        t = i / 24.0
-        r = 210 * t
-        gd.ellipse([210 - r, 160 - r, 210 + r, 160 + r], fill=(138, 202, 224, int(22 * (1 - t) ** 1.6)))
-    img.alpha_composite(glow)
-    ico = render_concept(concept, 120, with_bg=True, rounded=True)
-    img.alpha_composite(ico, (150, 100))
-    try:
-        big = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 72)
-        sub = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 26)
-    except Exception:
-        big = ImageFont.load_default()
-        sub = big
-    d.text((308, 92), "Iky", fill=(246, 248, 252, 255), font=big)
-    d.text((312, 202), "Private, on-device Android AI assistant.", fill=(168, 175, 190, 255), font=sub)
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    img.save(DOCS_DIR / "iky_header.png")
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--concept", choices=["orb-i", "wave-i", "halo-i"], default="orb-i")
-    parser.add_argument("--sheet-only", action="store_true")
+    parser = argparse.ArgumentParser(
+        description="Generate Iky Orb-i SVG master and Android icon/splash assets."
+    )
+    parser.add_argument("--concept", choices=["orb-i"], default="orb-i")
     args = parser.parse_args()
 
     DESIGN_DIR.mkdir(parents=True, exist_ok=True)
-    ALT_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Always write all 3 SVG sources
-    svgs = {"orb-i": svg_orb_i(), "wave-i": svg_wave_i(), "halo-i": svg_halo_i()}
-    (DESIGN_DIR / f"iky_{args.concept.replace('-', '_')}.svg").write_text(svgs[args.concept], encoding="utf-8")
-    for name, body in svgs.items():
-        if name != args.concept:
-            (ALT_DIR / f"{name.replace('-', '_')}.svg").write_text(body, encoding="utf-8")
-
-    build_comparison_sheet()
-    if args.sheet_only:
-        print("Generated comparison sheet and SVGs.")
-        return
+    (DESIGN_DIR / "iky_orb_i.svg").write_text(svg_orb_i(), encoding="utf-8")
 
     write_android_vectors(args.concept)
     write_android_pngs(args.concept)
-    build_readme_header(args.concept)
-    print(f"Applied logo concept '{args.concept}' across Android vectors, mipmaps, splash, and README header.")
+    print(f"Applied logo concept '{args.concept}' across SVG master, Android vectors, mipmaps, and splash.")
 
 
 if __name__ == "__main__":

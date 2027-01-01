@@ -148,7 +148,7 @@ design/            Logo SVG master
 docs/              Architecture, privacy, setup, security, release & troubleshooting guides
 feedback-worker/   Optional Cloudflare Worker + KV inbox for user-submitted feedback
 proxy/             Optional Cloudflare Worker proxy to isolate vendor keys server-side
-scripts/           Build, release, hook, logo generator/switcher, and feedback reader scripts
+scripts/           Build, release, hook, logo generator, and feedback reader scripts
 ```
 
 ---
