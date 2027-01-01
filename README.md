@@ -1,11 +1,19 @@
 <p align="center">
-  <img src="docs/screenshots/iky_header.png" alt="Iky — Privacy-First Personal AI Assistant for Android" width="100%" />
+  <img src="docs/banner.png" alt="Iky, a private AI assistant for Android" width="100%" />
 </p>
 
 <h1 align="center">Iky</h1>
 
 <p align="center">
-  <strong>A calm, private, on-device personal AI assistant for Android — bring your own keys, keep your life on your phone.</strong>
+  <strong>A calm, privacy-first AI assistant for Android. Bring your own keys; your data is stored on your phone.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/bhargavakrishna2607/Iky-Bot/releases/latest"><b>⬇ Download APK</b></a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#credits">Credits</a>
 </p>
 
 <p align="center">
@@ -34,6 +42,7 @@ Iky runs natively on Android using Flutter, Dart, encrypted SQLite (`SQLCipher`)
 
 ## Key Features
 
+- **Stay on top of the day**: Overdue reminders with Done, Snooze and Reschedule, move all overdue to tomorrow with Undo, high-priority to-dos, an evening wrap-up, and search across chat history.
 - **Conversational AI with Verified Tools**: Streaming Google Gemini responses with function calling for to-dos, reminders, routines, daily briefings, calendar read/write, email read/search/draft/send, web search, and screen lock (`"lock the screen"`). Every write verifies against storage before claiming success, and sensitive actions always ask for confirmation.
 - **Smarter Daily Briefing**: Prioritizes overdue items, urgent unread emails, upcoming calendar events (skipping finished ones), and today's to-dos into both a scannable overview and a concise, natural spoken rundown.
 - **Long-Term Memory**: Remembers durable preferences, routines, people, and goals encrypted locally — separate from chat history, toggleable (**Learn from my chats**), editable, and protected against sensitive details (health, finance, IDs, passwords, addresses).
@@ -135,7 +144,7 @@ See [docs/setup.md](docs/setup.md) and [docs/release-process.md](docs/release-pr
 
 ```text
 app/               Flutter Android application (lib/, test/, android/, assets/)
-design/            Logo SVG master (Orb-i), alternatives (Wave-i, Halo-i), comparison sheet
+design/            Logo SVG master
 docs/              Architecture, privacy, setup, security, release & troubleshooting guides
 feedback-worker/   Optional Cloudflare Worker + KV inbox for user-submitted feedback
 proxy/             Optional Cloudflare Worker proxy to isolate vendor keys server-side
@@ -156,11 +165,15 @@ scripts/           Build, release, hook, logo generator/switcher, and feedback r
 
 ---
 
-## Roadmap
+## Tech Stack
 
-- **v2.2.x**: Refined opening experience, written Daily Briefing sheet, smarter prioritized briefings, stem/category memory retrieval, enriched tool calling, and real device screenshot gallery.
-- **v2.3**: Recurring routine templates, snooze customization, richer offline local shortcuts, and optional local backup export (encrypted `.ikybak`).
-- **Later**: Wear OS quick capture companion and expanded device action shortcuts.
+| Area | Used |
+| :--- | :--- |
+| App | Flutter, Dart, Provider |
+| Storage | SQLCipher (SQLite), Android Keystore |
+| AI and voice | Google Gemini, ElevenLabs (optional) |
+| Background | Android exact alarms, WorkManager |
+| Optional services | Cloudflare Workers and KV |
 
 ---
 
@@ -175,6 +188,13 @@ Contributions, bug reports, and documentation fixes are welcome!
 
 ---
 
+## Credits
+
+- **Bhargava Krishna**: creator and developer ([@bhargavakrishna2607](https://github.com/bhargavakrishna2607))
+- **Claude by Anthropic**: AI assistance with bug review, feature planning and documentation
+
+---
+
 ## License
 
-Personal project, **no warranty**. See [LICENSE](LICENSE) for details.
+© 2026 Bhargava Krishna. All rights reserved. Personal, non-commercial use only, with **no warranty**. See [LICENSE](LICENSE) for details.
