@@ -1640,12 +1640,23 @@ class HomeScreen extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                child: Text(
-                  'View all →',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: pal.textSecondary,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'View all',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 16,
+                      color: pal.textSecondary,
+                    ),
+                  ],
                 ),
               ),
             ],

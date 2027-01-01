@@ -719,7 +719,7 @@ class FeedbackService {
   }) async {
     final env = await _readDeviceEnv();
     final ver = updater?.currentVersion ?? '2.2.6';
-    final build = updater?.buildNumber ?? '225';
+    final build = updater?.buildNumber ?? '226';
     final brand = (env['brand'] ?? '').toString().trim();
     final model = (env['model'] ?? 'Android').toString().trim();
     final rel = (env['androidRelease'] ?? '').toString().trim();
@@ -771,8 +771,8 @@ class FeedbackService {
       'generated_at': DateTime.now().toUtc().toIso8601String(),
       'app': {
         'version': updater?.currentVersion ?? '2.2.6',
-        'build': updater?.buildNumber ?? '225',
-        'version_code': updater?.rawInstalledBuild ?? 225,
+        'build': updater?.buildNumber ?? '226',
+        'version_code': updater?.rawInstalledBuild ?? 226,
         'install_source':
             (env['installSource'] ?? 'GitHub / direct install').toString(),
       },
