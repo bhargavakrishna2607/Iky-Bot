@@ -121,4 +121,134 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Iky 2.2.6 — Item 2: Evening wrap-up card after 8 PM', () {
+    testWidgets(
+      'hidden at 19:59, shown at 20:00 with timestamped completions only (no guessed reminders)',
+      (tester) async {
+        final secrets = SecretStoreService(skipPlatformInit: true);
+        final db = LocalDbService(inMemoryOnly: true, secrets: secrets);
+        var fakeNow = DateTime(2027, 1, 1, 19, 59);
+        db.nowOverride = () => fakeNow;
+
+        final email = EmailService(secrets);
+        final cal = CalendarService(secrets, skipPlatformInit: true);
+        final voice = VoiceService(secrets, skipPlatformInit: true);
+        final briefing = BriefingService(db, email, cal);
+        final settings = SettingsProvider(
+          secrets: secrets,
+          db: db,
+          email: email,
+          calendar: cal,
+          voice: voice,
+          skipPlatformInit: true,
+        );
+        await settings.completeOnboarding(name: 'Alex');
+
+        final doneTodo = await db.createTodo(
+          title: 'Send invoice',
+          dueDate: '2027-01-01',
+        );
+        await db.updateTodo(doneTodo!.id, done: true);
+        await db.createTodo(
+          title: 'Review contract',
+          dueDate: '2027-01-01',
+        );
+        await db.createTodo(
+          title: 'Overdue errand',
+          dueDate: '2026-12-30',
+        );
+        final completedRem = await db.createReminder(
+          title: 'Legacy done reminder',
+          dueDate: '2027-01-01 09:00',
+        );
+        final completedRemMap = completedRem['reminder'] as Map;
+        await db.updateReminder(
+          completedRemMap['id'].toString(),
+          isCompleted: true,
+        );
+        await db.createReminder(
+          title: 'Evening meds',
+          dueDate: '2027-01-01 21:00',
+        );
+
+        final tasks = TaskProvider(
+          db: db,
+          briefingService: briefing,
+          emailService: email,
+          calendarService: cal,
+          skipAutoLoad: true,
+        );
+        tasks.nowOverride = fakeNow;
+        await tasks.loadTasks();
+
+        final agent = GeminiAgentService(
+          secrets: secrets,
+          db: db,
+          email: email,
+          calendar: cal,
+          voice: voice,
+          briefing: briefing,
+        );
+        final chat = ChatProvider(
+          db: db,
+          agent: agent,
+          voiceService: voice,
+          taskProvider: tasks,
+          memoryService: MemoryService(db: db, secrets: secrets),
+          skipPlatformInit: true,
+        );
+
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 3.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 19:59 -> hidden
+        await tester.pumpWidget(
+          _wrapHome(
+            db: db,
+            tasks: tasks,
+            settings: settings,
+            chat: chat,
+            voice: voice,
+            briefing: briefing,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const ValueKey<String>('evening_wrap_up_card')),
+          findsNothing,
+        );
+
+        // 20:00 -> visible with exact counts (done=1, NOT counting un-timestamped reminder)
+        fakeNow = DateTime(2027, 1, 1, 20, 0);
+        tasks.nowOverride = fakeNow;
+        await tasks.loadTasks();
+        await tester.pumpWidget(
+          _wrapHome(
+            db: db,
+            tasks: tasks,
+            settings: settings,
+            chat: chat,
+            voice: voice,
+            briefing: briefing,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const ValueKey<String>('evening_wrap_up_card')),
+          findsOneWidget,
+        );
+        expect(find.text('Done today: 1 (to-dos & tasks)'), findsOneWidget);
+        expect(find.text('• Send invoice'), findsOneWidget);
+        expect(find.text('• Legacy done reminder'), findsNothing);
+        expect(find.text('Still pending: 3'), findsOneWidget);
+        expect(find.text('• Review contract'), findsOneWidget);
+        expect(find.text('• Overdue errand'), findsOneWidget);
+        expect(find.text('• Evening meds'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }

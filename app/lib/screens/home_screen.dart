@@ -27,6 +27,148 @@ class HomeScreen extends StatelessWidget {
 
   const HomeScreen({super.key, this.onNavigateTab, this.messengerKey});
 
+  Widget _buildEveningWrapUpCard(BuildContext context, IkyPalette pal) {
+    final tp = context.watch<TaskProvider>();
+    final now = (tp.nowOverride ?? DateTime.now()).toLocal();
+    if (now.hour < 20) return const SizedBox.shrink();
+
+    bool sameDay(DateTime dt) {
+      final local = dt.toLocal();
+      return local.year == now.year &&
+          local.month == now.month &&
+          local.day == now.day;
+    }
+
+    final completedTodoTitles = tp.todos
+        .where((t) => t.done && t.completedAt != null && sameDay(t.completedAt!))
+        .map((t) => t.title)
+        .toList();
+    final completedTaskTitles = tp.tasks
+        .where((t) =>
+            t.isCompleted && t.completedAt != null && sameDay(t.completedAt!))
+        .map((t) => t.title)
+        .toList();
+    final completedTitles = [...completedTodoTitles, ...completedTaskTitles];
+
+    final pendingTodoTitles = tp.todos
+        .where((t) => !t.done && (t.isOverdue(now) || t.isDueOn(now)))
+        .map((t) => t.title)
+        .toList();
+    final pendingReminderTitles = tp.reminders
+        .where((r) {
+          final done = r['is_completed'] == true || r['is_completed'] == 1;
+          if (done) return false;
+          if (TimeFormatter.isReminderOverdue(r, now: now)) return true;
+          final due = TimeFormatter.parseReminderDue(
+            (r['due_date'] ?? '').toString(),
+            now: now,
+          );
+          return due != null && sameDay(due);
+        })
+        .map((r) => (r['title'] ?? 'Reminder').toString())
+        .toList();
+    final pendingTitles = [...pendingTodoTitles, ...pendingReminderTitles];
+
+    final doneCount = completedTitles.length;
+    final pendingCount = pendingTitles.length;
+
+    return Padding(
+      key: const ValueKey<String>('evening_wrap_up_card'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: pal.card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: pal.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: pal.purpleTint,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.nights_stay_outlined,
+                    size: 18,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Evening Wrap-Up',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: pal.textPrimary,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => onNavigateTab?.call(2),
+                  child: const Text('Tasks'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Done today: $doneCount (to-dos & tasks)',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: pal.textPrimary,
+              ),
+            ),
+            if (completedTitles.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              ...completedTitles.take(3).map(
+                    (title) => Text(
+                      '• $title',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                    ),
+                  ),
+            ],
+            const SizedBox(height: 10),
+            Text(
+              'Still pending: $pendingCount',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: pendingCount > 0 ? AppColors.danger : pal.textPrimary,
+              ),
+            ),
+            if (pendingTitles.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              ...pendingTitles.take(3).map(
+                    (title) => Text(
+                      '• $title',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                    ),
+                  ),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  'All clear for tonight.',
+                  style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _triggerQuickChat(BuildContext context, String prompt) {
     final chatProvider = context.read<ChatProvider>();
     onNavigateTab?.call(1);
@@ -973,6 +1115,11 @@ class HomeScreen extends StatelessWidget {
                       ),
                     );
                   },
+                ),
+
+                // Evening wrap-up card (local time >= 8:00 PM; zero notifications/jobs)
+                Builder(
+                  builder: (context) => _buildEveningWrapUpCard(context, pal),
                 ),
 
                 const SizedBox(height: 22),
