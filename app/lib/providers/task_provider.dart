@@ -76,10 +76,23 @@ class TaskProvider extends ChangeNotifier {
   List<ScheduledTask> get todayTasks =>
       _tasks.where((t) => !t.isCompleted && t.isActive).take(5).toList();
 
+  static int _compareTodos(TodoItem a, TodoItem b) {
+    if (a.done != b.done) return a.done ? 1 : -1;
+    if (a.isHighPriority != b.isHighPriority) {
+      return a.isHighPriority ? -1 : 1;
+    }
+    final aDue = a.dueDate ?? '\uffff';
+    final bDue = b.dueDate ?? '\uffff';
+    final dueCmp = aDue.compareTo(bDue);
+    if (dueCmp != 0) return dueCmp;
+    return b.createdAt.compareTo(a.createdAt);
+  }
+
   List<TodoItem> get todos => List.unmodifiable(_todos);
-  List<TodoItem> get activeTodos => _todos.where((t) => !t.done).toList();
+  List<TodoItem> get activeTodos =>
+      _todos.where((t) => !t.done).toList()..sort(_compareTodos);
   List<TodoItem> get overdueTodos =>
-      _todos.where((t) => t.isOverdue(_now())).toList();
+      _todos.where((t) => t.isOverdue(_now())).toList()..sort(_compareTodos);
 
   List<Map<String, dynamic>> get overdueOneTimeReminders {
     final ref = _now();
@@ -300,11 +313,14 @@ class TaskProvider extends ChangeNotifier {
     return true;
   }
   List<TodoItem> get todayTodos =>
-      _todos.where((t) => t.bucket(_now()) == 'today').toList();
+      _todos.where((t) => t.bucket(_now()) == 'today').toList()
+        ..sort(_compareTodos);
   List<TodoItem> get upcomingTodos =>
-      _todos.where((t) => t.bucket(_now()) == 'upcoming').toList();
+      _todos.where((t) => t.bucket(_now()) == 'upcoming').toList()
+        ..sort(_compareTodos);
   List<TodoItem> get noDateTodos =>
-      _todos.where((t) => t.bucket(_now()) == 'no_date').toList();
+      _todos.where((t) => t.bucket(_now()) == 'no_date').toList()
+        ..sort(_compareTodos);
   List<TodoItem> get doneTodos =>
       _todos.where((t) => t.done).toList();
 
@@ -626,6 +642,7 @@ class TaskProvider extends ChangeNotifier {
     bool reminderEnabled = false,
     String? reminderTime,
     bool addToCalendar = false,
+    bool isHighPriority = false,
   }) async {
     final created = await _db.createTodo(
       title: title,
@@ -640,6 +657,7 @@ class TaskProvider extends ChangeNotifier {
                   : _fallbackTodoTime())
               : null),
       addToCalendar: addToCalendar,
+      isHighPriority: isHighPriority,
       caller: 'TaskProvider.addTodo',
     );
     if (created == null) {
@@ -749,6 +767,7 @@ class TaskProvider extends ChangeNotifier {
     bool? reminderEnabled,
     String? reminderTime,
     bool clearReminderTime = false,
+    bool? isHighPriority,
   }) async {
     final next = await _db.updateTodo(
       todoId,
@@ -762,6 +781,7 @@ class TaskProvider extends ChangeNotifier {
       reminderEnabled: reminderEnabled,
       reminderTime: reminderTime,
       clearReminderTime: clearReminderTime,
+      isHighPriority: isHighPriority,
       caller: 'TaskProvider.updateTodoItem',
     );
     if (next == null) return false;
@@ -775,6 +795,15 @@ class TaskProvider extends ChangeNotifier {
     );
     notifyListeners();
     return true;
+  }
+
+  Future<bool> toggleTodoHighPriority(String todoId) async {
+    final existing = await _db.getTodo(todoId);
+    if (existing == null) return false;
+    return updateTodoItem(
+      todoId,
+      isHighPriority: !existing.isHighPriority,
+    );
   }
 
   Future<bool> deleteTodoItem(String todoId) async {

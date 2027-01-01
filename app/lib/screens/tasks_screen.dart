@@ -783,18 +783,42 @@ class _TasksScreenState extends State<TasksScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.title,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: item.done
-                              ? pal.textTertiary
-                              : pal.textPrimary,
-                          decoration: item.done
-                              ? TextDecoration.lineThrough
-                              : TextDecoration.none,
-                        ),
+                      Row(
+                        children: [
+                          if (item.isHighPriority && !item.done)
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.danger.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Text(
+                                'High',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: item.done
+                                    ? pal.textTertiary
+                                    : pal.textPrimary,
+                                decoration: item.done
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       if (dateLabel != null ||
                           item.reminderEnabled ||
@@ -886,6 +910,26 @@ class _TasksScreenState extends State<TasksScreen> {
                     ],
                   ),
                 ),
+                if (!item.done)
+                  IconButton(
+                    key: ValueKey<String>('todo_priority_btn_${item.id}'),
+                    tooltip: item.isHighPriority
+                        ? 'Remove high priority'
+                        : 'Mark high priority',
+                    icon: Icon(
+                      item.isHighPriority
+                          ? Icons.flag_rounded
+                          : Icons.flag_outlined,
+                      size: 20,
+                      color: item.isHighPriority
+                          ? AppColors.danger
+                          : pal.textTertiary,
+                    ),
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      taskProvider.toggleTodoHighPriority(item.id);
+                    },
+                  ),
                 IconButton(
                   tooltip: 'Delete to-do',
                   icon: Icon(Icons.delete_outline_rounded,
@@ -1939,6 +1983,7 @@ class _TodosSheetHelper {
     bool reminderEnabled = false;
     String reminderTime = settings.defaultTodoReminderHhMm;
     bool addToCalendar = false;
+    bool isHighPriority = false;
     String? validationError;
 
     showModalBottomSheet(
@@ -2022,7 +2067,22 @@ class _TodosSheetHelper {
                               hintText: 'Topics, room, or extra info',
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 4),
+                            title: const Text('High priority',
+                                style: TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text(
+                              'Pinned to the top of its list',
+                              style: TextStyle(
+                                  fontSize: 12.5, color: pal.textSecondary),
+                            ),
+                            value: isHighPriority,
+                            onChanged: (v) =>
+                                setModalState(() => isHighPriority = v),
+                          ),
+                          const SizedBox(height: 8),
                           Text(
                             'Due date (optional)',
                             style: TextStyle(
@@ -2205,6 +2265,7 @@ class _TodosSheetHelper {
                                       reminderTime:
                                           reminderEnabled ? reminderTime : null,
                                       addToCalendar: addToCalendar,
+                                      isHighPriority: isHighPriority,
                                     );
                                 if (res['ok'] == true) {
                                   if (ctx.mounted) Navigator.pop(ctx);

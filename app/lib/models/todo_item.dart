@@ -12,6 +12,7 @@ class TodoItem {
   final bool addToCalendar;
   final String? calendarId;
   final String? calendarEventId;
+  final bool isHighPriority;
 
   const TodoItem({
     required this.id,
@@ -27,6 +28,7 @@ class TodoItem {
     this.addToCalendar = false,
     this.calendarId,
     this.calendarEventId,
+    this.isHighPriority = false,
   });
 
   DateTime? get dueDateParsed {
@@ -108,6 +110,7 @@ class TodoItem {
     String? calendarId,
     String? calendarEventId,
     bool clearCalendarLink = false,
+    bool? isHighPriority,
   }) {
     return TodoItem(
       id: id ?? this.id,
@@ -124,6 +127,7 @@ class TodoItem {
       calendarId: clearCalendarLink ? null : (calendarId ?? this.calendarId),
       calendarEventId:
           clearCalendarLink ? null : (calendarEventId ?? this.calendarEventId),
+      isHighPriority: isHighPriority ?? this.isHighPriority,
     );
   }
 
@@ -142,6 +146,7 @@ class TodoItem {
       'add_to_calendar': addToCalendar ? 1 : 0,
       'calendar_id': calendarId,
       'calendar_event_id': calendarEventId,
+      'is_high_priority': isHighPriority ? 1 : 0,
     };
   }
 
@@ -149,6 +154,7 @@ class TodoItem {
     final doneRaw = m['done'];
     final remRaw = m['reminder_enabled'];
     final calRaw = m['add_to_calendar'];
+    final prioRaw = m['is_high_priority'];
     return TodoItem(
       id: (m['id'] ?? '').toString(),
       title: (m['title'] ?? '').toString(),
@@ -179,6 +185,7 @@ class TodoItem {
           (m['calendar_event_id']?.toString().trim().isNotEmpty ?? false)
               ? m['calendar_event_id'].toString().trim()
               : null,
+      isHighPriority: prioRaw == true || prioRaw == 1,
     );
   }
 }

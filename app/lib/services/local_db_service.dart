@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -71,7 +72,10 @@ class UpgradeCheckResult {
 class LocalDbService {
   static const String _legacyDbName = 'iky_bot_standalone.db';
   static const String _dbName = 'iky_bot_encrypted.db';
-  static const int _dbVersion = 10;
+  static const int _dbVersion = 11;
+  /// Serializes open/migration operations across multiple LocalDbService
+  /// instances targeting the same file path in the same Dart isolate/process.
+  static final Map<String, Future<void>> _inProcessPathLocks = {};
   /// Use per-instance native SQLite connections so background isolates
   /// (WorkManager, alarms, notification actions) never share or close the UI
   /// isolate's database handle via sqflite_sqlcipher's static path cache.
@@ -331,10 +335,32 @@ class LocalDbService {
     }
   }
 
+  Future<T> _withInProcessPathLock<T>(
+    String dbPath,
+    Future<T> Function() action,
+  ) async {
+    final prev = _inProcessPathLocks[dbPath];
+    final completer = Completer<void>();
+    _inProcessPathLocks[dbPath] = completer.future;
+    if (prev != null) {
+      try {
+        await prev;
+      } catch (_) {}
+    }
+    try {
+      return await action();
+    } finally {
+      completer.complete();
+      if (identical(_inProcessPathLocks[dbPath], completer.future)) {
+        _inProcessPathLocks.remove(dbPath);
+      }
+    }
+  }
+
   Future<File?> _acquireCrossIsolateLock(String dbDir) async {
     if (openDatabaseOverride != null) return null;
     final lockFile = File(p.join(dbDir, 'iky_db_open.lock'));
-    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (true) {
       try {
         if (!await lockFile.parent.exists()) {
@@ -349,7 +375,7 @@ class LocalDbService {
           if (await lockFile.exists()) {
             final stat = await lockFile.stat();
             if (DateTime.now().difference(stat.modified) >
-                const Duration(seconds: 10)) {
+                const Duration(seconds: 20)) {
               await lockFile.delete();
               continue;
             }
@@ -522,6 +548,7 @@ class LocalDbService {
         await _runV8ExchangeAndIndexMigration(db);
         await _runV9ReminderTombstoneMigration(db);
         await _runV10ReminderLinkMigration(db);
+        await _runV11TodoPriorityMigration(db);
         await db.insert('meta_flags', {
           'key': _flagLegacyPurged,
           'value': '1',
@@ -562,6 +589,9 @@ class LocalDbService {
         if (oldVersion < 10) {
           await _runV10ReminderLinkMigration(db);
         }
+        if (oldVersion < 11) {
+          await _runV11TodoPriorityMigration(db);
+        }
         await db.insert(
           'meta_flags',
           {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
@@ -599,6 +629,7 @@ class LocalDbService {
         await _runV8ExchangeAndIndexMigration(db);
         await _runV9ReminderTombstoneMigration(db);
         await _runV10ReminderLinkMigration(db);
+        await _runV11TodoPriorityMigration(db);
         await db.insert(
           'meta_flags',
           {'key': _flagSchemaVerified, 'value': '$_dbVersion'},
@@ -620,8 +651,9 @@ class LocalDbService {
     final bakPath = '$dbPath.bak';
     final legacyPath = p.join(dbDir, _legacyDbName);
 
-    final lockFile = await _acquireCrossIsolateLock(dbDir);
-    try {
+    return _withInProcessPathLock(dbPath, () async {
+      final lockFile = await _acquireCrossIsolateLock(dbDir);
+      try {
       final encryptedExisted = await _pathExists(dbPath);
       final dbKey = await _resolveDbKey(dbFileExists: encryptedExisted);
 
@@ -722,6 +754,11 @@ class LocalDbService {
             'Pre-migration fallback restore failed (${migRestoreErr.runtimeType}).',
           );
         }
+        // Never fall through to destructive fresh-DB recovery after a failed
+        // migration on an existing database — keep files untouched and throw.
+        if (opened == null) {
+          throw lastErr ?? StateError('Migration failed and backup could not be opened.');
+        }
       }
 
       if (opened == null) {
@@ -783,9 +820,10 @@ class LocalDbService {
 
       StartupTrace.instance.mark('sqlcipher_open');
       return opened;
-    } finally {
-      await _releaseCrossIsolateLock(lockFile);
-    }
+      } finally {
+        await _releaseCrossIsolateLock(lockFile);
+      }
+    });
   }
 
   Future<void> _migrateUnencryptedLegacyDb(
@@ -962,9 +1000,26 @@ class LocalDbService {
         reminder_time TEXT,
         add_to_calendar INTEGER NOT NULL DEFAULT 0,
         calendar_id TEXT,
-        calendar_event_id TEXT
+        calendar_event_id TEXT,
+        is_high_priority INTEGER NOT NULL DEFAULT 0
       )
     ''');
+  }
+
+  /// Idempotent v11 migration adding `todos.is_high_priority` (default 0).
+  Future<void> _runV11TodoPriorityMigration(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(todos)');
+    final names = cols.map((c) => (c['name'] ?? '').toString()).toSet();
+    if (names.isEmpty || names.contains('is_high_priority')) return;
+    try {
+      await db.execute(
+        'ALTER TABLE todos ADD COLUMN is_high_priority INTEGER NOT NULL DEFAULT 0',
+      );
+    } catch (e) {
+      if (!e.toString().toLowerCase().contains('duplicate column')) {
+        rethrow;
+      }
+    }
   }
 
   Future<void> _runV8ExchangeAndIndexMigration(Database db) async {
@@ -3265,12 +3320,24 @@ class LocalDbService {
     await initializeAndSeed();
     List<TodoItem> items;
     if (inMemoryOnly) {
-      items = List<TodoItem>.from(_memTodos);
+      items = List<TodoItem>.from(_memTodos)
+        ..sort((a, b) {
+          if (a.done != b.done) return a.done ? 1 : -1;
+          if (a.isHighPriority != b.isHighPriority) {
+            return a.isHighPriority ? -1 : 1;
+          }
+          final aDue = a.dueDate ?? '\uffff';
+          final bDue = b.dueDate ?? '\uffff';
+          final dueCmp = aDue.compareTo(bDue);
+          if (dueCmp != 0) return dueCmp;
+          return b.createdAt.compareTo(a.createdAt);
+        });
     } else {
       final rows = await _runWithDb(
         (db) => db.query(
           'todos',
-          orderBy: 'done ASC, due_date IS NULL ASC, due_date ASC, created_at DESC',
+          orderBy:
+              'done ASC, is_high_priority DESC, due_date IS NULL ASC, due_date ASC, created_at DESC',
         ),
       );
       items = rows.map(TodoItem.fromMap).toList();
@@ -3322,6 +3389,7 @@ class LocalDbService {
     bool addToCalendar = false,
     String? calendarId,
     String? calendarEventId,
+    bool isHighPriority = false,
     String caller = 'user',
   }) async {
     await initializeAndSeed();
@@ -3347,6 +3415,7 @@ class LocalDbService {
       addToCalendar: addToCalendar,
       calendarId: calendarId,
       calendarEventId: calendarEventId,
+      isHighPriority: isHighPriority,
     );
 
     if (inMemoryOnly) {
@@ -3390,6 +3459,7 @@ class LocalDbService {
     String? calendarId,
     String? calendarEventId,
     bool clearCalendarLink = false,
+    bool? isHighPriority,
     String caller = 'user',
   }) async {
     await initializeAndSeed();
@@ -3421,6 +3491,7 @@ class LocalDbService {
       calendarId: calendarId,
       calendarEventId: calendarEventId,
       clearCalendarLink: clearCalendarLink,
+      isHighPriority: isHighPriority,
     );
 
     if (inMemoryOnly) {
