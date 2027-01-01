@@ -80,8 +80,8 @@ class WhatsNewManifest {
         .where((h) => h.title.isNotEmpty)
         .toList();
     return WhatsNewManifest(
-      version: (decoded['version'] ?? '2.2.5').toString(),
-      title: (decoded['title'] ?? "What's new in 2.2.5").toString(),
+      version: (decoded['version'] ?? '2.2.6').toString(),
+      title: (decoded['title'] ?? "What's new in 2.2.6").toString(),
       highlights: list,
     );
   }
@@ -92,22 +92,29 @@ class WhatsNewManifest {
       return parseJson(raw);
     } catch (_) {
       return const WhatsNewManifest(
-        version: '2.2.5',
-        title: "What's new in 2.2.5",
+        version: '2.2.6',
+        title: "What's new in 2.2.6",
         highlights: [
           WhatsNewHighlight(
-            id: 'reliable_local_db',
-            iconKey: 'check',
-            title: 'Reliable saved tasks & reminders',
+            id: 'evening_wrap_and_subtitle',
+            iconKey: 'sparkles',
+            title: 'Evening Wrap-Up & cleaner Home briefing',
             description:
-                'Background sync and reminder actions now use separate database connections so they can no longer close the app database while you are asking about your tasks.',
+                'After 8 PM, Home shows a quiet Evening Wrap-Up card with timestamped completions and pending items. The briefing subtitle now wraps cleanly to two lines.',
           ),
           WhatsNewHighlight(
-            id: 'safe_reopen_friendly_errors',
-            iconKey: 'sparkles',
-            title: 'Automatic safe recovery & clearer errors',
+            id: 'move_overdue_and_priority',
+            iconKey: 'check',
+            title: 'Move all overdue & High priority to-dos',
             description:
-                'If the database handle ever closes unexpectedly, Iky reopens it safely in place without touching your data and shows friendly messages instead of raw error codes.',
+                'Move one-time overdue items to tomorrow in one tap while keeping original times (date-only stays date-only) with a single Undo, and flag urgent to-dos so they stay at the top.',
+          ),
+          WhatsNewHighlight(
+            id: 'chat_history_message_search',
+            iconKey: 'chat',
+            title: 'Deeper on-device chat search',
+            description:
+                'Search across older message text right on your phone, with % and _ treated as normal text.',
           ),
         ],
       );

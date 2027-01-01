@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.6] - 2027-01-01
+
+### Added
+- **Evening Wrap-Up card (Home, after 8 PM)**: Quiet on-device summary showing timestamped items completed today (`todos` and `tasks` — does not guess un-timestamped standalone reminders) and still-pending overdue/due-today items, with zero new notifications or background jobs.
+- **Move all overdue to tomorrow**: One-tap bulk move for one-time overdue to-dos and reminders behind a confirmation dialog. Preserves each item's original clock time, keeps date-only items strictly date-only, skips recurring reminders, cancels old alarms before rescheduling, keeps ID-linked to-dos in sync, and supports a single 6-second **Undo** restoring every item verbatim.
+- **High priority flag for to-dos (DB `v10 → v11`)**: Added `is_high_priority` (idempotent `ALTER TABLE` migration with in-process + cross-isolate locking and non-destructive failure recovery), **High** badge, 1-tap flag toggle, New To-do sheet switch, and priority-first sorting inside every bucket.
+- **Deeper on-device Chat History search**: Searches older local message contents via parameterized SQLite `LIKE ... ESCAPE '\'` (treating `%` and `_` as literal text), displays matching snippet previews, and opens the tapped conversation.
+- **README screenshots**: Added real dark-mode screenshots (`Home`, `Chat`, `Email summary`, `Tasks`, `Iky Live`) rendered with fake sample data (`Alex`, `example.com`) and real fonts/icons in `docs/screenshots/`.
+
+### Fixed
+- **Home briefing subtitle**: Wrapped `"Mail, schedule & priorities"` onto two lines so it no longer clips on narrow phones or larger text sizes.
+
 ## [2.2.5] - 2026-12-29
 
 ### Fixed

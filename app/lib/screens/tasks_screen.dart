@@ -610,34 +610,43 @@ class _TasksScreenState extends State<TasksScreen> {
     bool isAlert = false,
     Widget? trailing,
   }) {
+    final titleGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: isAlert ? AppColors.danger : pal.textSecondary,
+            letterSpacing: 0.3,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '$count',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: isAlert ? AppColors.danger : pal.textTertiary,
+          ),
+        ),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8, top: 4),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: isAlert ? AppColors.danger : pal.textSecondary,
-              letterSpacing: 0.3,
+      child: trailing == null
+          ? titleGroup
+          : SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 2,
+                children: [titleGroup, trailing],
+              ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            '$count',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: isAlert ? AppColors.danger : pal.textTertiary,
-            ),
-          ),
-          if (trailing != null) ...[
-            const Spacer(),
-            trailing,
-          ],
-        ],
-      ),
     );
   }
 
@@ -1025,34 +1034,40 @@ class _TasksScreenState extends State<TasksScreen> {
           if (overdueRemCount > 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-              child: Row(
-                children: [
-                  Text(
-                    '$overdueRemCount overdue',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.danger,
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 2,
+                  children: [
+                    Text(
+                      '$overdueRemCount overdue',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.danger,
+                      ),
                     ),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    key: const ValueKey<String>(
-                        'move_all_overdue_reminders_btn'),
-                    onPressed: () =>
-                        _confirmAndMoveAllOverdue(context, taskProvider),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    TextButton(
+                      key: const ValueKey<String>(
+                          'move_all_overdue_reminders_btn'),
+                      onPressed: () =>
+                          _confirmAndMoveAllOverdue(context, taskProvider),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Move all to tomorrow',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
-                    child: const Text(
-                      'Move all to tomorrow',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           Expanded(

@@ -16,20 +16,20 @@ void main() {
   });
 
   group('v2.1.0 Phase 5 — Release 2.1.0+215, What\'s New & DB Preservation', () {
-    test('Bundled assets/whats_new.json parses current v2.2.5 release highlights', () async {
+    test('Bundled assets/whats_new.json parses current v2.2.6 release highlights', () async {
       final manifest = await WhatsNewManifest.loadBundled();
-      expect(manifest.version, '2.2.5');
+      expect(manifest.version, '2.2.6');
       expect(
         manifest.title,
-        'Reliable local database access & clearer error messages',
+        'Evening Wrap-Up, bulk overdue move, High priority to-dos & message search',
       );
       expect(manifest.highlights.length, 3);
       expect(
         manifest.highlights.map((h) => h.id),
         containsAll([
-          'isolated_db_handles',
-          'safe_db_reopen',
-          'friendly_chat_errors',
+          'evening_wrap_and_subtitle',
+          'move_overdue_and_priority',
+          'chat_history_message_search',
         ]),
       );
     });

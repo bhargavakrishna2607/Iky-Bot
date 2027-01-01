@@ -1,28 +1,28 @@
 {
-  "version": "2.2.5",
-  "title": "Reliable local database access & clearer error messages",
+  "version": "2.2.6",
+  "title": "Evening Wrap-Up, bulk overdue move, High priority to-dos & message search",
   "highlights": [
     {
-      "id": "isolated_db_handles",
-      "icon": "check",
-      "title": "Background sync won't interrupt your tasks",
-      "description": "Background workers, alarms, and notification actions now open their own database handles instead of sharing and closing the UI connection.",
-      "tryItLabel": null,
-      "tryItAction": null
-    },
-    {
-      "id": "safe_db_reopen",
+      "id": "evening_wrap_and_subtitle",
       "icon": "sparkles",
-      "title": "Automatic safe recovery",
-      "description": "If a database connection ever closes unexpectedly, Iky reopens the existing file safely with a single synchronized open and retries without deleting or recreating your data.",
+      "title": "Evening Wrap-Up & wrapped briefing subtitle",
+      "description": "After 8 PM, Home shows a quiet Evening Wrap-Up card with timestamped completions (to-dos & tasks) and still-pending items. No new notifications or background jobs.",
       "tryItLabel": null,
       "tryItAction": null
     },
     {
-      "id": "friendly_chat_errors",
+      "id": "move_overdue_and_priority",
+      "icon": "check",
+      "title": "Move all overdue & High priority to-dos",
+      "description": "Move one-time overdue items to tomorrow keeping original times (date-only stays date-only), skipping recurring reminders, with one Undo — and pin urgent to-dos first.",
+      "tryItLabel": null,
+      "tryItAction": null
+    },
+    {
+      "id": "chat_history_message_search",
       "icon": "chat",
-      "title": "Friendly error messages",
-      "description": "Local read errors now show calm, plain-language messages in chat while keeping technical details inside the hidden diagnostic log.",
+      "title": "Full on-device chat history search",
+      "description": "Search older messages right on your device (with % and _ matched literally) and tap any result to jump straight to that conversation.",
       "tryItLabel": null,
       "tryItAction": null
     }
