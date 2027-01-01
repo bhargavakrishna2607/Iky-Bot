@@ -553,7 +553,29 @@ class _TasksScreenState extends State<TasksScreen> {
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
         children: [
           if (overdue.isNotEmpty) ...[
-            _todoGroupHeader(pal, 'Overdue', overdue.length, isAlert: true),
+            _todoGroupHeader(
+              pal,
+              'Overdue',
+              overdue.length,
+              isAlert: true,
+              trailing: taskProvider.overdueOneTimeCount > 0
+                  ? TextButton(
+                      key: const ValueKey<String>('move_all_overdue_todos_btn'),
+                      onPressed: () =>
+                          _confirmAndMoveAllOverdue(context, taskProvider),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Move all to tomorrow',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    )
+                  : null,
+            ),
             ...overdue.map((t) => _todoRow(pal, t, taskProvider, settings)),
             const SizedBox(height: 10),
           ],
@@ -586,6 +608,7 @@ class _TasksScreenState extends State<TasksScreen> {
     String label,
     int count, {
     bool isAlert = false,
+    Widget? trailing,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8, top: 4),
@@ -609,9 +632,60 @@ class _TasksScreenState extends State<TasksScreen> {
               color: isAlert ? AppColors.danger : pal.textTertiary,
             ),
           ),
+          if (trailing != null) ...[
+            const Spacer(),
+            trailing,
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _confirmAndMoveAllOverdue(
+    BuildContext context,
+    TaskProvider taskProvider,
+  ) async {
+    final count = taskProvider.overdueOneTimeCount;
+    if (count == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Move overdue items to tomorrow?'),
+        content: Text(
+          'Moves $count one-time overdue ${count == 1 ? 'item' : 'items'} to tomorrow while keeping each item\'s original time (date-only items stay date-only). Recurring reminders are skipped.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Move to tomorrow'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final snapshot = await taskProvider.moveAllOverdueToTomorrow();
+    if (snapshot.isEmpty || !context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          content: Text(
+            'Moved $count overdue ${count == 1 ? 'item' : 'items'} to tomorrow',
+          ),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              taskProvider.undoMoveOverdueToTomorrow(snapshot);
+            },
+          ),
+        ),
+      );
   }
 
   Widget _todoRow(
@@ -899,12 +973,49 @@ class _TasksScreenState extends State<TasksScreen> {
       );
     }
 
+    final overdueRemCount = taskProvider.overdueOneTimeReminders.length;
     return RefreshIndicator(
       onRefresh: taskProvider.loadTasks,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-        itemCount: rems.length,
-        itemBuilder: (_, idx) {
+      child: Column(
+        children: [
+          if (overdueRemCount > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Row(
+                children: [
+                  Text(
+                    '$overdueRemCount overdue',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    key: const ValueKey<String>(
+                        'move_all_overdue_reminders_btn'),
+                    onPressed: () =>
+                        _confirmAndMoveAllOverdue(context, taskProvider),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'Move all to tomorrow',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+              itemCount: rems.length,
+              itemBuilder: (_, idx) {
           final rem = rems[idx];
           final id = (rem['id'] ?? '').toString();
           final title = (rem['title'] ?? 'Reminder').toString();
@@ -1084,6 +1195,9 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
           );
         },
+      ),
+          ),
+        ],
       ),
     );
   }

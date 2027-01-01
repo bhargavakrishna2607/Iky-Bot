@@ -13,6 +13,19 @@ import '../services/local_notification_service.dart';
 import '../services/voice_service.dart';
 import '../utils/time_formatter.dart';
 
+class OverdueMoveSnapshot {
+  final List<TodoItem> originalTodos;
+  final List<Map<String, dynamic>> originalReminders;
+
+  const OverdueMoveSnapshot({
+    this.originalTodos = const [],
+    this.originalReminders = const [],
+  });
+
+  int get totalCount => originalTodos.length + originalReminders.length;
+  bool get isEmpty => totalCount == 0;
+}
+
 class TaskProvider extends ChangeNotifier {
   final LocalDbService _db;
   final LocalNotificationService? _localNotifications;
@@ -67,6 +80,225 @@ class TaskProvider extends ChangeNotifier {
   List<TodoItem> get activeTodos => _todos.where((t) => !t.done).toList();
   List<TodoItem> get overdueTodos =>
       _todos.where((t) => t.isOverdue(_now())).toList();
+
+  List<Map<String, dynamic>> get overdueOneTimeReminders {
+    final ref = _now();
+    return _reminders
+        .where((r) => TimeFormatter.isReminderOverdue(r, now: ref))
+        .toList();
+  }
+
+  List<Map<String, dynamic>> get unlinkedOverdueOneTimeReminders {
+    final overdueTodoIds = overdueTodos.map((t) => t.id).toSet();
+    return overdueOneTimeReminders.where((r) {
+      final linkId = (r['linked_item_id'] ?? '').toString().trim();
+      final linkType = (r['linked_item_type'] ?? '').toString().trim();
+      return !(linkType == 'todo' && overdueTodoIds.contains(linkId));
+    }).toList();
+  }
+
+  int get overdueOneTimeCount =>
+      overdueTodos.length + unlinkedOverdueOneTimeReminders.length;
+
+  /// Moves [rawDue] onto [targetYmd] while preserving its original clock time,
+  /// and keeping date-only values strictly date-only.
+  static String moveReminderDueToDayPreservingTime(
+    String rawDue,
+    String targetYmd,
+  ) {
+    final trimmed = rawDue.trim();
+    if (RegExp(r'\d{1,2}:\d{2}').hasMatch(trimmed)) {
+      final tod = TimeFormatter.parseTime(trimmed);
+      if (tod != null) {
+        final hh = tod.hour.toString().padLeft(2, '0');
+        final mm = tod.minute.toString().padLeft(2, '0');
+        return '$targetYmd $hh:$mm';
+      }
+    }
+    return targetYmd;
+  }
+
+  /// Moves every one-time overdue to-do and reminder to tomorrow while keeping
+  /// each item's original time (date-only stays date-only), skipping recurring
+  /// reminders, cancelling old alarms first, and keeping linked to-dos synced.
+  /// Returns an [OverdueMoveSnapshot] so a single Undo restores everything.
+  Future<OverdueMoveSnapshot> moveAllOverdueToTomorrow() async {
+    final now = _now().toLocal();
+    final tomorrowYmd =
+        DateFormat('yyyy-MM-dd').format(DateTime(now.year, now.month, now.day + 1));
+
+    final todosToMove = List<TodoItem>.from(overdueTodos);
+    final movedTodoIds = todosToMove.map((t) => t.id).toSet();
+
+    // Capture linked active reminders for moved to-dos + unlinked overdue reminders
+    final remindersToMove = <Map<String, dynamic>>[];
+    final seenRemIds = <String>{};
+    for (final rem in _reminders) {
+      final id = (rem['id'] ?? '').toString();
+      if (id.isEmpty || seenRemIds.contains(id)) continue;
+      final done = rem['is_completed'] == true || rem['is_completed'] == 1;
+      if (done) continue;
+      final linkId = (rem['linked_item_id'] ?? '').toString().trim();
+      final linkType = (rem['linked_item_type'] ?? '').toString().trim();
+      final isLinkedToMovedTodo =
+          linkType == 'todo' && movedTodoIds.contains(linkId);
+      final isOverdueOneTime = TimeFormatter.isReminderOverdue(rem, now: now);
+      if (isLinkedToMovedTodo || isOverdueOneTime) {
+        seenRemIds.add(id);
+        remindersToMove.add(Map<String, dynamic>.from(rem));
+      }
+    }
+
+    if (todosToMove.isEmpty && remindersToMove.isEmpty) {
+      return const OverdueMoveSnapshot();
+    }
+
+    for (final todo in todosToMove) {
+      await _localNotifications?.cancelTodoReminder(
+        todo.id,
+        todoTitle: todo.title,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+      final updated = await _db.updateTodo(
+        todo.id,
+        dueDate: tomorrowYmd,
+        dueTime: todo.dueTime,
+        clearDueTime: todo.dueTime == null,
+        reminderTime: todo.reminderTime,
+        clearReminderTime: todo.reminderTime == null,
+        caller: 'TaskProvider.moveAllOverdueToTomorrow',
+      );
+      if (updated != null && updated.reminderEnabled) {
+        await _localNotifications?.scheduleTodoReminder(
+          updated,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+          userName: _safeUserName(),
+          fallbackTime: _fallbackTodoTime(),
+        );
+      }
+    }
+
+    for (final rem in remindersToMove) {
+      final remId = (rem['id'] ?? '').toString();
+      final title = (rem['title'] ?? 'Reminder').toString();
+      final origDue = (rem['due_date'] ?? '').toString();
+      final nextDue = moveReminderDueToDayPreservingTime(origDue, tomorrowYmd);
+      await _localNotifications?.cancelChatReminder(
+        remId,
+        title: title,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+      await _db.updateReminder(
+        remId,
+        dueDate: nextDue,
+        isCompleted: false,
+        caller: 'TaskProvider.moveAllOverdueToTomorrow',
+      );
+      await _localNotifications?.scheduleChatReminder(
+        reminderId: remId,
+        title: title,
+        dueDateIsoOrYmd: nextDue,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+        userName: _safeUserName(),
+        fallbackTime: _fallbackTodoTime(),
+        allowImmediateFallback: false,
+        nowOverride: now,
+      );
+    }
+
+    _todos = List<TodoItem>.from(await _db.listTodos());
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return OverdueMoveSnapshot(
+      originalTodos: todosToMove,
+      originalReminders: remindersToMove,
+    );
+  }
+
+  /// Restores every to-do and reminder from [snapshot] back to its exact
+  /// original date/time and alarm state (never rings past items immediately).
+  Future<bool> undoMoveOverdueToTomorrow(OverdueMoveSnapshot snapshot) async {
+    if (snapshot.isEmpty) return false;
+    final now = _now().toLocal();
+
+    for (final orig in snapshot.originalTodos) {
+      await _localNotifications?.cancelTodoReminder(
+        orig.id,
+        todoTitle: orig.title,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+      final restored = await _db.updateTodo(
+        orig.id,
+        dueDate: orig.dueDate,
+        clearDueDate: orig.dueDate == null,
+        dueTime: orig.dueTime,
+        clearDueTime: orig.dueTime == null,
+        reminderTime: orig.reminderTime,
+        clearReminderTime: orig.reminderTime == null,
+        reminderEnabled: orig.reminderEnabled,
+        done: orig.done,
+        caller: 'TaskProvider.undoMoveOverdueToTomorrow',
+      );
+      if (restored != null && !restored.done && restored.reminderEnabled) {
+        final origFire = restored.dueDateTimeLocal;
+        if (origFire != null && origFire.isAfter(now)) {
+          await _localNotifications?.scheduleTodoReminder(
+            restored,
+            voiceService: _voiceService,
+            spokenName: _safeSpokenName(),
+            userName: _safeUserName(),
+            fallbackTime: _fallbackTodoTime(),
+          );
+        }
+      }
+    }
+
+    for (final rem in snapshot.originalReminders) {
+      final remId = (rem['id'] ?? '').toString();
+      final title = (rem['title'] ?? 'Reminder').toString();
+      final origDue = (rem['due_date'] ?? 'Upcoming').toString();
+      final wasDone = rem['is_completed'] == true || rem['is_completed'] == 1;
+      await _localNotifications?.cancelChatReminder(
+        remId,
+        title: title,
+        voiceService: _voiceService,
+        spokenName: _safeSpokenName(),
+      );
+      await _db.updateReminder(
+        remId,
+        dueDate: origDue,
+        isCompleted: wasDone,
+        caller: 'TaskProvider.undoMoveOverdueToTomorrow',
+      );
+      if (!wasDone) {
+        await _localNotifications?.scheduleChatReminder(
+          reminderId: remId,
+          title: title,
+          dueDateIsoOrYmd: origDue,
+          voiceService: _voiceService,
+          spokenName: _safeSpokenName(),
+          userName: _safeUserName(),
+          fallbackTime: _fallbackTodoTime(),
+          allowImmediateFallback: false,
+          nowOverride: now,
+        );
+      }
+    }
+
+    _todos = List<TodoItem>.from(await _db.listTodos());
+    _reminders = List<Map<String, dynamic>>.from(
+      await _db.listReminders(includeCompleted: true),
+    );
+    notifyListeners();
+    return true;
+  }
   List<TodoItem> get todayTodos =>
       _todos.where((t) => t.bucket(_now()) == 'today').toList();
   List<TodoItem> get upcomingTodos =>

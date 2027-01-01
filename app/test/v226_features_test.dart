@@ -4,11 +4,13 @@ import 'package:iky_bot/providers/chat_provider.dart';
 import 'package:iky_bot/providers/settings_provider.dart';
 import 'package:iky_bot/providers/task_provider.dart';
 import 'package:iky_bot/screens/home_screen.dart';
+import 'package:iky_bot/screens/tasks_screen.dart';
 import 'package:iky_bot/services/briefing_service.dart';
 import 'package:iky_bot/services/calendar_service.dart';
 import 'package:iky_bot/services/email_service.dart';
 import 'package:iky_bot/services/gemini_agent_service.dart';
 import 'package:iky_bot/services/local_db_service.dart';
+import 'package:iky_bot/services/local_notification_service.dart';
 import 'package:iky_bot/services/memory_service.dart';
 import 'package:iky_bot/services/secret_store_service.dart';
 import 'package:iky_bot/services/voice_service.dart';
@@ -248,6 +250,163 @@ void main() {
         expect(find.text('• Overdue errand'), findsOneWidget);
         expect(find.text('• Evening meds'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Iky 2.2.6 — Item 3: Move all overdue to tomorrow with one Undo', () {
+    testWidgets(
+      'preserves times, keeps date-only date-only, skips recurring, syncs linked to-do, cancels before schedule, and undoes all in one tap',
+      (tester) async {
+        final secrets = SecretStoreService(skipPlatformInit: true);
+        final db = LocalDbService(inMemoryOnly: true, secrets: secrets);
+        final fixedNow = DateTime(2027, 1, 1, 11, 30);
+        db.nowOverride = () => fixedNow;
+
+        final notifs = LocalNotificationService(skipPlatformInit: true);
+        final email = EmailService(secrets);
+        final cal = CalendarService(secrets, skipPlatformInit: true);
+        final voice = VoiceService(secrets, skipPlatformInit: true);
+        final briefing = BriefingService(db, email, cal);
+        final settings = SettingsProvider(
+          secrets: secrets,
+          db: db,
+          email: email,
+          calendar: cal,
+          voice: voice,
+          skipPlatformInit: true,
+        );
+        await settings.completeOnboarding(name: 'Alex');
+
+        final timedTodo = await db.createTodo(
+          title: 'Dentist call',
+          dueDate: '2026-12-29',
+          dueTime: '14:30',
+          reminderEnabled: true,
+          reminderTime: '14:30',
+        );
+        final dateOnlyTodo = await db.createTodo(
+          title: 'Clean desk',
+          dueDate: '2026-12-28',
+        );
+        final linkedRem = await db.createReminder(
+          title: 'Dentist call',
+          dueDate: '2026-12-29 14:30',
+          linkedItemId: timedTodo!.id,
+          linkedItemType: 'todo',
+        );
+        final timedRem = await db.createReminder(
+          title: 'Pay rent',
+          dueDate: '2026-12-30 18:15',
+        );
+        final dateOnlyRem = await db.createReminder(
+          title: 'Renew library book',
+          dueDate: '2026-12-27',
+        );
+        final recurringRem = await db.createReminder(
+          title: 'Daily vitamins',
+          dueDate: '2026-12-25 08:00 daily',
+        );
+
+        final tasks = TaskProvider(
+          db: db,
+          localNotifications: notifs,
+          briefingService: briefing,
+          emailService: email,
+          calendarService: cal,
+          skipAutoLoad: true,
+        );
+        tasks.nowOverride = fixedNow;
+        await tasks.loadTasks();
+
+        expect(tasks.overdueOneTimeCount, 4);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: tasks),
+              ChangeNotifierProvider.value(value: settings),
+              ChangeNotifierProvider.value(value: voice),
+              Provider.value(value: db),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const TasksScreen(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('move_all_overdue_todos_btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Move overdue items to tomorrow?'), findsOneWidget);
+        expect(find.textContaining('Moves 4 one-time overdue items'), findsOneWidget);
+
+        await tester.tap(find.text('Move to tomorrow'));
+        await tester.pumpAndSettle();
+
+        // Check every moved item preserved its exact time / date-only format
+        final movedTimed = await db.getTodo(timedTodo.id);
+        final movedDateOnly = await db.getTodo(dateOnlyTodo!.id);
+        expect(movedTimed!.dueDate, '2027-01-02');
+        expect(movedTimed.dueTime, '14:30');
+        expect(movedTimed.reminderTime, '14:30');
+        expect(movedDateOnly!.dueDate, '2027-01-02');
+        expect(movedDateOnly.dueTime, isNull);
+
+        final remsAfterMove = await db.listReminders(includeCompleted: true);
+        Map<String, dynamic> remById(String id) =>
+            remsAfterMove.firstWhere((r) => r['id'] == id);
+        expect(
+          remById((linkedRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2027-01-02 14:30',
+        );
+        expect(
+          remById((timedRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2027-01-02 18:15',
+        );
+        expect(
+          remById((dateOnlyRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2027-01-02',
+        );
+        expect(
+          remById((recurringRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2026-12-25 08:00 daily',
+        );
+        // 3 pre-update cancels + 3 internal cancel-before-schedule inside scheduleChatReminder
+        expect(notifs.debugChatCancelCount, 6);
+        expect(notifs.debugChatScheduleCount, 3);
+
+        // One Undo restores every item verbatim and never rings past reminders
+        final schedulesBeforeUndo = notifs.debugChatScheduleCount;
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+
+        final restoredTimed = await db.getTodo(timedTodo.id);
+        final restoredDateOnly = await db.getTodo(dateOnlyTodo.id);
+        expect(restoredTimed!.dueDate, '2026-12-29');
+        expect(restoredTimed.dueTime, '14:30');
+        expect(restoredDateOnly!.dueDate, '2026-12-28');
+        expect(restoredDateOnly.dueTime, isNull);
+
+        final remsAfterUndo = await db.listReminders(includeCompleted: true);
+        Map<String, dynamic> remAfterUndo(String id) =>
+            remsAfterUndo.firstWhere((r) => r['id'] == id);
+        expect(
+          remAfterUndo((linkedRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2026-12-29 14:30',
+        );
+        expect(
+          remAfterUndo((timedRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2026-12-30 18:15',
+        );
+        expect(
+          remAfterUndo((dateOnlyRem['reminder'] as Map)['id'].toString())['due_date'],
+          '2026-12-27',
+        );
+        expect(notifs.debugChatScheduleCount, schedulesBeforeUndo);
       },
     );
   });
