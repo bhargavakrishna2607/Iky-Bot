@@ -45,7 +45,19 @@ Iky runs natively on Android using Flutter, Dart, encrypted SQLite (`SQLCipher`)
 
 ---
 
+## Screenshots
 
+<p align="center">
+  <img src="docs/screenshots/home_dark.png" alt="Home" width="19%" />
+  <img src="docs/screenshots/chat_dark.png" alt="Chat" width="19%" />
+  <img src="docs/screenshots/email_summary_dark.png" alt="Email summary" width="19%" />
+  <img src="docs/screenshots/tasks_dark.png" alt="Tasks" width="19%" />
+  <img src="docs/screenshots/iky_live_dark.png" alt="Iky Live" width="19%" />
+</p>
+
+<p align="center">
+  <sub>Rendered from the real app screens in dark mode with sample data only (Alex · example.com).</sub>
+</p>
 
 ## Install on Android
 
