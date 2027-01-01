@@ -282,10 +282,65 @@ def write_android_vectors(concept: str) -> None:
     )
 
 
+def render_splash_orb_i(width: int, height: int) -> Image.Image:
+    """Render tightly cropped Orb-i splash glyph matching the committed splash PNGs
+    (zero transparent padding; width = round(height * 0.34), supersampled 4x).
+    """
+    ss = 4
+    h = height * ss
+    w = round(h * 0.34)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    dot_r = w * 0.5
+    stem_top = w + h * 0.12
+
+    # White frosted rounded stem (edge-to-edge horizontally, reaching bottom).
+    stem_bar = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stem_bar)
+    y0 = max(0, int(stem_top))
+    for yy in range(y0, h):
+        t = (yy - stem_top) / max(1.0, h - stem_top)
+        sd.line([(0, yy), (w, yy)], fill=(*lerp_rgb(STEM_TOP, STEM_BOT, t), 255))
+    stem_mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(stem_mask).rounded_rectangle([0, stem_top, w - 1, h - 1], radius=dot_r, fill=255)
+    img.paste(stem_bar, (0, 0), stem_mask)
+
+    # Gradient orb dot (lavender top-left -> mint bottom-right) filling [0, 0, w, w].
+    dot_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dd = ImageDraw.Draw(dot_layer)
+    d_max = max(1.0, float(w))
+    for yy in range(min(h, w)):
+        for xx in range(w):
+            t = (xx / d_max + yy / d_max) * 0.5
+            dd.point((xx, yy), fill=(*lerp_rgb(LAVENDER, MINT, t), 255))
+    dot_mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(dot_mask).ellipse([0, 0, w - 1, w - 1], fill=255)
+    img.paste(dot_layer, (0, 0), dot_mask)
+
+    # Subtle top-left specular highlight matching the committed splash PNGs.
+    hx = dot_r * 0.65
+    hy = dot_r * 0.62
+    hr = dot_r * 0.29
+    hl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(hl).ellipse([hx - hr, hy - hr, hx + hr, hy + hr], fill=(255, 255, 255, 107))
+    img.alpha_composite(hl)
+
+    return img.resize((width, height), Image.Resampling.LANCZOS)
+
+
 def write_android_pngs(concept: str) -> None:
+    if concept != "orb-i":
+        raise ValueError(f"Unknown concept: {concept}")
     # Remove duplicate density PNG foreground/monochrome files (replaced by vector XML)
     densities = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
-    splash_sizes = {"mdpi": 192, "hdpi": 288, "xhdpi": 384, "xxhdpi": 576, "xxxhdpi": 768}
+    # Tightly cropped 72dp-tall splash glyph (width = round(height * 0.34))
+    splash_sizes = {
+        "mdpi": (24, 72),
+        "hdpi": (37, 108),
+        "xhdpi": (49, 144),
+        "xxhdpi": (73, 216),
+        "xxxhdpi": (98, 288),
+    }
 
     for dens, px_sz in densities.items():
         d_dir = RES_DIR / f"drawable-{dens}"
@@ -298,9 +353,9 @@ def write_android_pngs(concept: str) -> None:
         m_dir.mkdir(parents=True, exist_ok=True)
         render_concept(concept, px_sz, with_bg=True, rounded=True).save(m_dir / "ic_launcher.png")
 
-        # Splash PNGs (refined compact scale for Android <12 and fallback)
-        sp_sz = splash_sizes[dens]
-        sp = render_concept(concept, sp_sz, with_bg=False, fg_scale=0.44)
+        # Splash PNGs (tightly cropped to match _TightOrbIPainter and committed splash files)
+        sp_w, sp_h = splash_sizes[dens]
+        sp = render_splash_orb_i(sp_w, sp_h)
         d_dir.mkdir(parents=True, exist_ok=True)
         sp.save(d_dir / "splash.png")
         sp.save(d_dir / "android12splash.png")
