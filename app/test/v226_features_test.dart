@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:iky_bot/models/chat_message.dart';
 import 'package:iky_bot/providers/chat_provider.dart';
 import 'package:iky_bot/providers/settings_provider.dart';
 import 'package:iky_bot/providers/task_provider.dart';
+import 'package:iky_bot/screens/chat_history_screen.dart';
 import 'package:iky_bot/screens/home_screen.dart';
 import 'package:iky_bot/screens/tasks_screen.dart';
 import 'package:iky_bot/services/briefing_service.dart';
@@ -965,6 +967,180 @@ void main() {
           files[dbPath]!.tables['todos']!.map((r) => r['title']),
           contains('Do not lose me'),
         );
+      },
+    );
+  });
+
+  group('Iky 2.2.6 — Item 5: On-device Chat History search (literal % and _)', () {
+    test('escapeLikePattern escapes backslash, %, and _ literally', () {
+      expect(LocalDbService.escapeLikePattern('100%'), r'100\%');
+      expect(LocalDbService.escapeLikePattern('foo_bar'), r'foo\_bar');
+      expect(LocalDbService.escapeLikePattern(r'a\b%c_d'), r'a\\b\%c\_d');
+    });
+
+    testWidgets(
+      'searches older messages, treats % and _ as literal text, and tapping opens the conversation',
+      (tester) async {
+        final secrets = SecretStoreService(skipPlatformInit: true);
+        final db = LocalDbService(inMemoryOnly: true, secrets: secrets);
+        final email = EmailService(secrets);
+        final cal = CalendarService(secrets, skipPlatformInit: true);
+        final voice = VoiceService(secrets, skipPlatformInit: true);
+        final briefing = BriefingService(db, email, cal);
+        final tasks = TaskProvider(
+          db: db,
+          briefingService: briefing,
+          emailService: email,
+          calendarService: cal,
+          skipAutoLoad: true,
+        );
+        final agent = GeminiAgentService(
+          secrets: secrets,
+          db: db,
+          email: email,
+          calendar: cal,
+          voice: voice,
+          briefing: briefing,
+        );
+        final chat = ChatProvider(
+          db: db,
+          agent: agent,
+          voiceService: voice,
+          taskProvider: tasks,
+          memoryService: MemoryService(db: db, secrets: secrets),
+          skipPlatformInit: true,
+        );
+
+        final cPercent = await db.createConversation(title: 'Charge notes');
+        await db.addMessage(
+          conversationId: cPercent.id,
+          message: ChatMessage(
+            id: 'm0',
+            text: 'Morning recap',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 8, 59),
+          ),
+        );
+        await db.addMessage(
+          conversationId: cPercent.id,
+          message: ChatMessage(
+            id: 'm1',
+            text: 'Battery hit 100% today',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 9, 0),
+          ),
+        );
+        await db.addMessage(
+          conversationId: cPercent.id,
+          message: ChatMessage(
+            id: 'm2',
+            text: 'Unrelated closing message',
+            isUser: false,
+            timestamp: DateTime(2027, 1, 1, 9, 1),
+          ),
+        );
+
+        final cNoPercent = await db.createConversation(title: 'Other notes');
+        await db.addMessage(
+          conversationId: cNoPercent.id,
+          message: ChatMessage(
+            id: 'm3',
+            text: 'Battery hit 1000 today',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 9, 2),
+          ),
+        );
+
+        final cUnderscore = await db.createConversation(title: 'Config chat');
+        await db.addMessage(
+          conversationId: cUnderscore.id,
+          message: ChatMessage(
+            id: 'm3b',
+            text: 'Config setup',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 9, 2, 30),
+          ),
+        );
+        await db.addMessage(
+          conversationId: cUnderscore.id,
+          message: ChatMessage(
+            id: 'm4',
+            text: 'Check foo_bar flag',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 9, 3),
+          ),
+        );
+        await db.addMessage(
+          conversationId: cUnderscore.id,
+          message: ChatMessage(
+            id: 'm5',
+            text: 'All set',
+            isUser: false,
+            timestamp: DateTime(2027, 1, 1, 9, 4),
+          ),
+        );
+
+        final cNoUnderscore = await db.createConversation(title: 'Decoy chat');
+        await db.addMessage(
+          conversationId: cNoUnderscore.id,
+          message: ChatMessage(
+            id: 'm6',
+            text: 'Check fooxbar flag',
+            isUser: true,
+            timestamp: DateTime(2027, 1, 1, 9, 5),
+          ),
+        );
+
+        await chat.refreshConversations();
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: chat),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () {
+                      Navigator.of(ctx).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const ChatHistoryScreen(),
+                        ),
+                      );
+                    },
+                    child: const Text('Open history'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open history'));
+        await tester.pumpAndSettle();
+
+        // Literal % match inside older middle message (neither title nor lastMessage)
+        await tester.enterText(find.byType(TextField), '100%');
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(find.text('Morning recap'), findsOneWidget);
+        expect(find.textContaining('Battery hit 100% today'), findsOneWidget);
+        expect(find.text('Battery hit 1000 today'), findsNothing);
+
+        // Literal _ match inside older middle message (neither title nor lastMessage)
+        await tester.enterText(find.byType(TextField), 'foo_bar');
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(find.text('Config setup'), findsOneWidget);
+        expect(find.textContaining('Check foo_bar flag'), findsOneWidget);
+        expect(find.text('Check fooxbar flag'), findsNothing);
+
+        // Tapping opens that conversation and pops ChatHistoryScreen
+        await tester.tap(find.text('Config setup'));
+        await tester.pumpAndSettle();
+        expect(chat.conversationId, cUnderscore.id);
+        expect(find.text('Open history'), findsOneWidget);
       },
     );
   });

@@ -295,6 +295,11 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// On-device message search across all stored chats (`%` and `_` literal).
+  Future<Map<String, String>> searchConversationMessages(String query) {
+    return _db.searchConversationMessages(query);
+  }
+
   /// Reloads the active conversation from SQLite (e.g. to show background reminder logs).
   Future<void> reloadActiveConversation({bool openLatestIfNone = false}) async {
     if (_isLoading || _isStreaming) return;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
@@ -17,11 +19,31 @@ class ChatHistoryScreen extends StatefulWidget {
 class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  Map<String, String> _messageSnippets = const {};
+  Timer? _searchDebounce;
+  int _searchGen = 0;
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value, ChatProvider chatProvider) {
+    setState(() => _query = value);
+    _searchDebounce?.cancel();
+    final gen = ++_searchGen;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _messageSnippets = const {});
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 140), () async {
+      final hits = await chatProvider.searchConversationMessages(trimmed);
+      if (!mounted || gen != _searchGen) return;
+      setState(() => _messageSnippets = hits);
+    });
   }
 
   @override
@@ -37,7 +59,9 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
             final t = LocalDbService.plainTextTitle(c.title).toLowerCase();
             final last = LocalDbService.plainTextPreview(c.lastMessage ?? '')
                 .toLowerCase();
-            return t.contains(qLow) || last.contains(qLow);
+            return t.contains(qLow) ||
+                last.contains(qLow) ||
+                _messageSnippets.containsKey(c.id);
           }).toList();
 
     return Scaffold(
@@ -79,7 +103,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                 padding: const EdgeInsets.fromLTRB(18, 6, 18, 6),
                 child: TextField(
                   controller: _searchController,
-                  onChanged: (v) => setState(() => _query = v),
+                  onChanged: (v) => _onSearchChanged(v, chatProvider),
                   decoration: InputDecoration(
                     hintText: 'Search conversations...',
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -88,7 +112,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                             icon: const Icon(Icons.close_rounded, size: 18),
                             onPressed: () {
                               _searchController.clear();
-                              setState(() => _query = '');
+                              _onSearchChanged('', chatProvider);
                             },
                           )
                         : null,
@@ -174,9 +198,15 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                             .format(conv.updatedAt.toLocal());
                         final cleanTitle =
                             LocalDbService.plainTextTitle(conv.title);
-                        final cleanLast = conv.lastMessage != null
-                            ? LocalDbService.plainTextPreview(conv.lastMessage!)
-                            : null;
+                        final matchSnippet =
+                            qLow.isNotEmpty ? _messageSnippets[conv.id] : null;
+                        final cleanLast = (matchSnippet != null &&
+                                matchSnippet.isNotEmpty)
+                            ? matchSnippet
+                            : (conv.lastMessage != null
+                                ? LocalDbService.plainTextPreview(
+                                    conv.lastMessage!)
+                                : null);
 
                         final card = Container(
                           margin: const EdgeInsets.only(bottom: 12),

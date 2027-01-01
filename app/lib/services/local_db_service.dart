@@ -2265,6 +2265,69 @@ class LocalDbService {
         .toList();
   }
 
+  /// Escapes SQLite LIKE wildcards (`\`, `%`, `_`) so user search input is
+  /// treated strictly as literal text when paired with `ESCAPE '\'`.
+  static String escapeLikePattern(String raw) => raw
+      .replaceAll('\\', '\\\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+
+  static String _buildSearchSnippet(String rawContent, String queryLower) {
+    final clean = plainTextPreview(rawContent);
+    if (clean.isEmpty) return '';
+    final idx = clean.toLowerCase().indexOf(queryLower);
+    if (idx < 0 || clean.length <= 100) return clean;
+    final start = (idx - 28).clamp(0, clean.length);
+    final end = (idx + queryLower.length + 52).clamp(start, clean.length);
+    final prefix = start > 0 ? '...' : '';
+    final suffix = end < clean.length ? '...' : '';
+    return '$prefix${clean.substring(start, end).trim()}$suffix';
+  }
+
+  /// Searches local message contents across all conversations on-device using
+  /// parameterized SQLite `LIKE ... ESCAPE '\'` so `%` and `_` match literally.
+  /// Returns `{conversationId: snippet}` for the newest matching message per chat.
+  Future<Map<String, String>> searchConversationMessages(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const {};
+    await initializeAndSeed();
+    final qLow = trimmed.toLowerCase();
+    final results = <String, String>{};
+
+    if (inMemoryOnly) {
+      final sorted = List<Map<String, dynamic>>.from(_memMessages)
+        ..sort((a, b) => (b['timestamp'] ?? '')
+            .toString()
+            .compareTo((a['timestamp'] ?? '').toString()));
+      for (final m in sorted) {
+        final convId = (m['conversation_id'] ?? '').toString();
+        if (convId.isEmpty || results.containsKey(convId)) continue;
+        final content = (m['content'] ?? '').toString();
+        if (content.toLowerCase().contains(qLow)) {
+          results[convId] = _buildSearchSnippet(content, qLow);
+        }
+      }
+      return results;
+    }
+
+    final pattern = '%${escapeLikePattern(qLow)}%';
+    final rows = await _runWithDb(
+      (db) => db.rawQuery(
+        "SELECT conversation_id, content FROM messages "
+        "WHERE LOWER(content) LIKE ? ESCAPE '\\' "
+        "ORDER BY timestamp DESC",
+        [pattern],
+      ),
+    );
+    for (final row in rows) {
+      final convId = (row['conversation_id'] ?? '').toString();
+      if (convId.isEmpty || results.containsKey(convId)) continue;
+      final content = (row['content'] ?? '').toString();
+      results[convId] = _buildSearchSnippet(content, qLow);
+    }
+    return results;
+  }
+
   Future<ConversationSummary> createConversation({String title = 'New Chat'}) async {
     await initializeAndSeed();
     final id = 'conv_${_uuid.v4().substring(0, 10)}';
